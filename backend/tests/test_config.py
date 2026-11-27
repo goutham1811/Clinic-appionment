@@ -1,0 +1,58 @@
+import pytest
+from pydantic import ValidationError
+
+from app.config import Settings
+from app.db import connect_args
+
+PG = "postgresql+psycopg://clinic:clinic@db.example.invalid:5432/clinic"
+SECURE_REDIS = "rediss://cache.example.invalid:6380/0"
+
+
+def test_local_and_test_environments_allow_plaintext_connections():
+    for env in ("local", "test"):
+        Settings(environment=env, database_url=PG, redis_url="redis://localhost:6379/0")
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_hosted_environments_require_verified_tls_to_postgres(environment):
+    with pytest.raises(ValidationError, match="database_sslmode"):
+        Settings(environment=environment, database_url=PG, redis_url=SECURE_REDIS)
+    with pytest.raises(ValidationError, match="database_sslmode"):
+        Settings(
+            environment=environment,
+            database_url=PG,
+            redis_url=SECURE_REDIS,
+            database_sslmode="require",  # encrypts but does not verify the server
+        )
+    Settings(
+        environment=environment,
+        database_url=PG,
+        redis_url=SECURE_REDIS,
+        database_sslmode="verify-full",
+        database_sslrootcert="/etc/ssl/certs/provider-ca.pem",
+    )
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_hosted_environments_require_tls_to_redis(environment):
+    with pytest.raises(ValidationError, match="redis_url"):
+        Settings(
+            environment=environment,
+            database_url=PG,
+            redis_url="redis://cache.example.invalid:6379/0",
+            database_sslmode="verify-full",
+        )
+
+
+def test_engine_passes_tls_settings_and_pins_the_session_to_utc():
+    settings = Settings(
+        environment="production",
+        database_url=PG,
+        redis_url=SECURE_REDIS,
+        database_sslmode="verify-full",
+        database_sslrootcert="/etc/ssl/certs/provider-ca.pem",
+    )
+    kwargs = connect_args(settings)
+    assert kwargs["sslmode"] == "verify-full"
+    assert kwargs["sslrootcert"] == "/etc/ssl/certs/provider-ca.pem"
+    assert "timezone=UTC" in kwargs["options"]

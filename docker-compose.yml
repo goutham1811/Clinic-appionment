@@ -1,0 +1,52 @@
+# Local development stack: PostgreSQL, Redis, the backend and a Celery worker.
+# Local only: plain connections and throwaway passwords. Hosted environments use managed
+# services with TLS and encryption at rest (docs/deployment.md).
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: clinic
+      POSTGRES_PASSWORD: clinic
+      POSTGRES_DB: clinic
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./backend/scripts/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clinic -d clinic"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment: &app-env
+      ENVIRONMENT: local
+      DATABASE_URL: postgresql+psycopg://clinic:clinic@db:5432/clinic
+      REDIS_URL: redis://redis:6379/0
+      SMS_PROVIDER: fake
+    command: sh -c "alembic upgrade head && python -m seed.load && uvicorn app.main:app_factory --factory --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  worker:
+    build: ./backend
+    environment: *app-env
+    command: celery -A app.jobs.celery_app.celery_app worker --beat --loglevel=INFO
+    depends_on:
+      backend: {condition: service_started}
+
+volumes:
+  db-data:

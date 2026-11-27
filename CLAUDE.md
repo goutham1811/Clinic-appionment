@@ -44,7 +44,13 @@ Python 3.11+, FastAPI, PostgreSQL, Redis, Celery, the Anthropic Messages API, an
 
 ## Commands
 
-To be filled in once the first ticket creates the project: install, run the backend, run the tests, lint.
+Run from `backend/` after `docker compose up -d db redis` (see `README.md`):
+
+- Install: `pip install -e '.[dev]'`
+- Migrate and seed: `alembic upgrade head`, then `python -m seed.load`
+- Run the backend: `uvicorn app.main:app_factory --factory --reload`
+- Run the tests (real PostgreSQL and Redis): `pytest`
+- Lint: `ruff check . && ruff format --check .`
 
 ## Agent skills
 
