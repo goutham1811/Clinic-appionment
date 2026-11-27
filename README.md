@@ -43,6 +43,23 @@ Every test can use these fixtures from `backend/tests/conftest.py`:
 | `sms` | The fake SMS provider: `sms.last_to(phone).body` reads the OTP. |
 | `client` | A FastAPI test client wired with all of the above. |
 
+## Assistant spike (plan 8.8)
+
+`assistant/` holds the orchestrator, the Booking Agent and a stub backend, built to test the
+multi-agent design against fixed thresholds before the full build. Its tests need no database,
+no key and no network:
+
+```bash
+cd assistant
+pip install -e '.[dev]'
+pytest
+ruff check . && ruff format --check .
+```
+
+The real-model run spends money, needs `ANTHROPIC_API_KEY` in your shell and never runs in CI:
+`python -m assistant.spike --out /tmp/spike-results`. How it measures, and the recorded
+result and decision, are in `docs/agents.md`.
+
 ## Layout
 
 ```
@@ -51,6 +68,8 @@ backend/migrations/ Alembic migrations (0001 base schema, plan section 6; 0002 p
 backend/seed/       invented demo clinic data and its loader
 backend/app/defaults.py  default policies and retention periods (installed by migration 0001)
 backend/tests/      pytest suite
+assistant/          orchestrator, Booking Agent, stub backend and the spike harness (tests alongside)
+evals/cases/        labelled eval cases (routing/spike-100.jsonl is the 100-message spike set)
 docs/               plan, deployment and data protection
 ```
 
