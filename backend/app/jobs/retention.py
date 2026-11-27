@@ -2,7 +2,7 @@
 
 The ``retention`` table (``data_class``, ``keep_days``) drives deletion: change a value there
 and the next run follows it. Each data class has one purger. A class whose table does not
-exist yet (chat transcripts, memory facts, OTP logs, operational records) has no purger and is
+exist yet (chat transcripts, memory facts, operational records) has no purger and is
 reported as ``None``; the slice that creates its table registers one here.
 
 ``keep_days`` NULL means "never delete by age" (memory facts live until the patient deletes
@@ -57,12 +57,22 @@ def _delete_expired_pending_actions(conn: Connection, cutoff: datetime) -> int:
     ).rowcount
 
 
+def _delete_otp_logs(conn: Connection, cutoff: datetime) -> int:
+    # OTP request logs go after 30 days. Patient sessions end within 12 hours, so any session
+    # that old is long dead and goes with them.
+    conn.execute(text("DELETE FROM patient_sessions WHERE created_at < :c"), {"c": cutoff})
+    return conn.execute(
+        text("DELETE FROM otp_requests WHERE requested_at < :c"), {"c": cutoff}
+    ).rowcount
+
+
 PURGERS: dict[str, Purger] = {
     "appointment_record": _delete_appointments,
     "audit_log": _delete_audit_log,
     "handoff_text": _clear_handoff_text,
     "handoff_metadata": _delete_handoff_metadata,
     "expired_pending_action": _delete_expired_pending_actions,
+    "otp_request_log": _delete_otp_logs,
 }
 
 

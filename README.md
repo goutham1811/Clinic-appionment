@@ -46,8 +46,8 @@ Every test can use these fixtures from `backend/tests/conftest.py`:
 ## Layout
 
 ```
-backend/app/        API, config, clock, database, SMS provider interface, Celery jobs
-backend/migrations/ Alembic migrations (0001 is the base schema, plan section 6)
+backend/app/        API, config, clock, database, patient login (app/auth), SMS and email provider interfaces, Celery jobs
+backend/migrations/ Alembic migrations (0001 base schema, plan section 6; 0002 patient login)
 backend/seed/       invented demo clinic data and its loader
 backend/app/defaults.py  default policies and retention periods (installed by migration 0001)
 backend/tests/      pytest suite

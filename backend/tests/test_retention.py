@@ -153,3 +153,26 @@ def test_the_celery_task_runs_the_job_with_the_system_clock(seeded_db, settings,
     monkeypatch.setenv("ENVIRONMENT", "test")
     result = retention_task.apply().get()
     assert result["appointment_record"] == 0
+
+
+def test_otp_request_logs_are_purged_after_30_days(db):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import text
+
+    from app.jobs.retention import run_retention
+
+    now = datetime(2026, 4, 1, tzinfo=UTC)
+    with db.begin() as conn:
+        for age_days in (31, 29):
+            conn.execute(
+                text(
+                    "INSERT INTO otp_requests (phone_hash, ip_hash, nonce, code_hash, "
+                    "requested_at, expires_at) VALUES ('p', 'i', 'n', 'c', :at, :at)"
+                ),
+                {"at": now - timedelta(days=age_days)},
+            )
+    results = run_retention(db, now)
+    assert results["otp_request_log"] == 1
+    with db.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM otp_requests")).scalar_one() == 1
