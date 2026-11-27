@@ -3,11 +3,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import health
+from app.api import auth, health
+from app.auth.otp import OtpService
 from app.cache import make_redis
 from app.clock import Clock, SystemClock
 from app.config import Settings
 from app.db import make_engine
+from app.metrics import Metrics
+from app.notifications.email import EmailProvider, get_email_provider
 from app.notifications.sms import SmsProvider, get_sms_provider
 
 
@@ -15,8 +18,9 @@ def create_app(
     settings: Settings | None = None,
     clock: Clock | None = None,
     sms: SmsProvider | None = None,
+    email: EmailProvider | None = None,
 ) -> FastAPI:
-    """Build the app. Tests pass a fake clock and the fake SMS provider."""
+    """Build the app. Tests pass a fake clock and the fake SMS and email providers."""
     settings = settings or Settings()
     clock = clock or SystemClock()
 
@@ -32,7 +36,13 @@ def create_app(
     app.state.sms = sms or get_sms_provider(settings, clock)
     app.state.engine = make_engine(settings)
     app.state.redis = make_redis(settings)
+    app.state.email = email or get_email_provider(settings, clock)
+    app.state.metrics = Metrics()
+    app.state.otp = OtpService(
+        app.state.engine, settings, app.state.sms, app.state.email, app.state.metrics
+    )
     app.include_router(health.router)
+    app.include_router(auth.router)
     return app
 
 
