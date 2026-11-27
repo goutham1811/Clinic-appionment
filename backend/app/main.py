@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import health
+from app.api import availability, catalog, health
 from app.cache import make_redis
 from app.clock import Clock, SystemClock
 from app.config import Settings
@@ -33,6 +33,8 @@ def create_app(
     app.state.engine = make_engine(settings)
     app.state.redis = make_redis(settings)
     app.include_router(health.router)
+    app.include_router(catalog.router)
+    app.include_router(availability.router)
     return app
 
 

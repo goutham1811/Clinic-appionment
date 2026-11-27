@@ -67,7 +67,9 @@ No patient data is copied into staging, tests or fixtures; the seed data is inve
 1. Create PostgreSQL with storage encryption on and TLS enforced; note the CA bundle.
 2. Create Redis with in-transit and at-rest encryption.
 3. Set `ENVIRONMENT`, `DATABASE_URL`, `DATABASE_SSLMODE=verify-full`, `DATABASE_SSLROOTCERT`
-   and `REDIS_URL` (`rediss://`) as secrets.
+   and `REDIS_URL` (`rediss://`) as secrets. Also set `SLOT_TOKEN_SECRET` (at least 32 random
+   characters, for example `openssl rand -hex 32`): it signs slot tokens, and the app refuses to
+   start in staging or production without it.
 4. Run `alembic upgrade head`. It creates the schema and installs the default policies and
    retention rows (`app/defaults.py`), which every environment needs. Run `python -m seed.load`
    only in local and staging: production never gets the demo clinic.

@@ -6,6 +6,7 @@ from app.db import connect_args
 
 PG = "postgresql+psycopg://clinic:clinic@db.example.invalid:5432/clinic"
 SECURE_REDIS = "rediss://cache.example.invalid:6380/0"
+SECRET = "a-long-random-secret-for-tests-only-0123456789"
 
 
 def test_local_and_test_environments_allow_plaintext_connections():
@@ -30,7 +31,23 @@ def test_hosted_environments_require_verified_tls_to_postgres(environment):
         redis_url=SECURE_REDIS,
         database_sslmode="verify-full",
         database_sslrootcert="/etc/ssl/certs/provider-ca.pem",
+        slot_token_secret=SECRET,
     )
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_hosted_environments_require_a_real_slot_token_secret(environment):
+    hosted = dict(
+        environment=environment,
+        database_url=PG,
+        redis_url=SECURE_REDIS,
+        database_sslmode="verify-full",
+    )
+    with pytest.raises(ValidationError, match="slot_token_secret"):
+        Settings(**hosted)  # the development default is refused
+    with pytest.raises(ValidationError, match="slot_token_secret"):
+        Settings(**hosted, slot_token_secret="too-short")
+    Settings(**hosted, slot_token_secret=SECRET)
 
 
 @pytest.mark.parametrize("environment", ["staging", "production"])
@@ -51,6 +68,7 @@ def test_engine_passes_tls_settings_and_pins_the_session_to_utc():
         redis_url=SECURE_REDIS,
         database_sslmode="verify-full",
         database_sslrootcert="/etc/ssl/certs/provider-ca.pem",
+        slot_token_secret=SECRET,
     )
     kwargs = connect_args(settings)
     assert kwargs["sslmode"] == "verify-full"
