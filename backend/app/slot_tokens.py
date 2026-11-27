@@ -68,7 +68,7 @@ def issue_slot_token(
 
 def verify_slot_token(secret: str, session_id: str, token: str, *, now: datetime) -> SlotClaims:
     """Return the slot the token stands for, or raise ``InvalidSlotToken``."""
-    parts = token.split(".") if isinstance(token, str) else []
+    parts = token.split(".") if isinstance(token, str) and token.isascii() else []
     if len(parts) != 2:
         raise InvalidSlotToken("malformed token")
     body, signature = parts

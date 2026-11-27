@@ -68,6 +68,14 @@ def test_a_tampered_token_is_rejected():
             verify_slot_token(SECRET, "session-a", bad, now=NOW)
 
 
+def test_non_ascii_tokens_are_rejected_cleanly():
+    # A client controls the token text; it must never escape as UnicodeEncodeError or TypeError.
+    payload, signature = issue().split(".")
+    for bad in (f"é{payload}.{signature}", f"{payload}.{signature[:-1]}é", "é.é", "\u202e.\u202e"):
+        with pytest.raises(InvalidSlotToken):
+            verify_slot_token(SECRET, "session-a", bad, now=NOW)
+
+
 def test_a_token_does_not_contain_the_session_id_in_the_clear():
     assert "session-a" not in issue()
 
