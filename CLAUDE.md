@@ -45,3 +45,17 @@ Python 3.11+, FastAPI, PostgreSQL, Redis, Celery, the Anthropic Messages API, an
 ## Commands
 
 To be filled in once the first ticket creates the project: install, run the backend, run the tests, lint.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on goutham1811/Clinic-appionment, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
