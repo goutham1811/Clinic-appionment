@@ -32,6 +32,7 @@ def test_hosted_environments_require_verified_tls_to_postgres(environment):
         database_sslmode="verify-full",
         database_sslrootcert="/etc/ssl/certs/provider-ca.pem",
         slot_token_secret=SECRET,
+        auth_secret="x" * 32,
     )
 
 
@@ -42,6 +43,7 @@ def test_hosted_environments_require_a_real_slot_token_secret(environment):
         database_url=PG,
         redis_url=SECURE_REDIS,
         database_sslmode="verify-full",
+        auth_secret="x" * 32,
     )
     with pytest.raises(ValidationError, match="slot_token_secret"):
         Settings(**hosted)  # the development default is refused
@@ -69,8 +71,29 @@ def test_engine_passes_tls_settings_and_pins_the_session_to_utc():
         database_sslmode="verify-full",
         database_sslrootcert="/etc/ssl/certs/provider-ca.pem",
         slot_token_secret=SECRET,
+        auth_secret="x" * 32,
     )
     kwargs = connect_args(settings)
     assert kwargs["sslmode"] == "verify-full"
     assert kwargs["sslrootcert"] == "/etc/ssl/certs/provider-ca.pem"
     assert "timezone=UTC" in kwargs["options"]
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_hosted_environments_refuse_the_default_auth_secret(environment):
+    hosted = {
+        "environment": environment,
+        "database_url": PG,
+        "redis_url": SECURE_REDIS,
+        "database_sslmode": "verify-full",
+        "slot_token_secret": SECRET,
+    }
+    with pytest.raises(ValidationError, match="auth_secret"):
+        Settings(**hosted)
+    Settings(**hosted, auth_secret="x" * 32)
+
+
+def test_the_branch_allow_list_must_hold_ip_addresses_or_networks():
+    Settings(environment="test", otp_branch_ip_allowlist=["198.51.100.20", "203.0.113.0/24"])
+    with pytest.raises(ValidationError):
+        Settings(environment="test", otp_branch_ip_allowlist=["not-an-ip"])

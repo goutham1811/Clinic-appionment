@@ -1,4 +1,6 @@
-"""``get_availability`` over HTTP: open times as signed, session-bound slot tokens."""
+"""``get_availability`` over HTTP: open times as signed, session-bound slot tokens.
+
+A scheduling route: only a verified patient session reaches it (plan section 7.1, D6)."""
 
 from datetime import date, datetime, time
 from typing import Annotated, Literal
@@ -9,8 +11,8 @@ from sqlalchemy import Connection
 
 from app import availability as engine
 from app.api.deps import db_conn, not_found
+from app.auth.deps import PatientSession, require_patient
 from app.catalog import NotFoundError
-from app.sessions import Session, current_session
 
 router = APIRouter(tags=["availability"])
 
@@ -54,7 +56,7 @@ class AvailabilityOut(BaseModel):
 @router.get("/availability", response_model=AvailabilityOut)
 def get_availability(
     request: Request,
-    session: Annotated[Session, Depends(current_session)],
+    session: Annotated[PatientSession, Depends(require_patient)],
     conn: Annotated[Connection, Depends(db_conn)],
     branch_id: int,
     service_id: int,
@@ -90,7 +92,7 @@ def get_availability(
         result = engine.get_availability(
             conn,
             secret=state.settings.slot_token_secret,
-            session_id=session.id,
+            session_id=str(session.session_id),  # tokens are bound to the server session
             now=state.clock.now(),
             branch_id=branch_id,
             service_id=service_id,

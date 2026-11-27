@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import text
 
 from app.slot_tokens import InvalidSlotToken, SlotClaims, issue_slot_token, verify_slot_token
+from tests.auth_helpers import bearer, login, phone
 from tests.factories import make_branch, make_doctor, make_service, make_shift, make_specialty
 
 SECRET = "unit-test-secret-unit-test-secret"
@@ -84,8 +85,8 @@ def clinic(db):
     return {"branch": branch, "service": service, "doctor": doctor}
 
 
-def get_slots(client, clinic, session_id="session-aaaaaaaa"):
-    tomorrow = (date(2026, 3, 3)).isoformat()
+def get_slots(client, clinic, session: dict):
+    tomorrow = date(2026, 3, 3).isoformat()
     response = client.get(
         "/availability",
         params={
@@ -94,18 +95,29 @@ def get_slots(client, clinic, session_id="session-aaaaaaaa"):
             "date_from": tomorrow,
             "date_to": tomorrow,
         },
-        headers={"X-Session-Id": session_id},
+        headers=bearer(session),
     )
     assert response.status_code == 200
     return response.json()["slots"]
 
 
+@pytest.fixture
+def alice(client, sms):
+    return login(client, sms, phone(1))
+
+
+@pytest.fixture
+def bob(client, sms):
+    return login(client, sms, phone(2))
+
+
 def test_avl_12_availability_returns_signed_session_bound_tokens_that_last_ten_minutes(
-    client, clinic, settings, clock
+    client, clinic, settings, clock, alice, bob
 ):
-    slot = get_slots(client, clinic)[0]
+    slot = get_slots(client, clinic, alice)[0]
+    mine, theirs = str(alice["session_id"]), str(bob["session_id"])
     claims = verify_slot_token(
-        settings.slot_token_secret, "session-aaaaaaaa", slot["slot_token"], now=clock.now()
+        settings.slot_token_secret, mine, slot["slot_token"], now=clock.now()
     )
     assert claims.doctor_id == clinic["doctor"]
     assert claims.service_id == clinic["service"]
@@ -113,27 +125,23 @@ def test_avl_12_availability_returns_signed_session_bound_tokens_that_last_ten_m
     assert claims.start_at == datetime.fromisoformat(slot["start_at"])
     assert claims.end_at == datetime.fromisoformat(slot["end_at"])
     assert datetime.fromisoformat(slot["expires_at"]) == clock.now() + timedelta(minutes=10)
-    # Bound to the session that asked.
+    # Bound to the session that asked: another logged-in patient's session cannot use it.
     with pytest.raises(InvalidSlotToken):
-        verify_slot_token(
-            settings.slot_token_secret, "session-bbbbbbbb", slot["slot_token"], now=clock.now()
-        )
+        verify_slot_token(settings.slot_token_secret, theirs, slot["slot_token"], now=clock.now())
     # Expires after 10 minutes on the controllable clock.
     clock.advance(minutes=10)
     with pytest.raises(InvalidSlotToken, match="expired"):
-        verify_slot_token(
-            settings.slot_token_secret, "session-aaaaaaaa", slot["slot_token"], now=clock.now()
-        )
+        verify_slot_token(settings.slot_token_secret, mine, slot["slot_token"], now=clock.now())
 
 
-def test_the_token_lifetime_follows_the_policy(client, clinic, db, clock):
+def test_the_token_lifetime_follows_the_policy(client, clinic, db, clock, alice):
     with db.begin() as conn:
         conn.execute(text("UPDATE policies SET value = '3' WHERE key = 'slot_token_minutes'"))
-    slot = get_slots(client, clinic)[0]
+    slot = get_slots(client, clinic, alice)[0]
     assert datetime.fromisoformat(slot["expires_at"]) == clock.now() + timedelta(minutes=3)
 
 
-def test_each_session_gets_its_own_tokens(client, clinic):
-    first = get_slots(client, clinic, "session-aaaaaaaa")[0]["slot_token"]
-    second = get_slots(client, clinic, "session-bbbbbbbb")[0]["slot_token"]
+def test_each_session_gets_its_own_tokens(client, clinic, alice, bob):
+    first = get_slots(client, clinic, alice)[0]["slot_token"]
+    second = get_slots(client, clinic, bob)[0]["slot_token"]
     assert first != second

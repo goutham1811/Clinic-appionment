@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import text
 
+from tests.auth_helpers import bearer, login, phone
 from tests.factories import (
     make_account,
     make_appointment,
@@ -23,7 +24,6 @@ from tests.factories import (
 )
 
 IST = ZoneInfo("Asia/Kolkata")
-SESSION = {"X-Session-Id": "session-aaaaaaaa"}
 TODAY = date(2026, 3, 2)  # a Monday, in the branch timezone
 TOMORROW = TODAY + timedelta(days=1)
 
@@ -73,6 +73,12 @@ def clinic(db):
     )
 
 
+@pytest.fixture(autouse=True)
+def patient(client, sms):
+    """Availability is a scheduling route: every request here comes from a logged-in patient."""
+    client.headers.update(bearer(login(client, sms, phone(900))))
+
+
 def availability(client, clinic, day_from: date, day_to: date | None = None, **params):
     query = {
         "branch_id": clinic.branch,
@@ -81,7 +87,7 @@ def availability(client, clinic, day_from: date, day_to: date | None = None, **p
         "date_to": (day_to or day_from).isoformat(),
         **params,
     }
-    return client.get("/availability", params=query, headers=SESSION)
+    return client.get("/availability", params=query)
 
 
 def day(client, clinic, the_day: date, **params) -> dict:
@@ -437,17 +443,11 @@ def test_the_number_of_slots_returned_is_clamped(client, clinic):
     assert day(client, clinic, TOMORROW)["truncated"] is False
 
 
-def test_availability_needs_a_session(client, clinic):
-    response = client.get(
-        "/availability",
-        params={
-            "branch_id": clinic.branch,
-            "service_id": clinic.service,
-            "date_from": TOMORROW.isoformat(),
-            "date_to": TOMORROW.isoformat(),
-        },
-    )
+def test_an_anonymous_visitor_cannot_ask_for_availability(client, clinic):
+    client.headers.pop("Authorization")
+    response = availability(client, clinic, TOMORROW)
     assert response.status_code == 401
+    assert response.json()["detail"]["code"] == "unauthenticated"
 
 
 def test_stored_times_are_utc_and_the_response_is_shown_in_branch_time(client, clinic):

@@ -1,6 +1,8 @@
 """Settings come from environment variables (see ``.env.example``). No secrets in the repo."""
 
-from pydantic import model_validator
+from ipaddress import ip_network
+
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 HOSTED_ENVIRONMENTS = {"staging", "production"}
@@ -8,6 +10,7 @@ VERIFIED_SSL_MODES = {"verify-full", "verify-ca"}
 # Local and test runs only. Hosted environments must supply their own (see ``.env.example``).
 DEV_SLOT_TOKEN_SECRET = "local-development-slot-token-secret"
 MIN_SECRET_LENGTH = 32
+DEV_AUTH_SECRET = "dev-only-secret-not-for-hosted-use"
 
 
 class Settings(BaseSettings):
@@ -22,6 +25,30 @@ class Settings(BaseSettings):
     sms_provider: str = "fake"
     # Signs slot tokens (plan section 7). A secret: set it in the environment, never in the repo.
     slot_token_secret: str = DEV_SLOT_TOKEN_SECRET
+    email_provider: str = "fake"
+
+    # Keys the HMAC that hides phones, IPs and OTP codes in the database. Set it in hosted
+    # environments (see .env.example); the default only exists so local runs work.
+    auth_secret: str = DEV_AUTH_SECRET
+
+    # OTP (plan section 8.5 gate 12, D13, D40, D48). Limits count OTPs actually sent, per hour.
+    otp_ttl_minutes: int = 5
+    otp_max_attempts: int = 5  # wrong guesses allowed per code
+    otp_per_phone_per_hour: int = 3
+    otp_per_ip_per_hour: int = 10
+    otp_per_allowlisted_ip_per_hour: int = 50  # branch allow-list ceiling (D48)
+    otp_branch_ip_allowlist: list[str] = []  # IP addresses or networks, e.g. "198.51.100.0/24"
+    # Proxies in front of the app that we trust. 0: read the socket address and ignore
+    # X-Forwarded-For. N: the client is the Nth entry from the right of X-Forwarded-For, i.e.
+    # the address the nearest trusted proxy saw (D48).
+    trusted_proxy_hops: int = 0
+
+    @field_validator("otp_branch_ip_allowlist")
+    @classmethod
+    def allowlist_entries_are_addresses_or_networks(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            ip_network(entry, strict=False)  # raises ValueError on anything else
+        return value
 
     @model_validator(mode="after")
     def hosted_environments_are_secured(self) -> "Settings":
@@ -41,4 +68,6 @@ class Settings(BaseSettings):
                     f"slot_token_secret must be set to a secret of at least {MIN_SECRET_LENGTH} "
                     f"characters in {self.environment}"
                 )
+            if self.auth_secret == DEV_AUTH_SECRET:
+                raise ValueError(f"auth_secret must be set in {self.environment}")
         return self
