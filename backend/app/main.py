@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import auth, health
+from app.api import auth, availability, catalog, health
 from app.auth.otp import OtpService
 from app.cache import make_redis
 from app.clock import Clock, SystemClock
@@ -42,6 +42,8 @@ def create_app(
         app.state.engine, settings, app.state.sms, app.state.email, app.state.metrics
     )
     app.include_router(health.router)
+    app.include_router(catalog.router)
+    app.include_router(availability.router)
     app.include_router(auth.router)
     return app
 

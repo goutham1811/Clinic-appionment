@@ -7,6 +7,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 HOSTED_ENVIRONMENTS = {"staging", "production"}
 VERIFIED_SSL_MODES = {"verify-full", "verify-ca"}
+# Local and test runs only. Hosted environments must supply their own (see ``.env.example``).
+DEV_SLOT_TOKEN_SECRET = "local-development-slot-token-secret"
+MIN_SECRET_LENGTH = 32
 DEV_AUTH_SECRET = "dev-only-secret-not-for-hosted-use"
 
 
@@ -20,6 +23,8 @@ class Settings(BaseSettings):
     database_sslrootcert: str | None = None
     redis_url: str = "redis://localhost:6379/0"
     sms_provider: str = "fake"
+    # Signs slot tokens (plan section 7). A secret: set it in the environment, never in the repo.
+    slot_token_secret: str = DEV_SLOT_TOKEN_SECRET
     email_provider: str = "fake"
 
     # Keys the HMAC that hides phones, IPs and OTP codes in the database. Set it in hosted
@@ -46,7 +51,7 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def hosted_environments_encrypt_in_transit(self) -> "Settings":
+    def hosted_environments_are_secured(self) -> "Settings":
         if self.environment in HOSTED_ENVIRONMENTS:
             if self.database_sslmode not in VERIFIED_SSL_MODES:
                 raise ValueError(
@@ -55,6 +60,14 @@ class Settings(BaseSettings):
                 )
             if not self.redis_url.startswith("rediss://"):
                 raise ValueError(f"redis_url must use rediss:// (TLS) in {self.environment}")
+            if (
+                self.slot_token_secret == DEV_SLOT_TOKEN_SECRET
+                or len(self.slot_token_secret) < MIN_SECRET_LENGTH
+            ):
+                raise ValueError(
+                    f"slot_token_secret must be set to a secret of at least {MIN_SECRET_LENGTH} "
+                    f"characters in {self.environment}"
+                )
             if self.auth_secret == DEV_AUTH_SECRET:
                 raise ValueError(f"auth_secret must be set in {self.environment}")
         return self
