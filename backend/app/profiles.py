@@ -60,10 +60,11 @@ def _label(position: int, relationship: str) -> str:
     return f"Profile {position} ({relationship})"
 
 
-def _profiles(conn: Connection, account_id: int) -> list[Profile]:
+def _profiles(conn: Connection, account_id: int, now: datetime) -> list[Profile]:
     rows = conn.execute(
         text(
-            "SELECT id, relationship, is_minor, guardian_consent_at, preferred_branch_id "
+            "SELECT id, relationship, is_minor, date_of_birth, guardian_consent_at, "
+            "preferred_branch_id "
             "FROM patient_profiles WHERE account_id = :a ORDER BY id"
         ),
         {"a": account_id},
@@ -73,7 +74,9 @@ def _profiles(conn: Connection, account_id: int) -> list[Profile]:
             r.id,
             _label(position, r.relationship),
             r.relationship,
-            r.is_minor,
+            # Minor status follows the date of birth at read time; the stored column is only
+            # a fallback when no date of birth is on file.
+            is_minor(r.date_of_birth, now) if r.date_of_birth else r.is_minor,
             r.guardian_consent_at,
             r.preferred_branch_id,
         )
@@ -81,12 +84,12 @@ def _profiles(conn: Connection, account_id: int) -> list[Profile]:
     ]
 
 
-def list_profiles(conn: Connection, account_id: int) -> list[Profile]:
-    return _profiles(conn, account_id)
+def list_profiles(conn: Connection, account_id: int, now: datetime) -> list[Profile]:
+    return _profiles(conn, account_id, now)
 
 
-def get_profile(conn: Connection, account_id: int, profile_id: int) -> Profile:
-    for profile in _profiles(conn, account_id):
+def get_profile(conn: Connection, account_id: int, profile_id: int, now: datetime) -> Profile:
+    for profile in _profiles(conn, account_id, now):
         if profile.id == profile_id:
             return profile
     raise ProfileNotFound
@@ -131,7 +134,7 @@ def create_profile(
                     "c": now.astimezone(UTC) if minor else None,
                 },
             ).scalar_one()
-            return get_profile(conn, account_id, profile_id)
+            return get_profile(conn, account_id, profile_id, now)
     except IntegrityError:
         if relationship == "self":
             raise SelfProfileExists from None

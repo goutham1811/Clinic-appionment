@@ -87,16 +87,23 @@ def _refuse(status: int, code: str, message: str) -> HTTPException:
 
 
 @router.get("/profiles")
-def my_profiles(patient: Patient, conn: Annotated[Connection, Depends(db_conn)]) -> dict:
-    return {"profiles": [_out(p) for p in list_profiles(conn, patient.account_id)]}
+def my_profiles(
+    patient: Patient, request: Request, conn: Annotated[Connection, Depends(db_conn)]
+) -> dict:
+    now = request.app.state.clock.now()
+    return {"profiles": [_out(p) for p in list_profiles(conn, patient.account_id, now)]}
 
 
 @router.get("/profiles/{profile_id}", response_model=ProfileOut)
 def my_profile(
-    profile_id: int, patient: Patient, conn: Annotated[Connection, Depends(db_conn)]
+    profile_id: int,
+    patient: Patient,
+    request: Request,
+    conn: Annotated[Connection, Depends(db_conn)],
 ) -> ProfileOut:
+    now = request.app.state.clock.now()
     try:
-        return _out(get_profile(conn, patient.account_id, profile_id))
+        return _out(get_profile(conn, patient.account_id, profile_id, now))
     except ProfileNotFound:
         raise HTTPException(
             status_code=404, detail={"code": "not_found", "message": "No such profile."}

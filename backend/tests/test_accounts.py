@@ -2,7 +2,7 @@
 D30). Tests ACC-01 to ACC-12. Phones, names and codes are obvious fakes."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -592,3 +592,20 @@ def test_read_back_codes_are_purged_with_the_otp_logs(client, clock, sms, db, de
     run_retention(db, clock.now())
 
     assert count(db, "SELECT count(*) FROM phone_read_backs") == 0
+
+
+def test_a_profile_added_at_seventeen_stops_being_a_minor_on_the_birthday(client, sms, clock, db):
+    account_with_profiles(db, PHONE_A, children=0)
+    headers = patient_bearer(patient_login(client, sms, PHONE_A))
+    birth = clock.now().date().replace(year=clock.now().year - 18) + timedelta(days=30)
+    created = client.post(
+        "/profiles", json=profile_body(date_of_birth=birth.isoformat()), headers=headers
+    ).json()
+    assert created["is_minor"] is True
+
+    clock.advance(days=45)
+    headers = patient_bearer(patient_login(client, sms, PHONE_A))
+
+    assert client.get(f"/profiles/{created['id']}", headers=headers).json()["is_minor"] is False
+    listed = client.get("/profiles", headers=headers).json()["profiles"]
+    assert [p["is_minor"] for p in listed if p["id"] == created["id"]] == [False]

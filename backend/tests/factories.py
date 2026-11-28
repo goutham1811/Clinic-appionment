@@ -1,6 +1,6 @@
 """Small SQL helpers for building rows in tests. Phones and names are obvious fakes."""
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import text
 
@@ -40,9 +40,16 @@ def make_profile(
     return conn.execute(
         text(
             "INSERT INTO patient_profiles (account_id, name, relationship, is_minor, "
-            "guardian_consent_at) VALUES (:a, :n, :r, :m, :c) RETURNING id"
+            "date_of_birth, guardian_consent_at) VALUES (:a, :n, :r, :m, :d, :c) RETURNING id"
         ),
-        {"a": account_id, "n": name, "r": relationship, "m": minor, "c": consent_at},
+        {
+            "a": account_id,
+            "n": name,
+            "r": relationship,
+            "m": minor,
+            "d": date(2018, 5, 1) if minor else date(1990, 1, 1),
+            "c": consent_at,
+        },
     ).scalar_one()
 
 
