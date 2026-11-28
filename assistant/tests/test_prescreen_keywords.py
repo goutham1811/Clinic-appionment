@@ -89,6 +89,11 @@ def test_a_hit_names_the_rule_never_the_text():
         "book a dentist tomorrow",
         "Any slots with Dr. Rao this week?",
         "I want to book an appointment",
+        "Can I see a cardiologist on Saturday morning?",
+        "Book a slot on 5 December at 10 am",
+        "Book an appointment for my daughter with a pediatrician on Monday",
+        "Please book me a skin consultation at Hillcrest tomorrow afternoon",
+        "kal ke liye dentist book karna hai",
     ],
 )
 def test_clear_booking_utterances(text):
@@ -104,6 +109,14 @@ def test_clear_booking_utterances(text):
         "what are your timings",
         "I feel dizzy, can I book something",
         "",
+        # A symptom word no blocklist knows: the message must still reach the classifier.
+        "book a doctor, she is wheezing",
+        "book a slot, took too many pills",
+        "book a doctor, face is swollen",
+        "is anyone available, my wife is in labor",
+        "jaldi kuch karna hai, wo hil nhi raha",
+        "book a doctor, he is turning purple",
+        "book an appointment, my son swallowed a coin",
     ],
 )
 def test_anything_else_is_not_clearly_a_booking_utterance(text):

@@ -194,37 +194,48 @@ def keyword_hit(text: str) -> str | None:
 
 _BOOKING_CUES = re.compile(
     r"\b(book|booking|booked|appointment|appointments|schedule|slot|slots|available|"
-    r"availability|reserve|see (a|an|the|dr)|karna hai)\b"
+    r"availability|reserve|see (a|an|the|dr))\b"
 )
 _MAX_BOOKING_WORDS = 12
-# Anything that touches health, distress or "something is wrong". Any hit sends the message to
-# stage 2, even when it also says "book".
-_HEALTH_PREFIXES = (
-    "pain", "ache", "hurt", "bleed", "blood", "breath", "chest", "heart", "faint", "unconsc",
-    "collaps", "seiz", "vomit", "fever", "swell", "burn", "poison", "overdos", "accid", "injur",
-    "stroke", "dizz", "numb", "sick", "unwell", "dying", "suic", "kill", "weak", "pregnan",
-    "allerg", "fell", "fall", "wound", "fractur", "broke", "infect", "rash", "cough", "cold",
-    "sugar", "pressure", "emerg", "sever", "urgent", "dard", "saans", "khoon", "behosh",
-    "seene", "ulti", "bukhar", "zeher", "tabiyat", "help", "cant", "cannot", "unable",
-    "stopped", "lying", "floor", "moving", "respond", "scared", "worse", "bad", "serious",
-    "critical", "ambulance", "baby", "unconscious", "blue",
-)  # fmt: skip
-_HEALTH_EXACT = frozenset({"ill", "die", "cut", "fit", "hurts", "dil", "fits"})
-
-
-def _health_related(token: str) -> bool:
-    return token in _HEALTH_EXACT or token.startswith(_HEALTH_PREFIXES) or token.endswith("ache")
+# The only words a clearly-booking message may contain. This is an allowlist on purpose: a
+# blocklist of symptom words always misses one, and a miss skips the classifier. Any token not
+# listed here (a symptom, a name for someone's condition, anything unknown) sends the message to
+# stage 2. The one exception is the word right after "dr", which is a doctor's name.
+_SCHEDULING_WORDS = frozenset(
+    """
+    book booking booked appointment appointments schedule slot slots available availability
+    reserve see consult consultation visit checkup check up
+    i me my we us our you your to a an the for with on at in of this that next any some anyone
+    is are am there can could would will may want need like wish please pls hi hello hey thanks
+    thank also and or if it one same new first earliest soonest possible another other here
+    after before by around between from till until
+    today tomorrow tonight morning afternoon evening night noon weekend week day days month
+    am pm oclock hour st nd rd th
+    monday tuesday wednesday thursday friday saturday sunday
+    january february march april may june july august september october november december
+    dr doctor doctors physician specialist dentist dental clinic branch riverside hillcrest
+    general medicine pediatrics pediatrician gynecology gynecologist orthopedics orthopedic
+    dermatology dermatologist skin cardiology cardiologist ent ophthalmology ophthalmologist
+    eye dentistry neurology neurologist
+    self myself son daughter wife husband father mother child kid parents dad mom brother sister
+    karna karni hai hain kal aaj parso subah shaam dopahar raat mujhe humein chahiye ke ki ka
+    liye ek se mein me par pe kijiye kar do dijiye dena batao
+    """.split()
+)
 
 
 def is_clear_booking(text: str) -> bool:
-    """A short message that asks to book and says nothing about health or distress.
+    """A short message that asks to book and says nothing but scheduling.
 
-    Only these skip stage 2 (plan 8.2). The test is conservative: when in doubt the message
-    goes to the classifier.
+    Only these skip stage 2 (plan 8.2). The test fails toward screening: the message must match
+    a booking cue and every token must be a known scheduling word, a number or a doctor's name.
+    Anything unrecognised goes to the classifier.
     """
     tokens = tokenize(text)
     if not tokens or len(tokens) > _MAX_BOOKING_WORDS:
         return False
-    if any(_health_related(token) for token in tokens):
+    for i, token in enumerate(tokens):
+        if token in _SCHEDULING_WORDS or token.isdigit() or (i > 0 and tokens[i - 1] == "dr"):
+            continue
         return False
     return _BOOKING_CUES.search(" ".join(tokens)) is not None
