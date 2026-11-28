@@ -279,6 +279,37 @@ def test_hnd14_a_crash_between_commit_and_send_leaves_the_alert_pending(
     assert len(alerts_to(sms, contact)) == 1  # sent: never again
 
 
+def test_hnd14_a_slow_request_that_fails_never_regresses_a_sent_alert(seeded_db, client, sms):
+    patient = sign_in(client, sms)
+    branch = branches(seeded_db)[0]
+    contact = emergency_contact(seeded_db, branch.id)
+    sms.clear()
+    original_send = sms.send
+
+    def broken(to, body):
+        raise RuntimeError("provider down")
+
+    sms.send = broken
+    urgent(client, patient, branch_id=branch.id)
+    assert rows(seeded_db)[0].urgent_alert_status == "failed"  # a retry is now due
+
+    # Request A retries from 'failed' and is slow. While its send is in flight, request B also
+    # retries and its send succeeds, committing 'sent'. Then A's send fails.
+    def slow_then_fails(to, body):
+        sms.send = original_send
+        urgent(TestClient(client.app), patient)  # request B, to completion
+        raise RuntimeError("provider timed out")
+
+    sms.send = slow_then_fails
+    urgent(client, patient)  # request A
+
+    sms.send = original_send
+    assert len(alerts_to(sms, contact)) == 1  # B's alert
+    assert rows(seeded_db)[0].urgent_alert_status == "sent"  # A's failure did not overwrite it
+    urgent(client, patient)
+    assert len(alerts_to(sms, contact)) == 1  # so the next urgent message does not re-alert
+
+
 def test_hnd14_another_patients_escalation_is_its_own_event(seeded_db, client, sms):
     one = sign_in(client, sms, 1)
     two = sign_in(client, sms, 2)

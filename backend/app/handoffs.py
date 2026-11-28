@@ -685,8 +685,12 @@ def escalate_urgent(
         # ticket row or loses the patient's message.
         status = _send_alert(sms, branch)
         with engine.begin() as conn:
+            # Never regress 'sent': a slow request whose send fails must not undo a retry's success.
             conn.execute(
-                text("UPDATE handoffs SET urgent_alert_status = :s WHERE id = :id"),
+                text(
+                    "UPDATE handoffs SET urgent_alert_status = :s "
+                    "WHERE id = :id AND urgent_alert_status IN ('pending', 'failed')"
+                ),
                 {"s": status, "id": handoff_id},
             )
     return UrgentResult(
