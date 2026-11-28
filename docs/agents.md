@@ -57,7 +57,7 @@ routing; the orchestrator; the Booking Agent; the single-agent baseline.
 
 Left out, for later slices: the Reschedule, Cancellation and FAQ agents (the orchestrator gets a
 canned result from them); the real backend (the stub has canned, invented data and none of the
-real availability, pricing or policy rules); the urgent pre-screen; memory; streaming; PII
+real availability, pricing or policy rules); memory; streaming; PII
 redaction; model timeouts and the patient-facing error path; alerts on executor rejections
 (they are logged). `submit_result` is the runner's own result channel, not a backend tool, so
 it is not in the allowlist table. The result has no `task_state_update`: the server derives
@@ -83,3 +83,47 @@ To close this out, run the command above with a key, paste its table over this o
 decision line with the one it prints, and say which thresholds were missed and what the schedule
 re-estimate is (NFR-04). Do it before the FAQ and Cancellation slices start. The fold fallback
 needs no backend or UI change (plan 4.6).
+
+## Urgent pre-screen (issue #41, plan 8.2, D42, D50)
+
+Code: `assistant/assistant/prescreen/`. It runs before the orchestrator on every message, whoever
+sent it (anonymous, handoff open). `screened_turn` is the one door to the orchestrator.
+
+- **Stage 1** (`keywords.py`): local keyword and regex rules, English plus Hinglish, tolerant of
+  typos and extra words, tuned for recall. A hit names the rule, never the text. It never calls
+  the classifier, so an outage cannot touch it.
+- **Stage 2** (`classifier.py`): a small-model yes/no behind the `UrgencyClassifier` interface
+  (`ModelClassifier` over the `Model` seam; `ScriptedClassifier` in tests, no live calls). It is
+  skipped for a message that is clearly a booking utterance: short, a booking cue, and no health
+  or distress word. In doubt it runs.
+- **Timeout and breaker** (`screen.py`, `breaker.py`): a call over 2 s is abandoned and counts as
+  a failure. Three consecutive failures open the breaker for 60 s; then one probe call decides.
+  Defaults come from `PRESCREEN_CLASSIFIER_TIMEOUT_S`, `PRESCREEN_BREAKER_FAILURES` and
+  `PRESCREEN_BREAKER_OPEN_S`.
+- **Fail safe** (`guidance.py`): on a timeout, error or open breaker the message is *unscreened*.
+  The patient sees the full emergency card on the session's first unscreened message and a
+  one-line reminder after; routing continues; no ticket and no thread lock. A keyword hit always
+  shows the full card.
+- **Outage record** (`outage.py`): an outage opens at the first failure (one alert) and closes at
+  the next success. Each unscreened message is listed with a hashed session id, a time and the
+  card shown, never the text. `OutageLog.summary` gives the count and duration for the dashboard.
+  It is held in memory; persisting it and the dashboard belong to the monitoring slice.
+
+Out of scope here: the urgent flow itself (ticket, releasing holds, the anonymous counter),
+the anonymous cap and the clinician-reviewed set with the 99% recall gate (URG-01).
+
+### Measuring it
+
+`python -m assistant.prescreen.report` runs the draft labelled set
+(`evals/cases/urgent/draft-set.jsonl`: invented messages, not clinician-reviewed) and prints
+recall, false positives and per-message latency. `--live` also runs the real classifier (needs
+`ANTHROPIC_API_KEY`, spends money, never runs in CI).
+
+Recorded offline run (stage 1 plus the scripted classifier; 91 messages, one local machine):
+
+| Measure | Result |
+|---|---|
+| Stage 1 recall on the cases stage 1 should catch | 100% (43/43) |
+| Stage 1 false positives on non-urgent messages | 0 of 35 |
+| Latency per message, local only | p50 about 1.8 ms, p95 about 4.7 ms |
+| Recall with the real classifier; classifier latency | not measured: no Anthropic credentials here |
