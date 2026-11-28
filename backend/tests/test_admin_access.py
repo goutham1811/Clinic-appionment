@@ -4,9 +4,10 @@ Admins get configuration and aggregates only. Patient-level data is reachable on
 privacy officer, who must give a reason; the reason and the access are written to the audit log.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import text
 
 from tests.factories import make_account, make_appointment
 from tests.staff_helpers import audit_rows, bearer, login, make_staff
@@ -196,3 +197,32 @@ def test_a_patient_session_cannot_use_break_glass(client, db, settings, clock, s
 
     assert response.status_code == 401
     assert audit_rows(db, "privacy.break_glass_access") == []
+
+
+def test_break_glass_minor_flag_follows_the_birthday_not_the_stored_column(
+    client, db, settings, clock, patient
+):
+    birth = clock.now().date().replace(year=clock.now().year - 18) + timedelta(days=30)
+    with db.begin() as conn:
+        # The stored column stays true: only the date of birth and the clock may decide.
+        conn.execute(
+            text(
+                "UPDATE patient_profiles SET relationship = 'child', date_of_birth = :d, "
+                "is_minor = true, "
+                "guardian_consent_at = :c WHERE id = :i"
+            ),
+            {"d": birth, "c": clock.now(), "i": patient["profile_id"]},
+        )
+    officer = make_staff(db, settings, role="privacy_officer")
+    url = break_glass_url(patient["profile_id"])
+
+    before = client.post(
+        url, json={"reason": REASON}, headers=bearer(login(client, clock, officer))
+    ).json()
+    clock.advance(days=45)
+    after = client.post(
+        url, json={"reason": REASON}, headers=bearer(login(client, clock, officer))
+    ).json()
+
+    assert before["profile"]["is_minor"] is True
+    assert after["profile"]["is_minor"] is False

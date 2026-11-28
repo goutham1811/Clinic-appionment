@@ -15,6 +15,7 @@ from sqlalchemy import Engine, text
 
 from app.audit import write_audit
 from app.auth.staff_sessions import StaffSession
+from app.profiles import is_minor
 from app.timeutil import to_branch_time
 
 
@@ -77,7 +78,11 @@ def read_patient_record(
             "date_of_birth": None
             if profile.date_of_birth is None
             else profile.date_of_birth.isoformat(),
-            "is_minor": profile.is_minor,
+            # Derived from the date of birth at read time (D15), as GET /profiles does; the
+            # stored column only covers a profile with no date of birth.
+            "is_minor": (
+                is_minor(profile.date_of_birth, now) if profile.date_of_birth else profile.is_minor
+            ),
             "guardian_consent_at": (
                 None
                 if profile.guardian_consent_at is None
