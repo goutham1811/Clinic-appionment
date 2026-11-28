@@ -2,9 +2,9 @@
 
 ``urgent_escalated_at`` marks the one escalation event of a ticket: the alert to the branch
 emergency contact goes out when it is first set and never again for repeat urgent messages.
-``urgent_alert_status`` is 'pending' from the escalation commit until the alert is sent, then 'sent' or
-'failed'. A failed alert, or one pending for too long (the process died before the status write),
-is retried by the next urgent message: delivery is at-least-once.
+``urgent_alert_status`` is 'pending' from the escalation commit until the alert is sent, then
+'sent' or 'failed'. A failed alert, or one pending for too long (the process died before the status
+write), is retried by the next urgent message: delivery is at-least-once.
 
 ``urgent_acknowledged_at`` is set when staff acknowledge the ticket. Until then an urgent ticket
 cannot auto-close after 24 hours of patient silence. It holds no free text.

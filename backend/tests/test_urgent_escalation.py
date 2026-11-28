@@ -594,7 +594,8 @@ def test_hnd17_a_ticket_of_another_branch_or_a_missing_one_cannot_be_opened(
 
     assert staff_get(client, elsewhere, f"/{handoff_id}").status_code == 404
     assert staff_get(client, elsewhere, "/999999").status_code == 404
-    assert audit_rows(seeded_db, "handoff.staff_view") == []  # a refused view shows nothing to audit
+    # a refused view shows nothing to audit
+    assert audit_rows(seeded_db, "handoff.staff_view") == []
 
 
 def test_hnd17_admins_and_patients_cannot_open_a_ticket(seeded_db, client, sms, clock, settings):
