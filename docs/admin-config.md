@@ -1,0 +1,26 @@
+# Admin configuration
+
+Plan sections 6, 9.8 and 12; tests STF-17 to STF-20 and AVL-10 in
+`backend/tests/test_admin_config.py`. Admin is a configuration role: none of these routes
+returns patient data. Every route needs an admin session (`403` for staff and the privacy
+officer, `401` with no session). The rules live in `backend/app/admin_config.py`.
+
+Every change runs in one transaction with its audit entry (`admin.<thing>.<verb>`, actor
+`user:<id>`, `before` and `after`). A refused change leaves nothing behind. Audit entries never
+hold passwords, TOTP secrets, names or email addresses.
+
+| What | Route | Notes |
+|---|---|---|
+| Branches | `GET/POST /admin/branches`, `PATCH /admin/branches/{id}` | A new branch is **inactive**. Staffed hours are `{"days": "daily" or [0..6], "from": "HH:MM", "to": "HH:MM"}`. |
+| Go live | `POST /admin/branches/{id}/activate`, `.../deactivate` | Activation needs staffed hours and an active doctor (`422`, with `missing`). From then on `/branches`, `/doctors` and `/availability` offer it: no deploy. Deactivation is refused while confirmed appointments are upcoming (`409`, a count only). |
+| Shifts | `GET/POST /admin/shifts`, `PATCH /admin/shifts/{id}` | A shift that doctors work cannot be edited (`409 shift_in_use`): changing a doctor's hours with appointments booked is the staff conflict check (D9). |
+| Doctors | `GET/POST /admin/doctors`, `PATCH /admin/doctors/{id}` | Creating one generates `working_hours` from the shift for the chosen weekdays (default all seven). Deactivation is refused with upcoming appointments. |
+| Services and prices | `GET/POST /admin/services`, `PATCH /admin/services/{id}` | The price is the "from" price the catalog quotes. |
+| Per-doctor price | `PUT /admin/doctors/{doctor_id}/services/{service_id}` | `{"price_override": "900.00"}` sets it, `null` clears it. Also offers the service from that doctor. |
+| Policies | `GET /admin/policies`, `PUT /admin/policies/{key}` | Typed values for the keys the backend reads (`POLICY_RULES`), text for any other key. Gates read the table on every request, so a new value applies at once. Saving the current value changes nothing. |
+| Accounts | `GET/POST /admin/users` | Staff (one branch) or admin. The response carries the TOTP secret and `otpauth://` link once; nothing returns them again. A second branch means a second account. |
+
+Prices and policy text are versioned. `price_versions` has one numbered history per service
+price and one per doctor override (a null price is a cleared override); `policy_versions` has
+one per policy. Something that existed before its first admin change becomes version 1 with no
+author. The audit log records who changed what.

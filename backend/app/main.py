@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import auth, availability, catalog, health, staff_auth
+from app.api import admin, auth, availability, catalog, health, staff_auth
 from app.auth.otp import OtpService
 from app.auth.staff import StaffAuthService
 from app.cache import make_redis
@@ -50,6 +50,7 @@ def create_app(
     app.include_router(availability.router)
     app.include_router(auth.router)
     app.include_router(staff_auth.router)
+    app.include_router(admin.router)
     return app
 
 
