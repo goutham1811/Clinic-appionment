@@ -3,7 +3,7 @@
 Plan sections 8.6, 9.7 and 12 (D33). Tests: `backend/tests/test_staff_inbox.py` (STF-13 to STF-16,
 and the API side of UI-10).
 
-Both routes need a front-desk (`staff`) session and only reach tickets of the staff member's own
+The ticket and inbox routes need a front-desk (`staff`) session and only reach tickets of the staff member's own
 branch. Admins, the privacy officer, patients and visitors are refused (`403` or `401`).
 
 ## Inbox
@@ -24,6 +24,19 @@ returns the same `404`.
   the staff user, the ticket id and how many messages were shown. Never any text. Listing the
   inbox is not a view and is not audited. A refused view is not audited as a view.
 - Viewing changes nothing on the ticket.
+
+## Urgent escalation
+
+Plan D52. Tests: `backend/tests/test_urgent_escalation.py` (HND-13 to HND-18). An urgent message
+raises the patient's one open ticket in place (or opens it), adds the triggering message to the
+thread so staff see it, and sends one alert to the branch emergency contact whatever the desk
+hours. Repeat urgent messages only add to the thread. The alert is at-least-once (see `README.md`).
+
+- `POST /handoffs/urgent` (verified patient; the pre-screen's host call, in no agent's tool list)
+  takes `{message, branch_id?}`; `POST /handoffs` with `priority: urgent` escalates the same way.
+- `POST /staff/handoffs/{id}/acknowledge` (front-desk, own branch) records the acknowledgement.
+  `404` for another branch, `409 handoff_closed`, `409 not_urgent`.
+- An urgent ticket is not auto-closed before it is acknowledged.
 
 ## What does not exist
 

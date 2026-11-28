@@ -628,9 +628,9 @@ def test_hnd10_a_staff_reply_does_not_count_as_patient_activity(
     assert close_silent_handoffs(seeded_db, clock.now()) == 1
 
 
-def test_hnd10_an_urgent_ticket_is_never_auto_closed_here(seeded_db, client, sms, clock):
-    # Urgent tickets wait for staff acknowledgement before they can auto-close (D52). That
-    # acknowledgement belongs to the urgent-escalation slice, so until then none auto-closes.
+def test_hnd10_an_unacknowledged_urgent_ticket_is_not_auto_closed(seeded_db, client, sms, clock):
+    # Urgent tickets wait for staff acknowledgement before they can auto-close (D52); the
+    # acknowledgement itself is covered in test_urgent_escalation.py (HND-15).
     patient = sign_in(client, sms)
     create(client, patient, branches(seeded_db)[0].id, reason_code="urgent", priority="urgent")
     clock.advance(days=3)

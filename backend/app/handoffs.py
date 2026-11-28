@@ -1,6 +1,6 @@
 """The shared human handoff mechanism (plan sections 6 and 8.6): tickets, the thread, staffed
-hours, the 15-minute fallback, "never mind", the content-free SMS nudge and the 24-hour
-auto-close.
+hours, the 15-minute fallback, "never mind", the content-free SMS nudge, the 24-hour auto-close
+and urgent escalation (D52).
 
 One open ticket per patient account (D52 and gate 18): a repeat call updates it. The identity
 always comes from the server session; nothing here takes a patient from a request argument.
@@ -45,6 +45,13 @@ NUDGE_TEXT = "You have a reply from the clinic. Open the chat to see it: {link}"
 EMERGENCY_LINE = "112 or 108"
 # Staff see the summary plus this many of the latest messages, in the one ticket (D33).
 STAFF_VIEW_MESSAGES = 10
+# To the branch emergency contact on an escalation. No patient, no message text (section 12).
+ALERT_TEXT = (
+    "Urgent: a patient message at {branch} needs staff attention now. Open the staff inbox."
+)
+# What a ticket opened by an urgent message says. The patient's own words go only in the thread.
+URGENT_ALERT_PENDING_RETRY_SECONDS = 120
+URGENT_SUMMARY = "Urgent message from the patient. See the thread."
 
 
 class VerificationRequired(Exception):
@@ -71,11 +78,24 @@ class HandoffClosed(Exception):
     pass
 
 
+class NotUrgent(Exception):
+    """Only an urgent ticket has an acknowledgement."""
+
+
 @dataclass(frozen=True)
 class CreateResult:
     created: bool
     handoff: dict[str, Any]
     desk: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class UrgentResult:
+    created: bool
+    escalated: bool  # True only for the message that made the escalation event
+    handoff: dict[str, Any]
+    desk: dict[str, Any]
+    emergency: dict[str, Any]
 
 
 def _handoff_view(row: Any) -> dict[str, Any]:
@@ -159,7 +179,10 @@ def anonymous_branches(engine: Engine, branch_id: int | None) -> list[dict[str, 
 
 def _branch(conn: Connection, branch_id: int) -> Any:
     return conn.execute(
-        text("SELECT id, phone, timezone, staffed_hours FROM branches WHERE id = :b"),
+        text(
+            "SELECT id, name, phone, emergency_contact, timezone, staffed_hours "
+            "FROM branches WHERE id = :b"
+        ),
         {"b": branch_id},
     ).one()
 
@@ -176,7 +199,10 @@ def _resolve_branch(conn: Connection, account_id: int, branch_id: int | None) ->
         if branch_id is None:
             raise BranchRequired
     row = conn.execute(
-        text("SELECT id, phone, timezone, staffed_hours FROM branches WHERE id = :b AND active"),
+        text(
+            "SELECT id, name, phone, emergency_contact, timezone, staffed_hours "
+            "FROM branches WHERE id = :b AND active"
+        ),
         {"b": branch_id},
     ).one_or_none()
     if row is None:
@@ -208,57 +234,84 @@ def create_handoff(
     """Open the account's ticket, or update the open one. Writes to one account are serialized
     by the account row lock, so two devices cannot both open a ticket."""
     with engine.begin() as conn:
-        verified = conn.execute(
-            text("SELECT verified FROM patient_accounts WHERE id = :a FOR UPDATE"),
-            {"a": account_id},
-        ).scalar_one_or_none()
-        if not verified:
-            raise VerificationRequired
-        existing = _open_handoff(conn, account_id, lock=True)
-        if existing is not None:
-            return _update_open_handoff(
-                conn, existing, now, reason_code=reason_code, summary=summary, priority=priority
-            )
-        branch = _resolve_branch(conn, account_id, branch_id)
-        staffed = desk_is_staffed(branch.staffed_hours, branch.timezone, now)
-        queued_for = (
-            None if staffed else next_desk_opening(branch.staffed_hours, branch.timezone, now)
-        )
-        row = conn.execute(
-            text(
-                "INSERT INTO handoffs (account_id, branch_id, reason_code, priority, "
-                "source_agent, summary, status, opened_at, created_at, queued_for, "
-                "last_patient_activity_at) "
-                "VALUES (:a, :b, :reason, :priority, :agent, :summary, 'open', :now, :now, "
-                ":queued, :now) RETURNING *"
-            ),
-            {
-                "a": account_id,
-                "b": branch.id,
-                "reason": reason_code,
-                "priority": priority,
-                "agent": source_agent,
-                "summary": summary,
-                "now": now,
-                "queued": queued_for,
-            },
-        ).one()
-        write_audit(
+        return _open_or_update(
             conn,
-            actor=f"account:{account_id}",
-            action="handoff.create",
-            entity="handoff",
-            entity_id=row.id,
-            at=now,
-            after={
-                "branch_id": branch.id,
-                "reason_code": reason_code,
-                "priority": priority,
-                "source_agent": source_agent,
-                "queued": queued_for is not None,
-            },
+            account_id,
+            now,
+            branch_id=branch_id,
+            reason_code=reason_code,
+            source_agent=source_agent,
+            summary=summary,
+            priority=priority,
         )
-        return CreateResult(True, _handoff_view(row), desk_status(branch, now))
+
+
+def _open_or_update(
+    conn: Connection,
+    account_id: int,
+    now: datetime,
+    *,
+    branch_id: int | None,
+    reason_code: str,
+    source_agent: str,
+    summary: str | None,
+    priority: str,
+    keep_summary: bool = False,
+) -> CreateResult:
+    verified = conn.execute(
+        text("SELECT verified FROM patient_accounts WHERE id = :a FOR UPDATE"),
+        {"a": account_id},
+    ).scalar_one_or_none()
+    if not verified:
+        raise VerificationRequired
+    existing = _open_handoff(conn, account_id, lock=True)
+    if existing is not None:
+        return _update_open_handoff(
+            conn,
+            existing,
+            now,
+            reason_code=reason_code,
+            summary=None if keep_summary else summary,
+            priority=priority,
+        )
+    branch = _resolve_branch(conn, account_id, branch_id)
+    staffed = desk_is_staffed(branch.staffed_hours, branch.timezone, now)
+    queued_for = None if staffed else next_desk_opening(branch.staffed_hours, branch.timezone, now)
+    row = conn.execute(
+        text(
+            "INSERT INTO handoffs (account_id, branch_id, reason_code, priority, "
+            "source_agent, summary, status, opened_at, created_at, queued_for, "
+            "last_patient_activity_at) "
+            "VALUES (:a, :b, :reason, :priority, :agent, :summary, 'open', :now, :now, "
+            ":queued, :now) RETURNING *"
+        ),
+        {
+            "a": account_id,
+            "b": branch.id,
+            "reason": reason_code,
+            "priority": priority,
+            "agent": source_agent,
+            "summary": summary,
+            "now": now,
+            "queued": queued_for,
+        },
+    ).one()
+    write_audit(
+        conn,
+        actor=f"account:{account_id}",
+        action="handoff.create",
+        entity="handoff",
+        entity_id=row.id,
+        at=now,
+        after={
+            "branch_id": branch.id,
+            "reason_code": reason_code,
+            "priority": priority,
+            "source_agent": source_agent,
+            "queued": queued_for is not None,
+        },
+    )
+    return CreateResult(True, _handoff_view(row), desk_status(branch, now))
 
 
 def _update_open_handoff(
@@ -501,15 +554,15 @@ def _send_nudge(sms: SmsProvider, settings: Settings, phone: str) -> str:
 def close_silent_handoffs(engine: Engine, now: datetime, silent_hours: int = 24) -> int:
     """Close tickets after 24 hours of patient silence (D32). Returns how many closed.
 
-    An urgent ticket waits for staff acknowledgement before it can auto-close (D52). That
-    acknowledgement arrives with the urgent-escalation slice, so urgent tickets never auto-close
-    here.
+    An urgent ticket waits for staff acknowledgement before it can auto-close (D52); once staff
+    acknowledge it, it closes after 24 hours of silence like any other.
     """
     with engine.begin() as conn:
         ids = (
             conn.execute(
                 text(
-                    "SELECT id FROM handoffs WHERE status <> 'closed' AND priority <> 'urgent' "
+                    "SELECT id FROM handoffs WHERE status <> 'closed' "
+                    "AND (priority <> 'urgent' OR urgent_acknowledged_at IS NOT NULL) "
                     "AND last_patient_activity_at <= :cutoff ORDER BY id FOR UPDATE"
                 ),
                 {"cutoff": now - timedelta(hours=silent_hours)},
@@ -531,6 +584,143 @@ def close_silent_handoffs(engine: Engine, now: datetime, silent_hours: int = 24)
     return len(ids)
 
 
+def emergency_card(branch: Any) -> dict[str, Any]:
+    """The server-authored emergency guidance shown on every urgent message: 112 or 108 plus the
+    branch's emergency contact (D20). It gives no medical advice."""
+    return {
+        "emergency_line": EMERGENCY_LINE,
+        "branch_emergency_contact": branch.emergency_contact,
+        "branch_phone": branch.phone,
+        "message": (
+            f"If this is an emergency, call {EMERGENCY_LINE} now. You can also call the "
+            f"branch emergency contact on {branch.emergency_contact}."
+        ),
+    }
+
+
+def escalate_urgent(
+    engine: Engine,
+    sms: SmsProvider,
+    metrics: Metrics,
+    account_id: int,
+    now: datetime,
+    *,
+    branch_id: int | None,
+    reason_code: str = "urgent",
+    source_agent: str = "orchestrator",
+    summary: str | None = URGENT_SUMMARY,
+    update_summary: bool = False,
+    message: str | None = None,
+) -> UrgentResult:
+    """Escalate the account's one ticket to urgent, in place (D52).
+
+    The ticket is opened if none is, or raised if one is; it never gets a second. ``message`` is
+    the triggering message: it joins the thread, so staff see it. ``summary`` goes on a new
+    ticket; an open one keeps its own unless ``update_summary`` is set.
+
+    The first escalation of a ticket is the escalation event and sends one alert to the branch
+    emergency contact at once, whatever the desk hours; repeat urgent messages only add to the
+    thread. The escalation commits with the alert marked 'pending', then the alert is sent and
+    marked 'sent' or 'failed'. A 'failed' alert, or a 'pending' one older than
+    URGENT_ALERT_PENDING_RETRY_SECONDS (the process died before the status write), is retried by
+    the next urgent message. Delivery is at-least-once: a rare duplicate alert is accepted, a
+    silent loss is not. The emergency card comes back every time.
+    """
+    with engine.begin() as conn:
+        result = _open_or_update(
+            conn,
+            account_id,
+            now,
+            branch_id=branch_id,
+            reason_code=reason_code,
+            source_agent=source_agent,
+            summary=summary,
+            priority="urgent",
+            keep_summary=not update_summary,  # by default an open ticket keeps its own summary
+        )
+        handoff_id = result.handoff["id"]
+        if message is not None:
+            conn.execute(
+                text(
+                    "INSERT INTO handoff_messages (handoff_id, sender, body, created_at) "
+                    "VALUES (:h, 'patient', :body, :now)"
+                ),
+                {"h": handoff_id, "body": message, "now": now},
+            )
+        row = conn.execute(
+            text("SELECT * FROM handoffs WHERE id = :id FOR UPDATE"), {"id": handoff_id}
+        ).one()
+        branch = _branch(conn, row.branch_id)
+        escalated = row.urgent_escalated_at is None
+        if escalated:
+            conn.execute(
+                text(
+                    "UPDATE handoffs SET urgent_escalated_at = :now, "
+                    "urgent_alert_status = 'pending' WHERE id = :id"
+                ),
+                {"now": now, "id": handoff_id},
+            )
+            write_audit(
+                conn,
+                actor=f"account:{account_id}",
+                action="handoff.urgent_escalate",
+                entity="handoff",
+                entity_id=handoff_id,
+                at=now,
+                after={"branch_id": branch.id, "queued": row.queued_for is not None},
+            )
+        needs_alert = (
+            escalated
+            or row.urgent_alert_status == "failed"
+            or (
+                row.urgent_alert_status == "pending"
+                and now - row.urgent_escalated_at
+                >= timedelta(seconds=URGENT_ALERT_PENDING_RETRY_SECONDS)
+            )
+        )
+    if escalated:
+        metrics.inc("handoff_urgent_escalation")
+    if needs_alert:
+        # Sent after the ticket has committed, so a slow or failing provider never holds the
+        # ticket row or loses the patient's message.
+        status = _send_alert(sms, branch)
+        with engine.begin() as conn:
+            # Never regress 'sent': a slow request whose send fails must not undo a retry's success.
+            conn.execute(
+                text(
+                    "UPDATE handoffs SET urgent_alert_status = :s "
+                    "WHERE id = :id AND urgent_alert_status IN ('pending', 'failed')"
+                ),
+                {"s": status, "id": handoff_id},
+            )
+    return UrgentResult(
+        result.created,
+        escalated,
+        _handoff_view(row),
+        result.desk,
+        emergency_card(branch),
+    )
+
+
+def _send_alert(sms: SmsProvider, branch: Any) -> str:
+    try:
+        sms.send(branch.emergency_contact, ALERT_TEXT.format(branch=branch.name))
+    except Exception:
+        log.warning("urgent alert could not be sent")  # never log the number or any text
+        return "failed"
+    return "sent"
+
+
+def _staff_handoff_view(row: Any) -> dict[str, Any]:
+    return {
+        **_handoff_view(row),
+        "urgent_acknowledged": row.urgent_acknowledged_at is not None,
+        "urgent_acknowledged_at": (
+            None if row.urgent_acknowledged_at is None else utc_iso(row.urgent_acknowledged_at)
+        ),
+    }
+
+
 def staff_inbox(engine: Engine, staff_branch_id: int | None) -> list[dict[str, Any]]:
     """The open tickets of the staff member's own branch, urgent first, then the oldest.
 
@@ -545,7 +735,7 @@ def staff_inbox(engine: Engine, staff_branch_id: int | None) -> list[dict[str, A
             ),
             {"b": staff_branch_id},
         ).all()
-    return [_handoff_view(row) for row in rows]
+    return [_staff_handoff_view(row) for row in rows]
 
 
 def staff_view_ticket(
@@ -585,6 +775,46 @@ def staff_view_ticket(
             after={"messages_shown": len(latest)},
         )
     return {
-        "handoff": {**_handoff_view(handoff), "summary": handoff.summary},
+        "handoff": {**_staff_handoff_view(handoff), "summary": handoff.summary},
         "messages": [_message_view(row) for row in latest],
     }
+
+
+def acknowledge_urgent(
+    engine: Engine,
+    *,
+    staff_user_id: int,
+    staff_branch_id: int | None,
+    handoff_id: int,
+    now: datetime,
+) -> dict[str, Any]:
+    """Staff acknowledge an urgent ticket of their own branch. Until then it cannot auto-close
+    (D52). The first acknowledgement stands; repeating it changes nothing."""
+    with engine.begin() as conn:
+        handoff = conn.execute(
+            text("SELECT * FROM handoffs WHERE id = :id AND branch_id = :b FOR UPDATE"),
+            {"id": handoff_id, "b": staff_branch_id},
+        ).one_or_none()
+        if handoff is None:
+            raise HandoffNotFound
+        if handoff.status == "closed":
+            raise HandoffClosed
+        if handoff.priority != "urgent":
+            raise NotUrgent
+        if handoff.urgent_acknowledged_at is None:
+            handoff = conn.execute(
+                text(
+                    "UPDATE handoffs SET urgent_acknowledged_at = :now, "
+                    "urgent_acknowledged_by = :u WHERE id = :id RETURNING *"
+                ),
+                {"now": now, "u": staff_user_id, "id": handoff.id},
+            ).one()
+            write_audit(
+                conn,
+                actor=f"user:{staff_user_id}",
+                action="handoff.urgent_acknowledge",
+                entity="handoff",
+                entity_id=handoff.id,
+                at=now,
+            )
+    return _staff_handoff_view(handoff)
