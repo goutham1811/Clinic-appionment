@@ -7,8 +7,9 @@ Only the backend turns a hold into an appointment, and only when the patient pre
 Postgres is authoritative; Redis is never read here, so flushing it loses nothing. Three layers
 keep a time from being booked twice:
 
-1. every write takes row locks in one order, the patient account first and then the doctor, so
-   writes for one account and for one doctor are serialized and the checks below cannot race;
+1. every write takes row locks in one order, the patient account first, then the doctor, then
+   pending_actions rows, so writes for one account and for one doctor are serialized and the
+   checks below cannot race;
 2. a hold re-checks the time against the availability engine (the same rules a patient saw:
    working hours, time off, appointments, other holds, buffers, notice and window);
 3. the database refuses overlapping appointments and overlapping live holds for one doctor, and
