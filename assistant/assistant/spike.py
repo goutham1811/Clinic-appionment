@@ -3,10 +3,9 @@
 It measures the three thresholds and applies the plan's rule for the fold decision:
 
 - NFR-01  routing accuracy on the 100-message labelled set (orchestrator alone).
-- NFR-02  latency added by the orchestrator hop: the time the orchestrator's own model calls
-          take in a turn (the routing call and the final reply), because the specialist does
-          the work a single agent would do anyway. The end-to-end difference against the
-          single-agent baseline is reported beside it as a cross-check.
+- NFR-02  latency added by the orchestrator hop: the end-to-end model time of a paired turn
+          minus the single-agent baseline's. The orchestrator's own calls (routing call and
+          final reply) are printed beside it as information only.
 - NFR-03  tokens per turn against the single-agent baseline (all model calls in a turn).
 - NFR-04  any miss means folding FAQ and Cancellation into the orchestrator.
 
