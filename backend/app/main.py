@@ -3,8 +3,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import auth, availability, catalog, health
+from app.api import auth, availability, catalog, health, staff_auth
 from app.auth.otp import OtpService
+from app.auth.staff import StaffAuthService
 from app.cache import make_redis
 from app.clock import Clock, SystemClock
 from app.config import Settings
@@ -41,10 +42,14 @@ def create_app(
     app.state.otp = OtpService(
         app.state.engine, settings, app.state.sms, app.state.email, app.state.metrics
     )
+    app.state.staff_auth = StaffAuthService(
+        app.state.engine, settings, app.state.email, app.state.metrics
+    )
     app.include_router(health.router)
     app.include_router(catalog.router)
     app.include_router(availability.router)
     app.include_router(auth.router)
+    app.include_router(staff_auth.router)
     return app
 
 

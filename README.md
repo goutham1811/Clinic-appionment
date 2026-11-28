@@ -63,14 +63,14 @@ result and decision, are in `docs/agents.md`.
 ## Layout
 
 ```
-backend/app/        API, config, clock, database, patient login (app/auth), SMS and email provider interfaces, Celery jobs
-backend/migrations/ Alembic migrations (0001 base schema, plan section 6; 0002 patient login)
+backend/app/        API, config, clock, database, patient and staff login (app/auth), SMS and email provider interfaces, Celery jobs
+backend/migrations/ Alembic migrations (0001 base schema, plan section 6; 0002 patient login, 0003 staff login)
 backend/seed/       invented demo clinic data and its loader
 backend/app/defaults.py  default policies and retention periods (installed by migration 0001)
 backend/tests/      pytest suite
 assistant/          orchestrator, Booking Agent, stub backend and the spike harness (tests alongside)
 evals/cases/        labelled eval cases (routing/spike-100.jsonl is the 100-message spike set)
-docs/               plan, deployment and data protection
+docs/               plan, deployment and data protection, staff sign-in and break-glass
 ```
 
 Encryption in transit and at rest is described in `docs/deployment.md`.

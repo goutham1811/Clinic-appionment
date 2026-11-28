@@ -1,0 +1,74 @@
+# Staff and admin sign-in
+
+Plan section 12 (D21, D39, D47). This page is how staff, admin and privacy-officer logins
+work, and the break-glass step for a locked last admin. The rules live in
+`backend/app/auth/staff.py` and are tested in `backend/tests/test_staff_auth.py` and
+`test_staff_lockout.py`. There is no doctor login in v1 (D22): only `staff`, `admin` and
+`privacy_officer` accounts can hold a password and an authenticator secret.
+
+## Sign-in
+
+`POST /staff/auth/login` takes `email`, `password` and `totp_code`. All three are required;
+a password alone never opens a session. Any failure returns the same `401` body, whichever part
+was wrong and even when the account is locked, so the response never says the account exists or
+is locked.
+
+- The authenticator is standard TOTP: 6 digits, 30-second steps, one step of clock drift either
+  way. A code works once (replaying a used code fails).
+- The password is stored as a scrypt hash. The TOTP secret is encrypted with
+  `MFA_ENCRYPTION_KEY` before it is stored. Hosted environments refuse to start without that key.
+  Losing the key means every staff member must enrol their authenticator again.
+- A session ends after 30 idle minutes. There is no remembered device.
+- Every attempt, successful or not, is written to `audit_log` (`staff.login`). Entries hold the
+  account id, the result, a coarse reason and a keyed hash of the client IP. They never hold
+  passwords, codes or email addresses.
+
+## Lockout
+
+- Five failed logins in a row (wrong password or wrong code) lock the account for 15 minutes.
+- The lock is a fixed window. Attempts made while locked, even with the right password and code,
+  do not extend it and do not raise the counter. The account unlocks 15 minutes after the lock
+  was set, on its own.
+- A successful login resets the counter. When a lock runs out, the next run of five starts from
+  zero.
+- A lock writes `staff.account_locked` to the audit log, adds a row to `admin_alerts` and emails
+  the other admins (no name, address or credential in the message). An admin reads the alerts at
+  `GET /staff/alerts`. The person locked out sees only the generic error.
+- A live session is not ended by a lock, because the lock stops sign-in, not sessions already
+  open.
+
+## Unlocking
+
+| Who | How | Rules |
+|---|---|---|
+| An admin | `POST /staff/users/{id}/unlock` | Works on staff, admin and privacy-officer accounts. An admin can unlock another admin, never their own account (`403`). Audited as `staff.unlock`. |
+| The privacy officer | `POST /staff/users/{id}/break-glass-unlock` with a `reason` | Only for an admin account that is the last one able to sign in. Refused with `409` when another admin is not locked. A blank reason is refused. Audited as `staff.break_glass_unlock` with the reason. |
+| Operations | `python -m app.auth.break_glass` (below) | Same rules and audit as the privacy officer, for when no officer can sign in. |
+
+## Break-glass: the last admin is locked
+
+Use this only when every admin account is locked (or there is one admin and it is locked) and
+waiting 15 minutes is not acceptable. If another admin can sign in, they unlock the account
+from the portal instead.
+
+1. Confirm who is asking, in person or by a call back to a number already on file. Never act on
+   an unverified request.
+2. Either the privacy officer signs in and calls `POST /staff/users/{admin_id}/break-glass-unlock`
+   with `{"reason": "..."}`, or operations runs, from `backend/` with the production
+   `DATABASE_URL` set:
+
+   ```bash
+   python -m app.auth.break_glass --email ADMIN_EMAIL --operator YOUR_NAME --reason "Ticket 123: sole admin locked out"
+   ```
+
+3. The reason is required and is written to the audit log with the actor (the officer's account
+   or `operations:YOUR_NAME`). Put a ticket number or a plain sentence in it. No patient data.
+4. The admin can sign in at once. Check the `staff.account_locked` entries around that time for
+   signs of someone guessing the password, and have the admin change their password if there are.
+
+## Creating accounts
+
+`app.auth.staff.create_staff_user` creates a login and returns the TOTP secret and the
+`otpauth://` link once. It refuses any role other than the three above. The admin portal
+(accounts and TOTP enrolment) calls it; until that ships, accounts are created from a
+Python shell with a database connection.

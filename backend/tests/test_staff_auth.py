@@ -1,0 +1,234 @@
+"""AUTH-10 to AUTH-14: staff and admin login (plan section 12, D21, D39).
+
+Passwords, emails and TOTP secrets here are invented. Time only moves when a test moves it.
+"""
+
+import pytest
+from sqlalchemy import text
+
+from app.auth.crypto import hash_token
+from app.auth.secret_box import SecretBox
+from app.auth.staff import RoleNotAllowed, create_staff_user
+from app.auth.totp import code_at
+from tests.auth_helpers import login as patient_login
+from tests.staff_helpers import (
+    CHEAP_SCRYPT,
+    PASSWORD,
+    WRONG_PASSWORD,
+    attempt_login,
+    audit_rows,
+    bearer,
+    login,
+    make_staff,
+    user_row,
+    wrong_code,
+)
+
+ROLES = ["staff", "admin", "privacy_officer"]
+
+
+def session_count(db) -> int:
+    with db.connect() as conn:
+        return conn.execute(text("SELECT count(*) FROM staff_sessions")).scalar_one()
+
+
+def test_auth10_a_password_alone_is_refused_until_a_valid_code_is_given(
+    client, db, settings, clock
+):
+    user = make_staff(db, settings)
+    password_only = client.post(
+        "/staff/auth/login", json={"email": user.email, "password": user.password}
+    )
+    assert password_only.status_code in (401, 422)
+    assert "session_token" not in password_only.text
+    empty_code = attempt_login(client, clock, user, code="")
+    assert empty_code.status_code in (401, 422)
+    assert session_count(db) == 0
+
+    ok = attempt_login(client, clock, user)
+    assert ok.status_code == 200
+    assert ok.json()["role"] == "staff"
+    assert session_count(db) == 1
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_auth11_a_wrong_code_is_rejected_for_every_role(client, db, settings, clock, role):
+    user = make_staff(db, settings, role=role)
+    response = attempt_login(client, clock, user, code=wrong_code(user, clock))
+    assert response.status_code == 401
+    assert "session_token" not in response.text
+    assert session_count(db) == 0
+
+
+def test_a_wrong_password_with_a_valid_code_is_rejected(client, db, settings, clock):
+    user = make_staff(db, settings)
+    assert attempt_login(client, clock, user, password=WRONG_PASSWORD).status_code == 401
+    assert session_count(db) == 0
+
+
+def test_a_code_cannot_be_replayed(client, db, settings, clock):
+    user = make_staff(db, settings)
+    code = code_at(user.totp_secret, clock.now())
+    assert attempt_login(client, clock, user, code=code).status_code == 200
+    assert attempt_login(client, clock, user, code=code).status_code == 401
+    clock.advance(seconds=30)  # the next code is fine
+    assert attempt_login(client, clock, user).status_code == 200
+
+
+def test_the_login_response_never_names_which_part_was_wrong(client, db, settings, clock):
+    user = make_staff(db, settings)
+    bad_password = attempt_login(client, clock, user, password=WRONG_PASSWORD)
+    bad_code = attempt_login(client, clock, user, code=wrong_code(user, clock))
+    unknown = attempt_login(client, clock, user, email="nobody@example.invalid")
+    assert bad_password.status_code == bad_code.status_code == unknown.status_code == 401
+    assert bad_password.json() == bad_code.json() == unknown.json()
+
+
+def test_email_matching_ignores_case(client, db, settings, clock):
+    user = make_staff(db, settings, email="Front.Desk@Example.Invalid")
+    assert attempt_login(client, clock, user, email="front.desk@example.invalid").status_code == 200
+
+
+def test_the_password_and_totp_secret_are_not_stored_in_the_clear(db, settings):
+    user = make_staff(db, settings)
+    with db.connect() as conn:
+        row = conn.execute(
+            text("SELECT password_hash, mfa_secret FROM users WHERE id = :i"), {"i": user.id}
+        ).one()
+    assert user.password not in row.password_hash
+    assert user.totp_secret not in row.mfa_secret
+    assert SecretBox(settings.mfa_encryption_key).decrypt(row.mfa_secret) == user.totp_secret
+
+
+def test_auth13_a_staff_session_expires_after_30_idle_minutes(client, db, settings, clock):
+    user = make_staff(db, settings)
+    session = login(client, clock, user)
+    clock.advance(minutes=29, seconds=59)
+    assert client.get("/staff/auth/session", headers=bearer(session)).status_code == 200
+    clock.advance(minutes=29)  # the idle timer slides with activity
+    assert client.get("/staff/auth/session", headers=bearer(session)).status_code == 200
+    clock.advance(minutes=30)
+    expired = client.get("/staff/auth/session", headers=bearer(session))
+    assert expired.status_code == 401
+    assert expired.json()["detail"]["code"] == "session_expired"
+    assert client.get("/staff/auth/session", headers=bearer(session)).status_code == 401
+
+
+def test_a_staff_session_reports_who_is_signed_in(client, db, settings, clock):
+    user = make_staff(db, settings, role="admin")
+    session = login(client, clock, user)
+    body = client.get("/staff/auth/session", headers=bearer(session)).json()
+    assert body["role"] == "admin" and body["user_id"] == user.id
+
+
+def test_staff_and_patient_sessions_do_not_open_each_others_routes(
+    client, db, settings, clock, sms
+):
+    user = make_staff(db, settings)
+    staff_session = login(client, clock, user)
+    patient_session = patient_login(client, sms)
+    assert client.get("/staff/auth/session").status_code == 401
+    assert client.get("/staff/auth/session", headers=bearer(patient_session)).status_code == 401
+    patient_headers = {"Authorization": f"Bearer {staff_session['session_token']}"}
+    assert client.get("/auth/session", headers=patient_headers).status_code == 401
+
+
+def test_session_tokens_are_stored_hashed(client, db, settings, clock):
+    user = make_staff(db, settings)
+    session = login(client, clock, user)
+    with db.connect() as conn:
+        stored = conn.execute(text("SELECT token_hash FROM staff_sessions")).scalar_one()
+    assert stored == hash_token(session["session_token"])
+
+
+def test_auth14_every_login_attempt_is_audited(client, db, settings, clock):
+    user = make_staff(db, settings, role="admin")
+    attempt_login(client, clock, user, password=WRONG_PASSWORD)
+    attempt_login(client, clock, user, code=wrong_code(user, clock))
+    attempt_login(client, clock, user, email="nobody@example.invalid")
+    attempt_login(client, clock, user)
+
+    rows = audit_rows(db, "staff.login")
+    assert [row.after["result"] for row in rows] == ["failed", "failed", "failed", "success"]
+    assert rows[0].actor == rows[3].actor == f"user:{user.id}"
+    assert rows[0].entity == "user" and rows[0].entity_id == str(user.id)
+    assert rows[2].entity_id is None  # an unknown email names no account
+    assert all(row.at == clock.now() for row in rows)
+
+
+def test_the_audit_log_holds_no_secrets_or_addresses(client, db, settings, clock):
+    user = make_staff(db, settings)
+    code = code_at(user.totp_secret, clock.now())
+    attempt_login(client, clock, user, password=WRONG_PASSWORD, code=code)
+    attempt_login(client, clock, user, email="someone.else@example.invalid")
+    attempt_login(client, clock, user)
+    dump = str([tuple(map(str, row)) for row in audit_rows(db)])
+    for secret in (
+        user.password,
+        WRONG_PASSWORD,
+        code,
+        user.totp_secret,
+        "someone.else",
+        "testclient",
+    ):
+        assert secret not in dump
+    assert user.email not in dump
+
+
+def test_a_successful_login_records_the_time_and_resets_nothing_else(client, db, settings, clock):
+    user = make_staff(db, settings)
+    login(client, clock, user)
+    row = user_row(db, user.id)
+    assert row.last_login_at == clock.now() and row.failed_logins == 0 and row.locked_until is None
+
+
+# ---- AUTH-18: no doctor login ----
+
+
+@pytest.mark.parametrize("role", ["doctor", "patient", "root", ""])
+def test_auth18_only_staff_admin_and_privacy_officer_accounts_can_be_created(db, settings, role):
+    with pytest.raises(RoleNotAllowed), db.begin() as conn:
+        create_staff_user(
+            conn,
+            settings,
+            role=role,
+            email="doctor@example.invalid",
+            password=PASSWORD,
+            scrypt_n=CHEAP_SCRYPT,
+        )
+    with db.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM users")).scalar_one() == 0
+
+
+def test_auth18_a_doctor_has_no_credentials_and_cannot_log_in(client, db, settings, clock):
+    with db.connect() as conn:
+        columns = set(
+            conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = 'doctors'"
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert not columns & {"email", "password_hash", "mfa_secret", "phone", "user_id"}
+    # A patient row (the only other kind with a phone) cannot be used for staff login either.
+    with db.begin() as conn:
+        conn.execute(
+            text("INSERT INTO users (role, email) VALUES ('patient', 'p@example.invalid')")
+        )
+    ghost = make_staff(db, settings, email="ghost@example.invalid")
+    assert attempt_login(client, clock, ghost, email="p@example.invalid").status_code == 401
+    assert attempt_login(client, clock, ghost, email="doctor@example.invalid").status_code == 401
+
+
+def test_a_staff_account_needs_a_branch_and_a_long_password(db, settings):
+    with pytest.raises(ValueError, match="branch"), db.begin() as conn:
+        create_staff_user(
+            conn, settings, role="staff", email="a@example.invalid", password=PASSWORD
+        )
+    with pytest.raises(ValueError, match="password"), db.begin() as conn:
+        create_staff_user(
+            conn, settings, role="admin", email="b@example.invalid", password="too short"
+        )

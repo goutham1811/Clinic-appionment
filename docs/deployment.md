@@ -50,9 +50,11 @@ Use the provider's managed encryption. Nothing in the app depends on a particula
   Automated backups, point-in-time recovery logs and read replicas inherit the same key.
 - **Redis:** at-rest encryption on where the provider offers it. Redis holds only disposable
   data (task state, rate limits, the Celery broker), never the only copy of anything.
-- **Application-level:** the `users.mfa_secret` column holds a TOTP secret. The auth slice
-  encrypts it in the application before it is stored, with a key from the environment. The
-  column is not readable as plain text even with database access.
+- **Application-level:** the `users.mfa_secret` column holds a TOTP secret. The app encrypts it
+  before it is stored, with `MFA_ENCRYPTION_KEY` from the environment (`app/auth/secret_box.py`).
+  The column is not readable as plain text even with database access. Back the key up with the
+  other secrets: losing it means every staff member enrols their authenticator again. See
+  `docs/staff-auth.md`.
 - **Secrets:** environment variables from the host's secret store. The repo holds only
   `.env.example`.
 
@@ -69,7 +71,8 @@ No patient data is copied into staging, tests or fixtures; the seed data is inve
 3. Set `ENVIRONMENT`, `DATABASE_URL`, `DATABASE_SSLMODE=verify-full`, `DATABASE_SSLROOTCERT`
    and `REDIS_URL` (`rediss://`) as secrets. Also set `SLOT_TOKEN_SECRET` (at least 32 random
    characters, for example `openssl rand -hex 32`): it signs slot tokens, and the app refuses to
-   start in staging or production without it.
+   start in staging or production without it. `AUTH_SECRET` and `MFA_ENCRYPTION_KEY` (at least 32
+   characters) are required the same way.
 4. Run `alembic upgrade head`. It creates the schema and installs the default policies and
    retention rows (`app/defaults.py`), which every environment needs. Run `python -m seed.load`
    only in local and staging: production never gets the demo clinic.

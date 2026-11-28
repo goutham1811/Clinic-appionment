@@ -33,6 +33,7 @@ def test_hosted_environments_require_verified_tls_to_postgres(environment):
         database_sslrootcert="/etc/ssl/certs/provider-ca.pem",
         slot_token_secret=SECRET,
         auth_secret="x" * 32,
+        mfa_encryption_key="m" * 32,
     )
 
 
@@ -44,6 +45,7 @@ def test_hosted_environments_require_a_real_slot_token_secret(environment):
         redis_url=SECURE_REDIS,
         database_sslmode="verify-full",
         auth_secret="x" * 32,
+        mfa_encryption_key="m" * 32,
     )
     with pytest.raises(ValidationError, match="slot_token_secret"):
         Settings(**hosted)  # the development default is refused
@@ -72,6 +74,7 @@ def test_engine_passes_tls_settings_and_pins_the_session_to_utc():
         database_sslrootcert="/etc/ssl/certs/provider-ca.pem",
         slot_token_secret=SECRET,
         auth_secret="x" * 32,
+        mfa_encryption_key="m" * 32,
     )
     kwargs = connect_args(settings)
     assert kwargs["sslmode"] == "verify-full"
@@ -87,10 +90,28 @@ def test_hosted_environments_refuse_the_default_auth_secret(environment):
         "redis_url": SECURE_REDIS,
         "database_sslmode": "verify-full",
         "slot_token_secret": SECRET,
+        "mfa_encryption_key": "m" * 32,
     }
     with pytest.raises(ValidationError, match="auth_secret"):
         Settings(**hosted)
     Settings(**hosted, auth_secret="x" * 32)
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_hosted_environments_require_a_real_mfa_encryption_key(environment):
+    hosted = {
+        "environment": environment,
+        "database_url": PG,
+        "redis_url": SECURE_REDIS,
+        "database_sslmode": "verify-full",
+        "slot_token_secret": SECRET,
+        "auth_secret": "x" * 32,
+    }
+    with pytest.raises(ValidationError, match="mfa_encryption_key"):
+        Settings(**hosted)  # the development default is refused
+    with pytest.raises(ValidationError, match="mfa_encryption_key"):
+        Settings(**hosted, mfa_encryption_key="too-short")
+    Settings(**hosted, mfa_encryption_key="m" * 32)
 
 
 def test_the_branch_allow_list_must_hold_ip_addresses_or_networks():
