@@ -31,6 +31,13 @@ def _delete_audit_log(conn: Connection, cutoff: datetime) -> int:
 
 def _clear_handoff_text(conn: Connection, cutoff: datetime) -> int:
     # Summary and thread text go 90 days after the ticket closes; the metadata stays.
+    conn.execute(
+        text(
+            "DELETE FROM handoff_messages WHERE handoff_id IN "
+            "(SELECT id FROM handoffs WHERE status = 'closed' AND closed_at < :c)"
+        ),
+        {"c": cutoff},
+    )
     return conn.execute(
         text(
             "UPDATE handoffs SET summary = NULL "

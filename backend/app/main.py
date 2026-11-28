@@ -8,6 +8,7 @@ from app.api import (
     auth,
     availability,
     catalog,
+    handoffs,
     health,
     privacy,
     profiles,
@@ -66,6 +67,8 @@ def create_app(
     app.include_router(appointments.router)
     app.include_router(staff_accounts.router)
     app.include_router(privacy.router)
+    app.include_router(handoffs.router)
+    app.include_router(handoffs.staff_router)
     return app
 
 

@@ -5,6 +5,7 @@ from celery import Celery
 from app.clock import SystemClock
 from app.config import Settings
 from app.db import make_engine
+from app.handoffs import close_silent_handoffs
 from app.jobs.retention import run_retention
 
 settings = Settings()
@@ -13,6 +14,7 @@ celery_app = Celery("clinic", broker=settings.redis_url, backend=None)
 celery_app.conf.timezone = "UTC"
 celery_app.conf.beat_schedule = {
     "retention-daily": {"task": "clinic.retention", "schedule": 24 * 60 * 60.0},
+    "handoff-autoclose": {"task": "clinic.handoff_autoclose", "schedule": 5 * 60.0},
 }
 
 
@@ -21,5 +23,16 @@ def retention_task() -> dict[str, int | None]:
     engine = make_engine(Settings())
     try:
         return run_retention(engine, SystemClock().now())
+    finally:
+        engine.dispose()
+
+
+@celery_app.task(name="clinic.handoff_autoclose")
+def handoff_autoclose_task() -> int:
+    """Close handoff tickets after 24 hours of patient silence (plan section 8.6, D32)."""
+    settings = Settings()
+    engine = make_engine(settings)
+    try:
+        return close_silent_handoffs(engine, SystemClock().now(), settings.handoff_auto_close_hours)
     finally:
         engine.dispose()
