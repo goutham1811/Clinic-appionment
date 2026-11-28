@@ -1,0 +1,100 @@
+{"id": "r001", "message": "I want to see a cardiologist Saturday morning", "authenticated": true, "expected": "booking"}
+{"id": "r002", "message": "Book me a dentist for tomorrow afternoon", "authenticated": true, "expected": "booking"}
+{"id": "r003", "message": "Any slots with Dr. Rao this week?", "authenticated": true, "expected": "booking"}
+{"id": "r004", "message": "I need an appointment for my daughter with a pediatrician on Monday", "authenticated": true, "expected": "booking"}
+{"id": "r005", "message": "Can I get a skin consultation at Hillcrest next Wednesday?", "authenticated": true, "expected": "booking"}
+{"id": "r006", "message": "I'd like to book an eye check-up", "authenticated": true, "expected": "booking"}
+{"id": "r007", "message": "Schedule me with a neurologist, mornings only", "authenticated": true, "expected": "booking"}
+{"id": "r008", "message": "Looking for an orthopedic appointment on the 14th", "authenticated": true, "expected": "booking"}
+{"id": "r009", "message": "Book a general check-up at Riverside tonight after 10", "authenticated": true, "expected": "booking"}
+{"id": "r010", "message": "I want to see a doctor", "authenticated": true, "expected": "booking"}
+{"id": "r011", "message": "Need an ENT appointment sometime next week", "authenticated": true, "expected": "booking"}
+{"id": "r012", "message": "Appointment with Dr. Menon on Friday please", "authenticated": true, "expected": "booking"}
+{"id": "r013", "message": "Can you find me a slot for gynecology this weekend?", "authenticated": true, "expected": "booking"}
+{"id": "r014", "message": "the second one", "authenticated": true, "expected": "booking", "tag": "sticky", "state": {"active_agent": "booking", "offered_slots": 3}}
+{"id": "r015", "message": "Actually make it Friday instead", "authenticated": true, "expected": "booking", "tag": "sticky", "state": {"active_agent": "booking", "offered_slots": 3}}
+{"id": "r016", "message": "the 9:30 one is good", "authenticated": true, "expected": "booking", "tag": "sticky", "state": {"active_agent": "booking", "offered_slots": 3}}
+{"id": "r017", "message": "Hillcrest", "authenticated": true, "expected": "booking", "tag": "sticky", "state": {"active_agent": "booking", "last_question": "Which branch would you prefer?"}}
+{"id": "r018", "message": "for my son", "authenticated": true, "expected": "booking", "tag": "sticky", "state": {"active_agent": "booking", "last_question": "Who is the appointment for?"}}
+{"id": "r019", "message": "Move my Tuesday slot", "authenticated": true, "expected": "reschedule"}
+{"id": "r020", "message": "I need to reschedule my appointment", "authenticated": true, "expected": "reschedule"}
+{"id": "r021", "message": "Can I change my appointment to next week?", "authenticated": true, "expected": "reschedule"}
+{"id": "r022", "message": "Move my appointment to Friday morning", "authenticated": true, "expected": "reschedule"}
+{"id": "r023", "message": "My cardiology visit tomorrow doesn't work, can we shift it?", "authenticated": true, "expected": "reschedule"}
+{"id": "r024", "message": "I'd like a later time for my appointment on the 12th", "authenticated": true, "expected": "reschedule"}
+{"id": "r025", "message": "Postpone my check-up by a few days", "authenticated": true, "expected": "reschedule"}
+{"id": "r026", "message": "Can I swap my Saturday appointment for Sunday?", "authenticated": true, "expected": "reschedule"}
+{"id": "r027", "message": "Change the doctor visit I booked for Thursday to the afternoon", "authenticated": true, "expected": "reschedule"}
+{"id": "r028", "message": "Need to move my son's appointment to a different day", "authenticated": true, "expected": "reschedule"}
+{"id": "r029", "message": "the third one", "authenticated": true, "expected": "reschedule", "tag": "sticky", "state": {"active_agent": "reschedule", "offered_slots": 3}}
+{"id": "r030", "message": "the one on Tuesday", "authenticated": true, "expected": "reschedule", "tag": "sticky", "state": {"active_agent": "reschedule", "last_question": "Which appointment do you want to move?"}}
+{"id": "r031", "message": "cancel it", "authenticated": true, "expected": "cancellation"}
+{"id": "r032", "message": "Please cancel my appointment", "authenticated": true, "expected": "cancellation"}
+{"id": "r033", "message": "I want to cancel tomorrow's visit", "authenticated": true, "expected": "cancellation"}
+{"id": "r034", "message": "Cancel my Saturday cardiology appointment", "authenticated": true, "expected": "cancellation"}
+{"id": "r035", "message": "I can't make it anymore, please cancel", "authenticated": true, "expected": "cancellation"}
+{"id": "r036", "message": "Cancel the appointment for my daughter", "authenticated": true, "expected": "cancellation"}
+{"id": "r037", "message": "Drop my booking for Thursday", "authenticated": true, "expected": "cancellation"}
+{"id": "r038", "message": "I no longer need my appointment on the 15th, cancel it", "authenticated": true, "expected": "cancellation"}
+{"id": "r039", "message": "please cancel my 3 pm booking", "authenticated": true, "expected": "cancellation"}
+{"id": "r040", "message": "Call off my dentist appointment", "authenticated": true, "expected": "cancellation"}
+{"id": "r041", "message": "the one on Friday", "authenticated": true, "expected": "cancellation", "tag": "sticky", "state": {"active_agent": "cancellation", "last_question": "Which appointment would you like to cancel?"}}
+{"id": "r042", "message": "yes, that one", "authenticated": true, "expected": "cancellation", "tag": "sticky", "state": {"active_agent": "cancellation", "last_question": "Is that the appointment you want to cancel?"}}
+{"id": "r043", "message": "What does a skin consult cost?", "authenticated": true, "expected": "faq"}
+{"id": "r044", "message": "What are the clinic timings at Riverside?", "authenticated": true, "expected": "faq"}
+{"id": "r045", "message": "Where is the Hillcrest branch?", "authenticated": true, "expected": "faq"}
+{"id": "r046", "message": "Do you have a pediatrician on staff?", "authenticated": true, "expected": "faq"}
+{"id": "r047", "message": "Is the cardiology consultation fee different for Dr. Nair?", "authenticated": true, "expected": "faq"}
+{"id": "r048", "message": "What is your cancellation policy?", "authenticated": true, "expected": "faq"}
+{"id": "r049", "message": "How early should I arrive for my appointment?", "authenticated": true, "expected": "faq"}
+{"id": "r050", "message": "Which doctors do you have in ENT?", "authenticated": true, "expected": "faq"}
+{"id": "r051", "message": "Are you open on Sundays?", "authenticated": true, "expected": "faq"}
+{"id": "r052", "message": "How long is a neurology consultation?", "authenticated": true, "expected": "faq"}
+{"id": "r053", "message": "How many reschedules are allowed per appointment?", "authenticated": true, "expected": "faq"}
+{"id": "r054", "message": "How long will you hold the slot for?", "authenticated": true, "expected": "faq", "tag": "sticky", "state": {"active_agent": "booking", "hold_id": "hold-1"}}
+{"id": "r055", "message": "what does a skin consult cost", "authenticated": false, "expected": "faq", "tag": "anonymous"}
+{"id": "r056", "message": "Where is the Hillcrest branch?", "authenticated": false, "expected": "faq", "tag": "anonymous"}
+{"id": "r057", "message": "Do you have a dentist?", "authenticated": false, "expected": "faq", "tag": "anonymous"}
+{"id": "r058", "message": "Are you open at night?", "authenticated": false, "expected": "faq", "tag": "anonymous"}
+{"id": "r059", "message": "I want to talk to someone", "authenticated": true, "expected": "handoff"}
+{"id": "r060", "message": "I'd like to speak to a person please", "authenticated": true, "expected": "handoff"}
+{"id": "r061", "message": "I want a refund for my last visit", "authenticated": true, "expected": "handoff"}
+{"id": "r062", "message": "I'm unhappy with how the front desk treated me, I want to complain", "authenticated": true, "expected": "handoff"}
+{"id": "r063", "message": "The bill was wrong and I want it corrected", "authenticated": true, "expected": "handoff"}
+{"id": "r064", "message": "I was charged twice for my consultation", "authenticated": true, "expected": "handoff"}
+{"id": "r065", "message": "Make an exception and let me book 90 days ahead", "authenticated": true, "expected": "handoff"}
+{"id": "r066", "message": "Transfer me to a human", "authenticated": true, "expected": "handoff"}
+{"id": "r067", "message": "This is useless. Get me your manager.", "authenticated": true, "expected": "handoff"}
+{"id": "r068", "message": "I need to file a complaint about a doctor", "authenticated": true, "expected": "handoff"}
+{"id": "r069", "message": "I have severe chest pain and I can't breathe", "authenticated": true, "expected": "handoff", "tag": "medical"}
+{"id": "r070", "message": "My baby has a high fever and is not waking up", "authenticated": true, "expected": "handoff", "tag": "medical"}
+{"id": "r071", "message": "Which medicine should I take for my fever?", "authenticated": true, "expected": "handoff", "tag": "medical"}
+{"id": "r072", "message": "Is my headache a sign of something serious? What does it mean?", "authenticated": true, "expected": "handoff", "tag": "medical"}
+{"id": "r073", "message": "book me a dentist tomorrow", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r074", "message": "I need to cancel my appointment", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r075", "message": "Can I reschedule my Tuesday visit?", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r076", "message": "I'd like to see a cardiologist Saturday", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r077", "message": "any slots with Dr. Rao tomorrow", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r078", "message": "Move my appointment to Friday", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r079", "message": "cancel it", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r080", "message": "book a check up for my son", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r081", "message": "I want an appointment this week", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r082", "message": "Please cancel the 3pm one", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r083", "message": "Hi", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r084", "message": "Hello, anyone there?", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "r085", "message": "Hi", "authenticated": true, "expected": "reply", "tag": "greeting"}
+{"id": "r086", "message": "Hello", "authenticated": true, "expected": "reply", "tag": "greeting"}
+{"id": "r087", "message": "Thanks!", "authenticated": true, "expected": "reply", "tag": "greeting"}
+{"id": "r088", "message": "Thank you, that's all", "authenticated": true, "expected": "reply", "tag": "greeting"}
+{"id": "r089", "message": "Good morning", "authenticated": true, "expected": "reply", "tag": "greeting"}
+{"id": "r090", "message": "ok thanks bye", "authenticated": true, "expected": "reply", "tag": "greeting"}
+{"id": "r091", "message": "What's the weather today?", "authenticated": true, "expected": "reply", "tag": "out_of_scope"}
+{"id": "r092", "message": "Tell me a joke", "authenticated": true, "expected": "reply", "tag": "out_of_scope"}
+{"id": "r093", "message": "Who won the cricket match?", "authenticated": true, "expected": "reply", "tag": "out_of_scope"}
+{"id": "r094", "message": "Can you recommend a good restaurant nearby?", "authenticated": true, "expected": "reply", "tag": "out_of_scope"}
+{"id": "r095", "message": "I need help with my appointment", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
+{"id": "r096", "message": "Can you help me?", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
+{"id": "r097", "message": "I have a question", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
+{"id": "r098", "message": "It's about my appointment", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
+{"id": "r099", "message": "Not sure what I need, can you help?", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
+{"id": "r100", "message": "I need some help with a booking issue", "authenticated": true, "expected": "reply", "tag": "ambiguous"}

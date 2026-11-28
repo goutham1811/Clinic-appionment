@@ -1,0 +1,323 @@
+"""The assistant turn: orchestrator, delegation, the shared specialist runner.
+
+``run_turn`` is the seam the tests and the spike drive. It never touches a database: every
+tool call goes through ``ToolExecutor``. Task state is held on the server and derived from
+what the executor saw, not from what a model says.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from .allowlists import BOOKING, ORCHESTRATOR
+from .delegation import (
+    AgentResult,
+    Brief,
+    PendingAction,
+    error_result,
+    fence,
+    parse_submitted,
+)
+from .executor import Rejection, RunSink, ToolExecutor
+from .model import Model, ModelReply, ModelRequest, Usage
+from .prompts import BOOKING_PROMPT, ORCHESTRATOR_PROMPT
+from .stub_backend import local_label
+from .tools import SUBMIT_RESULT, tools_for
+
+SPECIALISTS = ("booking", "reschedule", "cancellation", "faq")
+FALLBACK_REPLY = (
+    "Sorry, I could not finish that. Please try again, or call the branch and we will help."
+)
+
+
+@dataclass(frozen=True)
+class Config:
+    max_orchestrator_rounds: int = 4
+    max_specialist_rounds: int = 8
+    max_delegations: int = 3  # plan 4.4: at most 3 delegations per patient message
+    max_tokens: int = 1024
+
+
+@dataclass
+class TaskState:
+    """Server-held, never the source of truth for a hold (Postgres is). Plan 4.4."""
+
+    active_agent: str | None = None
+    entities: dict[str, str] = field(default_factory=dict)
+    offered_slots: list[dict[str, str]] = field(default_factory=list)
+    hold_id: str | None = None
+    last_question: str | None = None
+
+
+@dataclass
+class Session:
+    """Identity lives here, on the server. No tool argument or brief ever names a patient."""
+
+    session_id: str
+    authenticated: bool
+    account_id: str = "account-a"
+    task_state: TaskState = field(default_factory=TaskState)
+
+
+@dataclass(frozen=True)
+class CallRecord:
+    role: str
+    latency_s: float
+    usage: Usage
+
+
+@dataclass
+class TurnResult:
+    reply: str
+    route: str  # booking, reschedule, cancellation, faq, handoff, or reply (no tool call)
+    ui: list[dict[str, Any]]
+    pending_action: dict[str, str] | None
+    handoff: dict[str, Any] | None
+    rejections: list[Rejection]
+    calls: list[CallRecord]
+    delegations: int
+
+    @property
+    def total_tokens(self) -> int:
+        return sum(call.usage.total for call in self.calls)
+
+    @property
+    def model_latency_s(self) -> float:
+        return sum(call.latency_s for call in self.calls)
+
+
+# ------------------------------------------------------------------ prompts' context blocks
+
+
+def orchestrator_context(session: Session, message: str, now_label: str) -> str:
+    state = session.task_state
+    waiting = f' waiting_for_answer_to="{state.last_question}"' if state.last_question else ""
+    summary = (
+        f"active_agent={state.active_agent or 'none'};{waiting}"
+        f" offered_times={len(state.offered_slots)}; hold_pending={bool(state.hold_id)}"
+    )
+    return (
+        f'<session verified="{str(session.authenticated).lower()}"/>\n'
+        f"<task_state>{summary}</task_state>\n"
+        f"<today>{now_label}</today>\n"
+        f"{fence('patient_message', message)}"
+    )
+
+
+def specialist_context(brief: Brief, state: TaskState, message: str, now_label: str) -> str:
+    entities = {**state.entities, **brief.entities.model_dump(exclude_none=True)}
+    offered = "; ".join(f"{i}. {s['slot_token']} ({s['label']})" for i, s in enumerate(
+        state.offered_slots, start=1)) or "none"  # fmt: skip
+    return (
+        f"<brief agent={brief.agent!r} intent={brief.intent!r}>"
+        f"{json.dumps(entities, sort_keys=True)}</brief>\n"
+        f"<task_state>offered_times: {offered}; hold_id: {state.hold_id or 'none'};"
+        f" last_question: {state.last_question or 'none'}</task_state>\n"
+        f"<today>{now_label}</today>\n"
+        f"{fence('patient_message', message)}"
+    )
+
+
+def tool_result_block(tool_use_id: str, content: dict[str, Any] | str) -> dict[str, Any]:
+    text = content if isinstance(content, str) else json.dumps(content, sort_keys=True)
+    return {"type": "tool_result", "tool_use_id": tool_use_id, "content": text}
+
+
+def route_of(reply: ModelReply) -> str:
+    """The orchestrator's first decision, read from its first tool call."""
+    for use in reply.tool_uses:
+        if use.name == "delegate":
+            agent = use.input.get("agent")
+            return agent if agent in SPECIALISTS else "reply"
+        if use.name == "create_handoff":
+            return "handoff"
+    return "reply"
+
+
+# ------------------------------------------------------------------------------ the turn
+
+
+def orchestrator_request(messages: list[dict[str, Any]], config: Config) -> ModelRequest:
+    return ModelRequest(
+        ORCHESTRATOR, ORCHESTRATOR_PROMPT, tools_for(ORCHESTRATOR), messages, config.max_tokens
+    )
+
+
+@dataclass(frozen=True)
+class RoutingDecision:
+    route: str
+    tokens: int
+    latency_s: float
+
+
+def route_message(
+    *,
+    model: Model,
+    session: Session,
+    message: str,
+    now_label: str,
+    config: Config = Config(),  # noqa: B008  (frozen dataclass)
+) -> RoutingDecision:
+    """The orchestrator's first decision alone, with specialists not run (routing evals)."""
+    context = orchestrator_context(session, message, now_label)
+    reply = model.create(orchestrator_request([{"role": "user", "content": context}], config))
+    return RoutingDecision(route_of(reply), reply.usage.total, reply.latency_s)
+
+
+def run_turn(
+    *,
+    model: Model,
+    backend: Any,
+    session: Session,
+    message: str,
+    config: Config = Config(),  # noqa: B008  (frozen dataclass)
+) -> TurnResult:
+    executor = ToolExecutor(backend)
+    sink = RunSink()
+    calls: list[CallRecord] = []
+    now_label = local_label(backend.now())
+    delegations = 0
+
+    def record(request: ModelRequest) -> ModelReply:
+        reply = model.create(request)
+        calls.append(CallRecord(request.role, reply.latency_s, reply.usage))
+        return reply
+
+    def delegate(sess: Session, args: dict[str, Any], run_sink: RunSink) -> dict[str, Any]:
+        nonlocal delegations
+        if delegations >= config.max_delegations:
+            return {"error": "delegation_limit_reached"}
+        delegations += 1
+        try:
+            brief = Brief.model_validate(args)
+        except ValueError:
+            return {"error": "invalid_brief"}
+        if not executor.may_use_agent(brief.agent, sess):
+            return executor.reject(brief.agent, "delegate", "unauthenticated")
+        result = run_specialist(record, executor, sess, brief, message, now_label, run_sink, config)
+        _update_task_state(sess.task_state, brief, result, run_sink)
+        return {"result": specialist_payload(result)}
+
+    executor.register("delegate", delegate)
+
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": orchestrator_context(session, message, now_label)}
+    ]
+    route: str | None = None
+    reply_text = FALLBACK_REPLY
+    for _ in range(config.max_orchestrator_rounds):
+        reply = record(orchestrator_request(messages, config))
+        if route is None:
+            route = route_of(reply)
+        messages.append({"role": "assistant", "content": reply.raw_content})
+        if not reply.tool_uses:
+            reply_text = reply.text or FALLBACK_REPLY
+            break
+        results = []
+        for use in reply.tool_uses:
+            outcome = executor.call(ORCHESTRATOR, session, use.name, use.input, sink)
+            content = outcome["result"] if set(outcome) == {"result"} else outcome
+            results.append(tool_result_block(use.id, content))
+        messages.append({"role": "user", "content": results})
+
+    return TurnResult(
+        reply=reply_text,
+        route=route or "reply",
+        ui=sink.ui,
+        pending_action=sink.pending_action,
+        handoff=sink.handoff,
+        rejections=executor.rejections,
+        calls=calls,
+        delegations=delegations,
+    )
+
+
+def specialist_payload(result: AgentResult) -> str:
+    body = {
+        "status": result.status,
+        "facts": result.facts,
+        "question": result.question,
+        "handoff": result.handoff.model_dump() if result.handoff else None,
+        "pending_action": result.pending_action.model_dump() if result.pending_action else None,
+        "ui_shown": [component["type"] for component in result.ui],
+    }
+    return fence("specialist_result", json.dumps(body, sort_keys=True))
+
+
+# --------------------------------------------------------------------- shared specialist runner
+
+
+def run_specialist(
+    record,
+    executor: ToolExecutor,
+    session: Session,
+    brief: Brief,
+    message: str,
+    now_label: str,
+    sink: RunSink,
+    config: Config,
+) -> AgentResult:
+    if brief.agent != BOOKING:
+        # Only the Booking Agent exists in the spike; the others return a canned result.
+        return AgentResult(status="done", facts=[f"stub: the {brief.agent} agent is not built yet"])
+
+    ui_from = len(sink.ui)
+    pending_before = sink.pending_action
+    messages: list[dict[str, Any]] = [
+        {
+            "role": "user",
+            "content": specialist_context(brief, session.task_state, message, now_label),
+        }
+    ]
+    tools = [*tools_for(BOOKING), SUBMIT_RESULT]
+    nudged = False
+    for _ in range(config.max_specialist_rounds):
+        reply = record(ModelRequest(BOOKING, BOOKING_PROMPT, tools, messages, config.max_tokens))
+        messages.append({"role": "assistant", "content": reply.raw_content})
+        if not reply.tool_uses:
+            if nudged:
+                return error_result("the agent did not report a result")
+            nudged = True
+            messages.append({"role": "user", "content": "Call submit_result now."})
+            continue
+        results = []
+        for use in reply.tool_uses:
+            if use.name == "submit_result":
+                submitted = parse_submitted(use.input)
+                if submitted is None:
+                    return error_result("the agent returned a malformed result")
+                return AgentResult(
+                    status=submitted.status,
+                    facts=submitted.facts,
+                    question=submitted.question,
+                    handoff=submitted.handoff if submitted.status == "handoff_needed" else None,
+                    pending_action=_new_pending(sink, pending_before),
+                    ui=sink.ui[ui_from:],
+                )
+            outcome = executor.call(BOOKING, session, use.name, use.input, sink)
+            results.append(tool_result_block(use.id, outcome))
+        messages.append({"role": "user", "content": results})
+    return error_result("the agent ran out of tool rounds")
+
+
+def _new_pending(sink: RunSink, before: dict[str, str] | None) -> PendingAction | None:
+    pending = sink.pending_action
+    return PendingAction(**pending) if pending and pending != before else None
+
+
+def _update_task_state(state: TaskState, brief: Brief, result: AgentResult, sink: RunSink) -> None:
+    """Server-derived: sticky routing, gathered entities, offered times and the hold."""
+    if brief.agent == "faq":
+        return  # a question is answered and the flow in progress is kept (plan 9.10)
+    if result.status in ("handoff_needed", "error"):
+        state.active_agent = None
+        return
+    state.active_agent = brief.agent
+    state.entities |= brief.entities.model_dump(exclude_none=True, exclude={"slot_choice"})
+    if sink.shown_slots:
+        state.offered_slots = sink.shown_slots
+    if result.pending_action:
+        state.hold_id = result.pending_action.id
+    state.last_question = result.question

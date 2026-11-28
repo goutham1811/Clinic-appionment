@@ -1,0 +1,149 @@
+"""The tool executor: every tool call from every agent goes through here.
+
+It enforces the per-agent allowlist and the authentication check, and records each rejection
+(metadata only, never arguments, which may hold health details). The backend re-checks
+ownership and policy on its own, so a mistake here cannot bypass a rule.
+"""
+
+from __future__ import annotations
+
+import inspect
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from .allowlists import ALLOWLISTS, ANONYMOUS_AGENTS
+from .stub_backend import BackendError
+
+if TYPE_CHECKING:
+    from .runtime import Session
+
+logger = logging.getLogger("assistant.executor")
+
+BACKEND_TOOLS = (
+    "list_branches",
+    "search_services",
+    "get_service_details",
+    "search_doctors",
+    "get_doctor",
+    "get_availability",
+    "list_my_profiles",
+    "hold_slot",
+    "release_hold",
+    "create_handoff",
+)
+
+
+class InvalidArguments(Exception):
+    """A tool call whose arguments do not fit the tool."""
+
+
+@dataclass(frozen=True)
+class Rejection:
+    agent: str
+    tool: str
+    reason: str  # "not_allowed" or "unauthenticated"
+
+
+@dataclass
+class RunSink:
+    """What the server collected during a turn: UI components, the pending action, handoff."""
+
+    ui: list[dict[str, Any]] = field(default_factory=list)
+    shown_slots: list[dict[str, str]] = field(default_factory=list)
+    pending_action: dict[str, str] | None = None
+    handoff: dict[str, Any] | None = None
+
+
+Handler = Callable[["Session", dict[str, Any], RunSink], dict[str, Any]]
+
+
+class ToolExecutor:
+    def __init__(
+        self,
+        backend: Any,
+        *,
+        allowlists: dict[str, frozenset[str]] | None = None,
+        anonymous_agents: frozenset[str] = ANONYMOUS_AGENTS,
+    ):
+        self._allowlists = allowlists if allowlists is not None else ALLOWLISTS
+        self._anonymous_agents = anonymous_agents
+        self.rejections: list[Rejection] = []
+        self._handlers: dict[str, Handler] = {
+            name: self._backend_handler(backend, name) for name in BACKEND_TOOLS
+        }
+        self._handlers["present_slots"] = lambda s, a, sink: _present_slots(backend, s, a, sink)
+        self._handlers["present_appointment"] = lambda s, a, sink: _present_appointment(
+            backend, s, a, sink
+        )
+
+    def register(self, name: str, handler: Handler) -> None:
+        self._handlers[name] = handler
+
+    def may_use_agent(self, agent: str, session: Session) -> bool:
+        """The check behind ``delegate``: scheduling agents wait for OTP verification."""
+        return session.authenticated or agent in self._anonymous_agents
+
+    def reject(self, agent: str, tool: str, reason: str) -> dict[str, Any]:
+        self.rejections.append(Rejection(agent, tool, reason))
+        logger.warning("tool rejected agent=%s tool=%r reason=%s", agent, tool, reason)
+        return {"error": "tool_not_permitted"}
+
+    def call(
+        self, agent: str, session: Session, tool: str, args: dict[str, Any], sink: RunSink
+    ) -> dict[str, Any]:
+        if tool not in self._allowlists.get(agent, frozenset()):
+            return self.reject(agent, tool, "not_allowed")
+        if not self.may_use_agent(agent, session):
+            return self.reject(agent, tool, "unauthenticated")
+        handler = self._handlers.get(tool)
+        if handler is None:
+            return {"error": "tool_not_available"}
+        try:
+            return handler(session, args, sink)
+        except BackendError as refusal:
+            return {"error": refusal.code}
+        except InvalidArguments:
+            return {"error": "invalid_arguments"}
+        except Exception as exc:
+            logger.error("tool failed agent=%s tool=%r error=%s", agent, tool, type(exc).__name__)
+            return {"error": "tool_failed"}
+
+    @staticmethod
+    def _backend_handler(backend: Any, name: str) -> Handler:
+        def handler(session: Session, args: dict[str, Any], sink: RunSink) -> dict[str, Any]:
+            method = getattr(backend, name)
+            try:
+                inspect.signature(method).bind(session, **args)
+            except TypeError as exc:
+                raise InvalidArguments from exc
+            result = method(session, **args)
+            if name == "hold_slot":
+                sink.pending_action = {"type": "booking", "id": result["hold_id"]}
+            if name == "create_handoff":
+                sink.handoff = result
+            return result
+
+        return handler
+
+
+def _present_slots(backend: Any, session: Session, args: dict[str, Any], sink: RunSink):
+    tokens = args.get("slot_tokens")
+    if not isinstance(tokens, list):
+        raise InvalidArguments("slot_tokens")
+    shown = [d for t in tokens[:6] if (d := backend.describe_slot(session, str(t)))]
+    if not shown:
+        return {"error": "no_valid_slots"}
+    sink.ui.append({"type": "slots", "slots": shown})
+    sink.shown_slots = [{"slot_token": d["slot_token"], "label": d["local_label"]} for d in shown]
+    return {"presented": len(shown)}
+
+
+def _present_appointment(backend: Any, session: Session, args: dict[str, Any], sink: RunSink):
+    described = backend.describe_hold(session, str(args.get("hold_id", "")))
+    if described is None:
+        return {"error": "unknown_hold"}
+    # Doctor, service, date and time only: no patient name or health detail (plan 8.4).
+    sink.ui.append({"type": "appointment", "actions": ["confirm", "discard"], **described})
+    return {"presented": True}
