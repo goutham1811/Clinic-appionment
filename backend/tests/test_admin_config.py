@@ -219,13 +219,52 @@ def test_branch_details_and_staffed_hours_can_be_changed(client, admin, base):
             f"/admin/branches/{branch['id']}",
             {
                 "phone": "+91 00000 00004",
-                "staffed_hours": {"days": [0, 1, 2], "from": "09:00", "to": "17:30"},
+                "staffed_hours": {"days": ["mon", "tue", "wed"], "from": "09:00", "to": "17:30"},
             },
         )
     )
     assert changed["phone"] == "+91 00000 00004"
-    assert changed["staffed_hours"] == {"days": [0, 1, 2], "from": "09:00", "to": "17:30"}
+    assert changed["staffed_hours"] == {
+        "days": ["mon", "tue", "wed"],
+        "from": "09:00",
+        "to": "17:30",
+    }
     assert changed["name"] == "Lakeside Branch"  # untouched fields stay
+
+
+def test_saved_staffed_hours_are_read_by_the_handoff_desk_code(client, admin):
+    """The hours an admin saves are the ones the handoff inbox reads (``app.staffed_hours``)."""
+    from datetime import UTC, datetime
+
+    from app.staffed_hours import desk_is_staffed, next_desk_opening
+
+    night_shift = {"days": ["mon", "tue"], "from": "22:00", "to": "06:00"}
+    branch = create_branch(client, admin, staffed_hours=night_shift)
+    stored = ok(call(client, admin, "GET", "/admin/branches"))["branches"][0]["staffed_hours"]
+    assert stored == night_shift
+    ist = ZoneInfo("Asia/Kolkata")
+    monday_2330 = datetime(2026, 3, 2, 23, 30, tzinfo=ist).astimezone(UTC)
+    tuesday_0100 = datetime(2026, 3, 3, 1, 0, tzinfo=ist).astimezone(UTC)  # still Monday's window
+    wednesday_0100 = datetime(2026, 3, 4, 1, 0, tzinfo=ist).astimezone(UTC)  # Tuesday's window
+    thursday_0100 = datetime(2026, 3, 5, 1, 0, tzinfo=ist).astimezone(UTC)
+    tz = branch["timezone"]
+    assert desk_is_staffed(stored, tz, monday_2330)
+    assert desk_is_staffed(stored, tz, tuesday_0100)
+    assert desk_is_staffed(stored, tz, wednesday_0100)
+    assert not desk_is_staffed(stored, tz, thursday_0100)
+    assert next_desk_opening(stored, tz, thursday_0100) is not None
+
+    around_the_clock = {"days": "daily", "from": "00:00", "to": "24:00"}
+    ok(
+        call(
+            client,
+            admin,
+            "PATCH",
+            f"/admin/branches/{branch['id']}",
+            {"staffed_hours": around_the_clock},
+        )
+    )
+    assert desk_is_staffed(around_the_clock, tz, thursday_0100)
 
 
 @pytest.mark.parametrize(
@@ -233,7 +272,10 @@ def test_branch_details_and_staffed_hours_can_be_changed(client, admin, base):
     [
         {"days": "daily", "from": "25:00", "to": "20:00"},
         {"days": "daily", "from": "08:00", "to": "08:00"},
-        {"days": [7], "from": "08:00", "to": "20:00"},
+        {"days": ["funday"], "from": "08:00", "to": "20:00"},
+        {"days": [0, 1], "from": "08:00", "to": "20:00"},  # weekdays are named, not numbered
+        {"days": ["mon", "mon"], "from": "08:00", "to": "20:00"},
+        {"days": "daily", "from": "24:00", "to": "20:00"},
         {"days": "sometimes", "from": "08:00", "to": "20:00"},
         {"from": "08:00", "to": "20:00"},
     ],

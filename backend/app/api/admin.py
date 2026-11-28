@@ -26,11 +26,13 @@ from sqlalchemy.exc import IntegrityError
 from app import admin_config as config
 from app.auth.staff import MIN_PASSWORD_LENGTH
 from app.auth.staff_deps import StaffSession, require_roles
+from app.staffed_hours import WEEKDAYS
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 Admin = Annotated[StaffSession, Depends(require_roles("admin"))]
 
 HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
+HHMM_OR_END_OF_DAY = r"^(([01]\d|2[0-3]):[0-5]\d|24:00)$"
 Name = Annotated[str, Field(min_length=1, max_length=200)]
 Price = Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=2)]
 
@@ -85,15 +87,14 @@ class Patch(Body):
 
 
 class StaffedHours(Body):
-    """When the branch desk is staffed: ``days`` is ``"daily"`` or weekdays (0 = Monday)."""
+    """When the branch desk is staffed, in the format ``app.staffed_hours`` reads: ``days`` is
+    ``"daily"`` or a list of ``mon`` to ``sun``; ``to`` may be ``"24:00"``; a window whose ``to``
+    is before its ``from`` runs past midnight."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    days: (
-        Literal["daily"]
-        | Annotated[list[Annotated[int, Field(ge=0, le=6)]], Field(min_length=1, max_length=7)]
-    )
+    days: Literal["daily"] | Annotated[list[Literal[*WEEKDAYS]], Field(min_length=1, max_length=7)]
     from_time: Annotated[str, Field(alias="from", pattern=HHMM)]
-    to_time: Annotated[str, Field(alias="to", pattern=HHMM)]
+    to_time: Annotated[str, Field(alias="to", pattern=HHMM_OR_END_OF_DAY)]
 
     @model_validator(mode="after")
     def hours_make_sense(self) -> "StaffedHours":

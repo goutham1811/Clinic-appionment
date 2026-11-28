@@ -11,7 +11,7 @@ hold passwords, TOTP secrets, names or email addresses.
 
 | What | Route | Notes |
 |---|---|---|
-| Branches | `GET/POST /admin/branches`, `PATCH /admin/branches/{id}` | A new branch is **inactive**. Staffed hours are `{"days": "daily" or [0..6], "from": "HH:MM", "to": "HH:MM"}`. |
+| Branches | `GET/POST /admin/branches`, `PATCH /admin/branches/{id}` | A new branch is **inactive**. Staffed hours are `{"days": "daily" or ["mon".."sun"], "from": "HH:MM", "to": "HH:MM" or "24:00"}`, the form the handoff desk reads (`app/staffed_hours.py`). |
 | Go live | `POST /admin/branches/{id}/activate`, `.../deactivate` | Activation needs staffed hours and an active doctor (`422`, with `missing`). From then on `/branches`, `/doctors` and `/availability` offer it: no deploy. Deactivation is refused while confirmed appointments are upcoming (`409`, a count only). |
 | Shifts | `GET/POST /admin/shifts`, `PATCH /admin/shifts/{id}` | Start and end must differ (`422`, also on a patch). A shift that doctors work cannot be edited (`409 shift_in_use`): changing a doctor's hours with appointments booked is the staff conflict check (D9). |
 | Doctors | `GET/POST /admin/doctors`, `PATCH /admin/doctors/{id}` | Creating one generates `working_hours` from the shift for the chosen weekdays (default all seven). Deactivation is refused with upcoming appointments. |

@@ -1,6 +1,6 @@
 """Small SQL helpers for building rows in tests. Phones and names are obvious fakes."""
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import text
 
@@ -25,6 +25,32 @@ def make_account(conn, phone: str = "+910000000001", *, verified: bool = True) -
         {"a": account_id},
     ).scalar_one()
     return account_id, profile_id
+
+
+def make_profile(
+    conn,
+    account_id: int,
+    *,
+    name: str = "Test Child",
+    relationship: str = "child",
+    minor: bool = False,
+    consent_at: datetime | None = None,
+) -> int:
+    """Add a profile to an account. A minor needs a consent time, as the schema requires."""
+    return conn.execute(
+        text(
+            "INSERT INTO patient_profiles (account_id, name, relationship, is_minor, "
+            "date_of_birth, guardian_consent_at) VALUES (:a, :n, :r, :m, :d, :c) RETURNING id"
+        ),
+        {
+            "a": account_id,
+            "n": name,
+            "r": relationship,
+            "m": minor,
+            "d": date(2018, 5, 1) if minor else date(1990, 1, 1),
+            "c": consent_at,
+        },
+    ).scalar_one()
 
 
 def first_doctor_and_service(conn) -> tuple[int, int, int]:

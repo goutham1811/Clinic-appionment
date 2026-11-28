@@ -31,6 +31,13 @@ def _delete_audit_log(conn: Connection, cutoff: datetime) -> int:
 
 def _clear_handoff_text(conn: Connection, cutoff: datetime) -> int:
     # Summary and thread text go 90 days after the ticket closes; the metadata stays.
+    conn.execute(
+        text(
+            "DELETE FROM handoff_messages WHERE handoff_id IN "
+            "(SELECT id FROM handoffs WHERE status = 'closed' AND closed_at < :c)"
+        ),
+        {"c": cutoff},
+    )
     return conn.execute(
         text(
             "UPDATE handoffs SET summary = NULL "
@@ -61,6 +68,8 @@ def _delete_otp_logs(conn: Connection, cutoff: datetime) -> int:
     # OTP request logs go after 30 days. Patient sessions end within 12 hours, so any session
     # that old is long dead and goes with them.
     conn.execute(text("DELETE FROM patient_sessions WHERE created_at < :c"), {"c": cutoff})
+    # Walk-in read-back codes are the same kind of record.
+    conn.execute(text("DELETE FROM phone_read_backs WHERE requested_at < :c"), {"c": cutoff})
     return conn.execute(
         text("DELETE FROM otp_requests WHERE requested_at < :c"), {"c": cutoff}
     ).rowcount
