@@ -11,7 +11,7 @@ Plan sections 6, 9.7 and 12 (D3, D10, D15, D23, D30). Rules live in `backend/app
   A profile that is missing and one that belongs to someone else both answer `404`.
 - A profile is shown as a label such as `Profile 1 (child)`. Names are never returned, so a
   caller that feeds the model gets labels only.
-- The server decides whether a profile is a minor from the date of birth (under 18, clinic time).
+- The server decides whether a profile is a minor from the date of birth (under 18, clinic time), and re-derives it on every read, so a profile stops being a minor on the 18th birthday.
   The client cannot send `is_minor` or a consent time. A minor needs `guardian_consent: true`, is
   stored with the consent time, and can never be the account's own (`self`) profile. Anonymous
   and unverified accounts cannot add profiles.
