@@ -27,6 +27,25 @@ def make_account(conn, phone: str = "+910000000001", *, verified: bool = True) -
     return account_id, profile_id
 
 
+def make_profile(
+    conn,
+    account_id: int,
+    *,
+    name: str = "Test Child",
+    relationship: str = "child",
+    minor: bool = False,
+    consent_at: datetime | None = None,
+) -> int:
+    """Add a profile to an account. A minor needs a consent time, as the schema requires."""
+    return conn.execute(
+        text(
+            "INSERT INTO patient_profiles (account_id, name, relationship, is_minor, "
+            "guardian_consent_at) VALUES (:a, :n, :r, :m, :c) RETURNING id"
+        ),
+        {"a": account_id, "n": name, "r": relationship, "m": minor, "c": consent_at},
+    ).scalar_one()
+
+
 def first_doctor_and_service(conn) -> tuple[int, int, int]:
     """Returns (doctor_id, service_id, branch_id) for the first seeded doctor."""
     row = conn.execute(
