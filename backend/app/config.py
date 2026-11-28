@@ -47,6 +47,13 @@ class Settings(BaseSettings):
     # the address the nearest trusted proxy saw (D48).
     trusted_proxy_hops: int = 0
 
+    # Handoff (plan section 8.6, D4, D32). Unanswered tickets show the branch phone after this
+    # many minutes in staffed hours; silent tickets auto-close after this many hours.
+    handoff_fallback_minutes: int = 15
+    handoff_auto_close_hours: int = 24
+    # Where the content-free SMS nudge sends the patient: the chat, which starts a fresh OTP login.
+    chat_url: str = "http://localhost:5173/"
+
     @field_validator("otp_branch_ip_allowlist")
     @classmethod
     def allowlist_entries_are_addresses_or_networks(cls, value: list[str]) -> list[str]:
