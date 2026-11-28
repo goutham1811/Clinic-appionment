@@ -1,4 +1,5 @@
-"""Handoff routes (plan sections 6 and 8.6): the patient's ticket and thread, and the staff reply.
+"""Handoff routes (plan sections 6 and 8.6): the patient's ticket and thread, and the staff inbox,
+ticket view and reply.
 
 Patient routes need a verified session, except that an anonymous caller who asks for a handoff
 gets the branch phone number and an OTP offer instead of a bare refusal (D13). The identity of
@@ -145,6 +146,26 @@ def post_message(body: MessageBody, patient: Patient, request: Request) -> dict:
 
 def _no_open_handoff() -> HTTPException:
     return _error(404, "no_open_handoff", "There is no open request with the clinic.")
+
+
+@staff_router.get("")
+def staff_inbox(staff: Staff, request: Request) -> dict:
+    return {"handoffs": handoffs.staff_inbox(request.app.state.engine, staff.branch_id)}
+
+
+@staff_router.get("/{handoff_id}")
+def staff_ticket(handoff_id: int, staff: Staff, request: Request) -> dict:
+    state = request.app.state
+    try:
+        return handoffs.staff_view_ticket(
+            state.engine,
+            staff_user_id=staff.user_id,
+            staff_branch_id=staff.branch_id,
+            handoff_id=handoff_id,
+            now=state.clock.now(),
+        )
+    except handoffs.HandoffNotFound:
+        raise _error(404, "not_found", "No such request.") from None
 
 
 @staff_router.post("/{handoff_id}/reply", status_code=201)
