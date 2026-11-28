@@ -229,6 +229,12 @@ def run_paired(
     return pairs, errors
 
 
+def end_to_end_latency(pairs: Sequence[PairedTurn]) -> tuple[float, float]:
+    """p50 and p95 of the added latency per paired turn: orchestrator design minus baseline."""
+    delta = [p.end_to_end_delta_s for p in pairs]
+    return percentile(delta, 50), percentile(delta, 95)
+
+
 def token_ratio(pairs: Sequence[PairedTurn]) -> float:
     return sum(p.multi_tokens for p in pairs) / sum(p.single_tokens for p in pairs)
 
@@ -278,8 +284,8 @@ def evaluate(
     return SpikeReport(
         [
             Check("Routing accuracy", "NFR-01", routing, t.routing_accuracy, True, "%"),
-            Check("Orchestrator hop latency, p50", "NFR-02", hop_p50, t.hop_p50_s, False, "s"),
-            Check("Orchestrator hop latency, p95", "NFR-02", hop_p95, t.hop_p95_s, False, "s"),
+            Check("Added latency vs single agent, p50", "NFR-02", hop_p50, t.hop_p50_s, False, "s"),
+            Check("Added latency vs single agent, p95", "NFR-02", hop_p95, t.hop_p95_s, False, "s"),
             Check(
                 "Tokens per turn vs single agent", "NFR-03", token_ratio, t.token_ratio, False, "x"
             ),
@@ -365,11 +371,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Paired turns: {len(SCENARIOS)} conversations x {args.repeats}...", file=sys.stderr)
         run.pairs, run.errors = run_paired(model, repeats=args.repeats)
 
-    hop = [p.hop_latency_s for p in run.pairs]
+    added_p50, added_p95 = end_to_end_latency(run.pairs) if run.pairs else (None, None)
     report = evaluate(
         routing=routing_accuracy(run.outcomes),
-        hop_p50=percentile(hop, 50) if hop else None,
-        hop_p95=percentile(hop, 95) if hop else None,
+        hop_p50=added_p50,
+        hop_p95=added_p95,
         token_ratio=token_ratio(run.pairs) if run.pairs else None,
     )
     notes = [
@@ -378,10 +384,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"({len(run.errors)} failed). p95 of {len(run.pairs)} samples is indicative only.",
     ]
     if run.pairs:
-        delta = [p.end_to_end_delta_s for p in run.pairs]
+        hop = [p.hop_latency_s for p in run.pairs]
         notes.append(
-            "Cross-check, end-to-end latency against the baseline per turn: "
-            f"p50 {percentile(delta, 50):+.2f} s, p95 {percentile(delta, 95):+.2f} s."
+            "Informational, orchestrator's own model calls per turn: "
+            f"p50 {percentile(hop, 50):.2f} s, p95 {percentile(hop, 95):.2f} s."
         )
     text = render_report(report, notes)
     print(text)

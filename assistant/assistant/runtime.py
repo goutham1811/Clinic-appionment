@@ -315,7 +315,7 @@ def _update_task_state(state: TaskState, brief: Brief, result: AgentResult, sink
         state.active_agent = None
         return
     state.active_agent = brief.agent
-    state.entities |= brief.entities.model_dump(exclude_none=True)
+    state.entities |= brief.entities.model_dump(exclude_none=True, exclude={"slot_choice"})
     if sink.shown_slots:
         state.offered_slots = sink.shown_slots
     if result.pending_action:

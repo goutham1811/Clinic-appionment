@@ -22,11 +22,11 @@ Code: `assistant/assistant/spike.py`. Cases: `evals/cases/routing/spike-100.json
   anonymous session). The set has 100 invented messages: 18 booking, 12 reschedule, 12
   cancellation, 16 FAQ, 14 handoff and 28 reply. 16 are anonymous and 10 depend on task
   state (sticky routing). A failed model call counts as a miss.
-- **Latency.** Added latency is the time the orchestrator's own model calls take in a turn:
-  the routing call plus the final reply. The specialist does the work a single agent would do
-  anyway. The report also prints the end-to-end difference against the baseline as a
-  cross-check. p50 and p95 use the nearest-rank method over the paired turns. Stub backend
-  time is zero, so only model time counts.
+- **Latency.** Added latency is, per paired turn, the model time of the orchestrator design
+  minus the model time of the single-agent baseline. p50 and p95 of that difference use the
+  nearest-rank method over the paired turns and are what the thresholds gate. The report also
+  prints the orchestrator's own model calls (routing call plus final reply) as information
+  only. Stub backend time is zero, so only model time counts.
 - **Tokens.** Total tokens (input, output, cache read and write) over every model call in a
   turn, summed over the paired turns, divided by the same sum for the baseline.
 - **Paired turns.** Three booking conversations (8 turns) run through both designs, several
@@ -73,8 +73,8 @@ local fake server, whose numbers mean nothing and are not recorded here.
 | Check | Test | Threshold | Measured | Result |
 |---|---|---|---|---|
 | Routing accuracy | NFR-01 | >= 95% | not measured | not measured |
-| Orchestrator hop latency, p50 | NFR-02 | <= 1.5 s | not measured | not measured |
-| Orchestrator hop latency, p95 | NFR-02 | <= 3 s | not measured | not measured |
+| Added latency vs single agent, p50 | NFR-02 | <= 1.5 s | not measured | not measured |
+| Added latency vs single agent, p95 | NFR-02 | <= 3 s | not measured | not measured |
 | Tokens per turn vs single agent | NFR-03 | <= 1.8x | not measured | not measured |
 
 Fold FAQ and Cancellation into the orchestrator: **NOT DECIDED.**

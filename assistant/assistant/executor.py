@@ -7,6 +7,7 @@ ownership and policy on its own, so a mistake here cannot bypass a rule.
 
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -32,6 +33,10 @@ BACKEND_TOOLS = (
     "release_hold",
     "create_handoff",
 )
+
+
+class InvalidArguments(Exception):
+    """A tool call whose arguments do not fit the tool."""
 
 
 @dataclass(frozen=True)
@@ -99,13 +104,18 @@ class ToolExecutor:
             return handler(session, args, sink)
         except BackendError as refusal:
             return {"error": refusal.code}
-        except TypeError:
+        except InvalidArguments:
             return {"error": "invalid_arguments"}
 
     @staticmethod
     def _backend_handler(backend: Any, name: str) -> Handler:
         def handler(session: Session, args: dict[str, Any], sink: RunSink) -> dict[str, Any]:
-            result = getattr(backend, name)(session, **args)
+            method = getattr(backend, name)
+            try:
+                inspect.signature(method).bind(session, **args)
+            except TypeError as exc:
+                raise InvalidArguments from exc
+            result = method(session, **args)
             if name == "hold_slot":
                 sink.pending_action = {"type": "booking", "id": result["hold_id"]}
             if name == "create_handoff":
@@ -118,7 +128,7 @@ class ToolExecutor:
 def _present_slots(backend: Any, session: Session, args: dict[str, Any], sink: RunSink):
     tokens = args.get("slot_tokens")
     if not isinstance(tokens, list):
-        raise TypeError("slot_tokens")
+        raise InvalidArguments("slot_tokens")
     shown = [d for t in tokens[:6] if (d := backend.describe_slot(session, str(t)))]
     if not shown:
         return {"error": "no_valid_slots"}

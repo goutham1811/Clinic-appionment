@@ -12,7 +12,9 @@ import pytest
 from assistant.model import ModelReply, ModelRequest, Usage, calls, say
 from assistant.spike import (
     ROUTES,
+    PairedTurn,
     Thresholds,
+    end_to_end_latency,
     evaluate,
     load_routing_set,
     main,
@@ -165,6 +167,20 @@ def test_paired_turns_measure_the_orchestrator_hop_and_the_token_ratio():
         assert pair.single_tokens == 2100
         assert pair.end_to_end_delta_s == pytest.approx((1.2 + 1.0) - 1.1)
     assert token_ratio(pairs) == pytest.approx(2800 / 2100)  # 1.33x: under the 1.8x limit
+
+
+def test_the_decision_gates_on_end_to_end_added_latency_not_the_orchestrator_calls_alone():
+    pairs = [
+        PairedTurn(0, i, 0, 100, 100, hop_latency_s=0.5, multi_latency_s=5.0, single_latency_s=1.0)
+        for i in range(4)
+    ]
+    assert max(p.hop_latency_s for p in pairs) <= 1.5  # the orchestrator calls alone look fine
+
+    p50, p95 = end_to_end_latency(pairs)
+    report = evaluate(routing=0.97, hop_p50=p50, hop_p95=p95, token_ratio=1.0)
+
+    assert (p50, p95) == (4.0, 4.0)
+    assert report.decision == "fold"
 
 
 # ------------------------------------------------------ NFR-04: the thresholds and the decision

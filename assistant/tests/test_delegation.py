@@ -198,6 +198,42 @@ def test_a_follow_up_stays_with_the_booking_agent_and_resolves_the_offered_times
     assert last_tool_result(second.requests[2])["status"] == "held"
 
 
+def test_a_turn_scoped_slot_choice_is_not_carried_into_a_later_brief():
+    _, backend, session = make_world()
+    run_turn(
+        model=ScriptedModel(booking_script()),
+        backend=backend,
+        session=session,
+        message="cardiologist Saturday",
+    )
+    pick = ScriptedModel(
+        [
+            calls(
+                (
+                    "delegate",
+                    {"agent": "booking", "intent": "pick_slot",
+                     "entities": {"slot_choice": "second"}},
+                )
+            ),  # fmt: skip
+            calls(("submit_result", {"status": "done", "facts": ["ok"]})),
+            say("ok"),
+        ]
+    )
+    run_turn(model=pick, backend=backend, session=session, message="the second one")
+    later = ScriptedModel(
+        [
+            calls(("delegate", {"agent": "booking", "intent": "change_time"})),
+            calls(("submit_result", {"status": "done", "facts": ["ok"]})),
+            say("ok"),
+        ]
+    )
+
+    run_turn(model=later, backend=backend, session=session, message="Saturday afternoon instead")
+
+    assert "slot_choice" not in first_user_text(later.requests[1])
+    assert "Cardiology" in first_user_text(later.requests[1])
+
+
 def test_a_faq_question_during_booking_leaves_the_booking_flow_in_place():
     # RTE-12 / plan 9.10: the policy question is answered, task state is kept, booking resumes.
     _, backend, session = make_world()
