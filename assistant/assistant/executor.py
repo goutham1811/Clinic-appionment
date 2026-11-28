@@ -106,6 +106,9 @@ class ToolExecutor:
             return {"error": refusal.code}
         except InvalidArguments:
             return {"error": "invalid_arguments"}
+        except Exception as exc:
+            logger.error("tool failed agent=%s tool=%r error=%s", agent, tool, type(exc).__name__)
+            return {"error": "tool_failed"}
 
     @staticmethod
     def _backend_handler(backend: Any, name: str) -> Handler:
