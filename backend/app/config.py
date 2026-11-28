@@ -11,6 +11,7 @@ VERIFIED_SSL_MODES = {"verify-full", "verify-ca"}
 DEV_SLOT_TOKEN_SECRET = "local-development-slot-token-secret"
 MIN_SECRET_LENGTH = 32
 DEV_AUTH_SECRET = "dev-only-secret-not-for-hosted-use"
+DEV_MFA_ENCRYPTION_KEY = "dev-only-mfa-key-not-for-hosted-use"
 
 
 class Settings(BaseSettings):
@@ -30,6 +31,9 @@ class Settings(BaseSettings):
     # Keys the HMAC that hides phones, IPs and OTP codes in the database. Set it in hosted
     # environments (see .env.example); the default only exists so local runs work.
     auth_secret: str = DEV_AUTH_SECRET
+    # Encrypts staff TOTP secrets before they are stored (plan section 12). Hosted environments
+    # must set it; losing it means every staff member must enrol their authenticator again.
+    mfa_encryption_key: str = DEV_MFA_ENCRYPTION_KEY
 
     # OTP (plan section 8.5 gate 12, D13, D40, D48). Limits count OTPs actually sent, per hour.
     otp_ttl_minutes: int = 5
@@ -70,4 +74,12 @@ class Settings(BaseSettings):
                 )
             if self.auth_secret == DEV_AUTH_SECRET:
                 raise ValueError(f"auth_secret must be set in {self.environment}")
+            if (
+                self.mfa_encryption_key == DEV_MFA_ENCRYPTION_KEY
+                or len(self.mfa_encryption_key) < MIN_SECRET_LENGTH
+            ):
+                raise ValueError(
+                    f"mfa_encryption_key must be set to a secret of at least {MIN_SECRET_LENGTH} "
+                    f"characters in {self.environment}"
+                )
         return self

@@ -12,6 +12,7 @@ dependencies = [
     "pydantic-settings>=2.4",
     "redis>=5.0",
     "celery[redis]>=5.4",
+    "cryptography>=42",
 ]
 
 [project.optional-dependencies]
