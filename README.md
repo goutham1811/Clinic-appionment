@@ -70,7 +70,7 @@ backend/app/defaults.py  default policies and retention periods (installed by mi
 backend/tests/      pytest suite
 assistant/          orchestrator, Booking Agent, stub backend, the spike harness and the urgent pre-screen (tests alongside)
 evals/cases/        labelled eval cases (routing/spike-100.jsonl is the 100-message spike set)
-docs/               plan, deployment and data protection, staff sign-in and break-glass, accounts and walk-ins
+docs/               plan, deployment and data protection, staff sign-in and break-glass, accounts and walk-ins, admin configuration
 ```
 
 Encryption in transit and at rest is described in `docs/deployment.md`.
