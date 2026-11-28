@@ -7,8 +7,10 @@ from sqlalchemy import text
 
 from app.auth.staff import (
     BreakGlassRefused,
+    SelfUnlockRefused,
     break_glass_unlock,
 )
+from app.auth.staff_sessions import StaffSession
 from tests.staff_helpers import (
     attempt_login,
     audit_rows,
@@ -21,6 +23,7 @@ from tests.staff_helpers import (
 )
 
 LOCK = timedelta(minutes=15)
+SESSION_URL = "/staff/auth/session"
 
 
 def alerts(db):
@@ -226,14 +229,18 @@ def test_auth26_an_admin_unlocks_another_admin_but_never_their_own_account(
     second = make_staff(db, settings, role="admin")
     first_session = login(client, clock, first)
     clock.advance(seconds=30)
-    second_session = login(client, clock, second)  # signed in before the lock
+    own = client.post(f"/staff/users/{first.id}/unlock", headers=bearer(first_session))
+    assert own.status_code == 403
+    assert audit_rows(db, "staff.unlock") == []
+
+    second_session = login(client, clock, second)
     fail_logins(client, clock, second, 5)
     assert attempt_login(client, clock, second).status_code == 401  # second is locked
-
-    own = client.post(f"/staff/users/{second.id}/unlock", headers=bearer(second_session))
-    assert own.status_code == 403
+    assert client.get(SESSION_URL, headers=bearer(second_session)).status_code == 401
+    actor = StaffSession(second_session["session_id"], second.id, "admin", None)
+    with pytest.raises(SelfUnlockRefused):
+        client.app.state.staff_auth.unlock(actor, second.id, clock.now())
     assert user_row(db, second.id).locked_until is not None
-    assert audit_rows(db, "staff.unlock") == []
 
     other = client.post(f"/staff/users/{second.id}/unlock", headers=bearer(first_session))
     assert other.status_code == 200
@@ -242,6 +249,30 @@ def test_auth26_an_admin_unlocks_another_admin_but_never_their_own_account(
     assert unlock.actor == f"user:{first.id}" and unlock.entity_id == str(second.id)
     clock.advance(seconds=30)  # a TOTP code works once; the earlier login used this one
     assert attempt_login(client, clock, second).status_code == 200
+
+
+def test_a_session_opened_before_the_lock_is_dead_after_five_failures(client, db, settings, clock):
+    user = make_staff(db, settings)
+    other = make_staff(db, settings)
+    session = login(client, clock, user)
+    other_session = login(client, clock, other)
+    assert client.get(SESSION_URL, headers=bearer(session)).status_code == 200
+    clock.advance(seconds=30)
+    fail_logins(client, clock, user, 5)
+    assert client.get(SESSION_URL, headers=bearer(session)).status_code == 401
+    assert client.get(SESSION_URL, headers=bearer(other_session)).status_code == 200
+
+
+def test_a_session_of_a_currently_locked_account_is_refused(client, db, settings, clock):
+    user = make_staff(db, settings)
+    session = login(client, clock, user)
+    assert client.get(SESSION_URL, headers=bearer(session)).status_code == 200
+    with db.begin() as conn:
+        conn.execute(
+            text("UPDATE users SET locked_until = :u WHERE id = :id"),
+            {"u": clock.now() + LOCK, "id": user.id},
+        )
+    assert client.get(SESSION_URL, headers=bearer(session)).status_code == 401
 
 
 def lock_admin(client, clock, admin):

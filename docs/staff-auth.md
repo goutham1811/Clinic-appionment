@@ -34,8 +34,8 @@ is locked.
 - A lock writes `staff.account_locked` to the audit log, adds a row to `admin_alerts` and emails
   the other admins (no name, address or credential in the message). An admin reads the alerts at
   `GET /staff/alerts`. The person locked out sees only the generic error.
-- A live session is not ended by a lock, because the lock stops sign-in, not sessions already
-  open.
+- A lock ends every open session of that account at once, and a session of an account that is
+  locked is refused as signed out.
 
 ## Unlocking
 

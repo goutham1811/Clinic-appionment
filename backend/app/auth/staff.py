@@ -305,6 +305,7 @@ class StaffAuthService:
         )
         if locked_until is None:
             return None
+        conn.execute(text("DELETE FROM staff_sessions WHERE user_id = :id"), {"id": user.id})
         write_audit(
             conn,
             actor="system",
