@@ -13,6 +13,7 @@ from ipaddress import ip_address, ip_network
 
 from sqlalchemy import Connection, Engine, text
 
+from app.audit import write_audit
 from app.auth.crypto import codes_match, keyed_hash, new_otp_code
 from app.auth.sessions import create_session
 from app.config import Settings
@@ -195,7 +196,7 @@ class OtpService:
         the email to notify when the number was dormant for 12 months (D23)."""
         account = conn.execute(
             text(
-                "SELECT id, user_id, last_seen_at, notice_email FROM patient_accounts "
+                "SELECT id, user_id, verified, last_seen_at, notice_email FROM patient_accounts "
                 "WHERE phone = :p FOR UPDATE"
             ),
             {"p": phone},
@@ -216,6 +217,17 @@ class OtpService:
                 {"u": user_id, "p": phone, "now": now},
             ).scalar_one()
             return account_id, None
+        if not account.verified:
+            # A staff-created walk-in account (D10): the person is now verified, and the
+            # profiles and appointments staff recorded for them are theirs.
+            write_audit(
+                conn,
+                actor="system",
+                action="account.walk_in_claimed",
+                entity="patient_account",
+                entity_id=account.id,
+                at=now,
+            )
         dormant = account.last_seen_at is not None and now - account.last_seen_at >= DORMANT_AFTER
         conn.execute(
             text("UPDATE patient_accounts SET verified = true, last_seen_at = :now WHERE id = :id"),

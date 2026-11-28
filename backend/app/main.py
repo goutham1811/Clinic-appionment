@@ -3,7 +3,17 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import auth, availability, catalog, health, privacy, staff_auth
+from app.api import (
+    appointments,
+    auth,
+    availability,
+    catalog,
+    health,
+    privacy,
+    profiles,
+    staff_accounts,
+    staff_auth,
+)
 from app.auth.otp import OtpService
 from app.auth.staff import StaffAuthService
 from app.cache import make_redis
@@ -13,6 +23,7 @@ from app.db import make_engine
 from app.metrics import Metrics
 from app.notifications.email import EmailProvider, get_email_provider
 from app.notifications.sms import SmsProvider, get_sms_provider
+from app.staff_accounts import StaffAccountService
 
 
 def create_app(
@@ -45,11 +56,15 @@ def create_app(
     app.state.staff_auth = StaffAuthService(
         app.state.engine, settings, app.state.email, app.state.metrics
     )
+    app.state.staff_accounts = StaffAccountService(app.state.engine, settings, app.state.sms)
     app.include_router(health.router)
     app.include_router(catalog.router)
     app.include_router(availability.router)
     app.include_router(auth.router)
     app.include_router(staff_auth.router)
+    app.include_router(profiles.router)
+    app.include_router(appointments.router)
+    app.include_router(staff_accounts.router)
     app.include_router(privacy.router)
     return app
 
