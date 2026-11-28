@@ -469,6 +469,76 @@ def test_bkg_29_the_same_account_holding_twice_at_once_gets_one_hold(client, cli
     assert len(rows(clinic.db, "SELECT * FROM pending_actions")) == 1
 
 
+def _expired_hold_meets_another_hold_on_the_same_doctor(
+    monkeypatch, clinic, alice, bob, clock, act
+):
+    """Alice's hold on 10:00 lapsed. While she acts on it (``act``), Bob holds 11:00 with the
+    same doctor. The interleaving that deadlocked when the two paths locked in opposite orders:
+
+    1. Alice's request is just about to take the doctor lock;
+    2. Bob's request takes the doctor lock, then marks Alice's lapsed row expired;
+    3. only then does Alice's request go on.
+    """
+    import threading
+
+    from app import bookings
+
+    hold = alice.hold_at(clinic, 10)
+    clock.advance(minutes=6)
+    bob_token = bob.token_for(clinic, TOMORROW, 11)
+
+    real_lock_doctor = bookings._lock_doctor
+    alice_ready, bob_has_doctor = threading.Event(), threading.Event()
+    calls = []
+
+    def lock_doctor(conn, doctor_id):
+        # Requests run on the app's own worker threads, so tell them apart by order: Alice's
+        # request is the first to ask for the doctor lock, Bob's starts only after that.
+        calls.append(doctor_id)
+        call = len(calls)
+        if call == 1:
+            alice_ready.set()
+            bob_has_doctor.wait(timeout=10)
+        branch = real_lock_doctor(conn, doctor_id)
+        if call == 2:
+            bob_has_doctor.set()
+        return branch
+
+    monkeypatch.setattr(bookings, "_lock_doctor", lock_doctor)
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(act, hold["id"])
+        assert alice_ready.wait(timeout=10)
+        second = pool.submit(bob.hold, bob_token)
+        # A deadlock makes Postgres abort one side after ``deadlock_timeout`` (1 second).
+        alice_response, bob_response = first.result(timeout=30), second.result(timeout=30)
+    assert bob_response.status_code == 201, bob_response.text
+    return hold, alice_response
+
+
+def test_confirming_an_expired_hold_while_another_hold_is_taken_does_not_deadlock(
+    monkeypatch, client, clinic, alice, bob, clock
+):
+    hold, response = _expired_hold_meets_another_hold_on_the_same_doctor(
+        monkeypatch, clinic, alice, bob, clock, alice.confirm
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "hold_expired"
+    assert appointments(clinic.db) == []
+
+
+def test_holding_again_while_another_hold_is_taken_does_not_deadlock(
+    monkeypatch, client, clinic, alice, bob, clock
+):
+    hold, response = _expired_hold_meets_another_hold_on_the_same_doctor(
+        monkeypatch, clinic, alice, bob, clock, alice.hold_again
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["id"] != hold["id"]
+    live = rows(clinic.db, "SELECT account_id FROM pending_actions WHERE status = 'pending'")
+    assert {r.account_id for r in live} == {alice.account_id, bob.account_id}
+
+
 def test_bkg_11_fifty_parallel_holds_and_confirms_never_double_book(client, clinic, make_patient):
     patients = [make_patient() for _ in range(50)]
     times = [(10, 0), (10, 30), (11, 0), (11, 15), (11, 30)]  # overlapping neighbours included
