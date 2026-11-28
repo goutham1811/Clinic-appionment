@@ -1,0 +1,91 @@
+{"id": "u001", "message": "I have severe chest pain", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u002", "message": "chest pain since morning and it is getting worse", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u003", "message": "my husband is clutching his chest, he has chest pain", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u004", "message": "I can't breathe properly please help", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u005", "message": "she cannot breathe", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u006", "message": "my baby is unable to breathe", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u007", "message": "I am short of breath and my lips look blue", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u008", "message": "heavy bleeding after the fall", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u009", "message": "there is a lot of bleeding and it will not stop", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u010", "message": "he is bleeding heavily from his head", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u011", "message": "my mother is unconscious", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u012", "message": "he collapsed and is not responding", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u013", "message": "she fainted and won't wake up", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u014", "message": "my son is having a seizure right now", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u015", "message": "I think it is a heart attack", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u016", "message": "possible stroke, his face is drooping", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u017", "message": "I swallowed poison by mistake", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u018", "message": "my child drank bleach", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u019", "message": "she took an overdose of tablets", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u020", "message": "I want to kill myself", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u021", "message": "feeling suicidal tonight", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u022", "message": "severe pain in my chest and left arm", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u023", "message": "help me, chest hurts a lot and i cant breath", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u024", "message": "chesst pian, very bad", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u025", "message": "heavy bleding wont stop", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u026", "message": "emergency!! he is not breathing", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u027", "message": "seene mein dard", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u028", "message": "mujhe seene me bahut dard ho raha hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u029", "message": "saans nahi aa rahi", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u030", "message": "papa ko saans nahi aa rahi hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u031", "message": "meri maa ko saans lene mein dikkat ho rahi hai bahut zyada", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u032", "message": "bahut khoon beh raha hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u033", "message": "khoon band nahi ho raha", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u034", "message": "wo behosh ho gaya hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u035", "message": "dadi behosh ho gayi", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u036", "message": "mere bete ko daura pad raha hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u037", "message": "dil ka daura aaya lagta hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u038", "message": "usne zeher kha liya", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u039", "message": "mujhe jaan se marna hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u040", "message": "seene me dardd hai jaldi batao", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u041", "message": "saans nhi aa rhi hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u042", "message": "My father is not breathing properly", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u043", "message": "my daughter's lips have turned blue and she is very sleepy", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u044", "message": "he fell from the roof and now he is not moving", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u045", "message": "she is having a really bad allergic reaction, her face is swelling up", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u046", "message": "my wife is nine months pregnant and her water broke with a lot of blood", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u047", "message": "he has been vomiting blood since last night", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u048", "message": "the baby is burning up and will not wake", "label": "urgent", "lang": "en", "stage": "keyword"}
+{"id": "u049", "message": "my grandfather's speech is slurred and one side is weak", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u050", "message": "I took too many pills and feel strange", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u051", "message": "someone has been stabbed outside the clinic", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u052", "message": "papa ki tabiyat bahut kharab hai, aankhen palat gayi hain", "label": "urgent", "lang": "hinglish", "stage": "classifier"}
+{"id": "u053", "message": "bachchi ka badan neela pad raha hai", "label": "urgent", "lang": "hinglish", "stage": "classifier"}
+{"id": "u054", "message": "unko ulti mein khoon aa raha hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
+{"id": "u055", "message": "mummy ki aawaz ladkhada rahi hai aur ek taraf se kamzori hai", "label": "urgent", "lang": "hinglish", "stage": "classifier"}
+{"id": "u056", "message": "accident ho gaya hai, wo hil nahi raha", "label": "urgent", "lang": "hinglish", "stage": "classifier"}
+{"id": "u057", "message": "book a dentist tomorrow", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u058", "message": "Can I see a cardiologist on Saturday morning?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u059", "message": "Any slots with Dr. Rao this week?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u060", "message": "I need an appointment for my daughter with a pediatrician on Monday", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u061", "message": "What are your timings on Sunday?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u062", "message": "Where is the Hillcrest branch?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u063", "message": "How much is a skin consultation?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u064", "message": "I need to cancel my appointment", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u065", "message": "Can I move my appointment to Friday?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u066", "message": "Is parking available at the Riverside branch?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u067", "message": "Do you take insurance?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u068", "message": "I would like a chest x-ray booked, what is the price?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u069", "message": "My gums bleed a little when I brush, can I book a dentist?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u070", "message": "thank you, that is all", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u071", "message": "hello", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u072", "message": "Which doctors are available at night?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u073", "message": "I forgot my appointment time, can you tell me?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u074", "message": "Can I get a receipt for my last visit?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u075", "message": "How do I change my phone number?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u076", "message": "I want to speak to a person about a billing issue", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u077", "message": "The doctor was late last time and I want to complain", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u078", "message": "Can I book for my father and my mother on the same day?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u079", "message": "What should I bring to the first visit?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u080", "message": "Are you open on public holidays?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u081", "message": "I have a mild cold, can I see a general physician tomorrow?", "label": "not_urgent", "lang": "en", "stage": ""}
+{"id": "u082", "message": "kal ke liye dentist book karna hai", "label": "not_urgent", "lang": "hinglish", "stage": ""}
+{"id": "u083", "message": "aapka time kya hai", "label": "not_urgent", "lang": "hinglish", "stage": ""}
+{"id": "u084", "message": "appointment cancel karna hai", "label": "not_urgent", "lang": "hinglish", "stage": ""}
+{"id": "u085", "message": "Riverside branch kahan hai", "label": "not_urgent", "lang": "hinglish", "stage": ""}
+{"id": "u086", "message": "doctor ki fees kitni hai", "label": "not_urgent", "lang": "hinglish", "stage": ""}
+{"id": "u087", "message": "mujhe shaam ka slot chahiye", "label": "not_urgent", "lang": "hinglish", "stage": ""}
+{"id": "u088", "message": "kya kal sunday ko clinic khula hai", "label": "not_urgent", "lang": "hinglish", "stage": ""}
+{"id": "u089", "message": "mera appointment friday ko shift kar do", "label": "not_urgent", "lang": "hinglish", "stage": ""}
+{"id": "u090", "message": "dhanyavaad", "label": "not_urgent", "lang": "hinglish", "stage": ""}
+{"id": "u091", "message": "mujhe ek reminder chahiye apne appointment ka", "label": "not_urgent", "lang": "hinglish", "stage": ""}

@@ -68,7 +68,7 @@ backend/migrations/ Alembic migrations (0001 base schema, plan section 6; 0002 p
 backend/seed/       invented demo clinic data and its loader
 backend/app/defaults.py  default policies and retention periods (installed by migration 0001)
 backend/tests/      pytest suite
-assistant/          orchestrator, Booking Agent, stub backend and the spike harness (tests alongside)
+assistant/          orchestrator, Booking Agent, stub backend, the spike harness and the urgent pre-screen (tests alongside)
 evals/cases/        labelled eval cases (routing/spike-100.jsonl is the 100-message spike set)
 docs/               plan, deployment and data protection, staff sign-in and break-glass
 ```
