@@ -94,8 +94,8 @@ sent it (anonymous, handoff open). `screened_turn` is the one door to the orches
   the classifier, so an outage cannot touch it.
 - **Stage 2** (`classifier.py`): a small-model yes/no behind the `UrgencyClassifier` interface
   (`ModelClassifier` over the `Model` seam; `ScriptedClassifier` in tests, no live calls). It is
-  skipped for a message that is clearly a booking utterance: short, a booking cue, and no health
-  or distress word. In doubt it runs.
+  skipped for a message that is clearly a booking utterance: short, a booking cue, and
+  only known scheduling words (an allowlist). Any unrecognised word sends it to the classifier.
 - **Timeout and breaker** (`screen.py`, `breaker.py`): a call over 2 s is abandoned and counts as
   a failure. Three consecutive failures open the breaker for 60 s; then one probe call decides.
   Defaults come from `PRESCREEN_CLASSIFIER_TIMEOUT_S`, `PRESCREEN_BREAKER_FAILURES` and
