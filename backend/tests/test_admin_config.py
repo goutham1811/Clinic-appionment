@@ -318,6 +318,16 @@ def test_a_shift_in_use_cannot_be_edited_but_an_unused_one_can(client, admin, ba
     assert {s["name"] for s in listed} == {"Morning", "Afternoon"}
 
 
+def test_patching_a_shift_to_equal_times_is_refused(client, admin, base):
+    spare = create_shift(client, admin, "Afternoon", "14:00", "22:00")
+    refused = call(client, admin, "PATCH", f"/admin/shifts/{spare['id']}", {"end_time": "14:00"})
+    assert refused.status_code == 422
+    listed = ok(call(client, admin, "GET", "/admin/shifts"))["shifts"]
+    afternoon = next(s for s in listed if s["id"] == spare["id"])
+    assert (afternoon["start_time"], afternoon["end_time"]) == ("14:00", "22:00")
+    assert afternoon["crosses_midnight"] is False
+
+
 def test_a_doctor_is_validated_against_real_branches_services_and_shifts(client, admin, base):
     clinic = new_clinic(client, admin, base)
     body = {

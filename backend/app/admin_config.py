@@ -278,6 +278,8 @@ def update_shift(
     name = changes.get("name", current["name"])
     start = changes.get("start_time") or time.fromisoformat(current["start_time"])
     end = changes.get("end_time") or time.fromisoformat(current["end_time"])
+    if start == end:
+        raise AdminError(422, "invalid_shift", "A shift cannot start and end at the same time.")
     conn.execute(
         text(
             "UPDATE shifts SET name = :n, start_time = :s, end_time = :e, crosses_midnight = :c "
