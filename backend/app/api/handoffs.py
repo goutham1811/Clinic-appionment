@@ -41,6 +41,22 @@ class CreateBody(BaseModel):
         return (value or "").strip() or None
 
 
+class UrgentBody(BaseModel):
+    """The triggering message and, optionally, a branch. No field names a patient."""
+
+    model_config = ConfigDict(extra="forbid")
+    branch_id: int | None = None
+    message: Annotated[str, Field(max_length=MAX_MESSAGE)]
+
+    @field_validator("message")
+    @classmethod
+    def message_has_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("a message needs some text")
+        return value
+
+
 class MessageBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     body: Annotated[str, Field(max_length=MAX_MESSAGE)]
@@ -89,16 +105,31 @@ def create_handoff(body: CreateBody, request: Request, response: Response) -> di
         raise _verification_required(request, body.branch_id)
     state = request.app.state
     try:
-        result = handoffs.create_handoff(
-            state.engine,
-            patient.account_id,
-            state.clock.now(),
-            branch_id=body.branch_id,
-            reason_code=body.reason_code,
-            source_agent=body.source_agent,
-            summary=body.summary,
-            priority=body.priority,
-        )
+        if body.priority == "urgent":  # an urgent ticket is an escalation event (D52)
+            urgent = handoffs.escalate_urgent(
+                state.engine,
+                state.sms,
+                state.metrics,
+                patient.account_id,
+                state.clock.now(),
+                branch_id=body.branch_id,
+                reason_code=body.reason_code,
+                source_agent=body.source_agent,
+                summary=body.summary,
+                update_summary=True,
+            )
+            result = handoffs.CreateResult(urgent.created, urgent.handoff, urgent.desk)
+        else:
+            result = handoffs.create_handoff(
+                state.engine,
+                patient.account_id,
+                state.clock.now(),
+                branch_id=body.branch_id,
+                reason_code=body.reason_code,
+                source_agent=body.source_agent,
+                summary=body.summary,
+                priority=body.priority,
+            )
     except handoffs.VerificationRequired:
         raise _verification_required(request, body.branch_id) from None
     except handoffs.BranchRequired:
@@ -108,6 +139,43 @@ def create_handoff(body: CreateBody, request: Request, response: Response) -> di
     if not result.created:
         response.status_code = 200  # the open ticket was updated, not duplicated
     return {"created": result.created, "handoff": result.handoff, "desk": result.desk}
+
+
+@router.post("/urgent", status_code=201)
+def urgent_message(
+    body: UrgentBody, patient: Patient, request: Request, response: Response
+) -> dict:
+    """The urgent pre-screen's host call for a verified patient's urgent message (D20, D52). It is
+    in no agent's tool list. An anonymous session gets no ticket and so is refused here; its card
+    comes from the pre-screen."""
+    state = request.app.state
+    try:
+        result = handoffs.escalate_urgent(
+            state.engine,
+            state.sms,
+            state.metrics,
+            patient.account_id,
+            state.clock.now(),
+            branch_id=body.branch_id,
+            message=body.message,
+        )
+    except handoffs.VerificationRequired:
+        raise _error(
+            401, "verification_required", "Please verify your phone number first."
+        ) from None
+    except handoffs.BranchRequired:
+        raise _error(422, "branch_required", "Which branch should we contact?") from None
+    except handoffs.BranchNotFound:
+        raise _error(404, "branch_not_found", "No such branch.") from None
+    if not result.created:
+        response.status_code = 200
+    return {
+        "created": result.created,
+        "escalated": result.escalated,
+        "handoff": result.handoff,
+        "desk": result.desk,
+        "emergency": result.emergency,
+    }
 
 
 @router.get("/current")
@@ -188,3 +256,23 @@ def staff_reply(handoff_id: int, body: MessageBody, staff: Staff, request: Reque
         raise _error(404, "not_found", "No such request.") from None
     except handoffs.HandoffClosed:
         raise _error(409, "handoff_closed", "This request is already closed.") from None
+
+
+@staff_router.post("/{handoff_id}/acknowledge")
+def acknowledge_urgent(handoff_id: int, staff: Staff, request: Request) -> dict:
+    state = request.app.state
+    try:
+        ticket = handoffs.acknowledge_urgent(
+            state.engine,
+            staff_user_id=staff.user_id,
+            staff_branch_id=staff.branch_id,
+            handoff_id=handoff_id,
+            now=state.clock.now(),
+        )
+    except handoffs.HandoffNotFound:
+        raise _error(404, "not_found", "No such request.") from None
+    except handoffs.HandoffClosed:
+        raise _error(409, "handoff_closed", "This request is already closed.") from None
+    except handoffs.NotUrgent:
+        raise _error(409, "not_urgent", "This request is not marked urgent.") from None
+    return {"handoff": ticket}
