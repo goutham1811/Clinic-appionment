@@ -50,6 +50,7 @@ ALERT_TEXT = (
     "Urgent: a patient message at {branch} needs staff attention now. Open the staff inbox."
 )
 # What a ticket opened by an urgent message says. The patient's own words go only in the thread.
+URGENT_ALERT_PENDING_RETRY_SECONDS = 120
 URGENT_SUMMARY = "Urgent message from the patient. See the thread."
 
 
@@ -619,8 +620,11 @@ def escalate_urgent(
 
     The first escalation of a ticket is the escalation event and sends one alert to the branch
     emergency contact at once, whatever the desk hours; repeat urgent messages only add to the
-    thread (a failed alert is retried, because nothing was alerted yet). The emergency card comes
-    back every time.
+    thread. The escalation commits with the alert marked 'pending', then the alert is sent and
+    marked 'sent' or 'failed'. A 'failed' alert, or a 'pending' one older than
+    URGENT_ALERT_PENDING_RETRY_SECONDS (the process died before the status write), is retried by
+    the next urgent message. Delivery is at-least-once: a rare duplicate alert is accepted, a
+    silent loss is not. The emergency card comes back every time.
     """
     with engine.begin() as conn:
         result = _open_or_update(
@@ -650,7 +654,10 @@ def escalate_urgent(
         escalated = row.urgent_escalated_at is None
         if escalated:
             conn.execute(
-                text("UPDATE handoffs SET urgent_escalated_at = :now WHERE id = :id"),
+                text(
+                    "UPDATE handoffs SET urgent_escalated_at = :now, "
+                    "urgent_alert_status = 'pending' WHERE id = :id"
+                ),
                 {"now": now, "id": handoff_id},
             )
             write_audit(
@@ -662,7 +669,15 @@ def escalate_urgent(
                 at=now,
                 after={"branch_id": branch.id, "queued": row.queued_for is not None},
             )
-        needs_alert = escalated or row.urgent_alert_status == "failed"
+        needs_alert = (
+            escalated
+            or row.urgent_alert_status == "failed"
+            or (
+                row.urgent_alert_status == "pending"
+                and now - row.urgent_escalated_at
+                >= timedelta(seconds=URGENT_ALERT_PENDING_RETRY_SECONDS)
+            )
+        )
     if escalated:
         metrics.inc("handoff_urgent_escalation")
     if needs_alert:

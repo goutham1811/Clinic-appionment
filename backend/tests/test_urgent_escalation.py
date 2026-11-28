@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import text
 
-from app.handoffs import close_silent_handoffs
+from app.handoffs import URGENT_ALERT_PENDING_RETRY_SECONDS, close_silent_handoffs
 from tests.staff_helpers import audit_rows, make_staff
 from tests.staff_helpers import bearer as staff_bearer
 from tests.staff_helpers import login as staff_login
@@ -233,6 +233,47 @@ def test_hnd14_a_failed_alert_is_retried_by_the_next_urgent_message(seeded_db, c
     assert rows(seeded_db)[0].urgent_alert_status == "sent"
     urgent(client, patient)
     assert len(alerts_to(sms, contact)) == 1
+
+
+class ProcessDied(BaseException):
+    pass
+
+
+def die_on_send(sms):
+    def dying(to, body):
+        raise ProcessDied
+
+    sms.send = dying
+
+
+def test_hnd14_a_crash_between_commit_and_send_leaves_the_alert_pending(
+    seeded_db, client, sms, clock
+):
+    patient = sign_in(client, sms)
+    branch = branches(seeded_db)[0]
+    contact = emergency_contact(seeded_db, branch.id)
+    sms.clear()
+    original_send = sms.send
+    die_on_send(sms)
+    try:
+        urgent(client, patient, branch_id=branch.id)
+    except ProcessDied:
+        pass
+    sms.send = original_send
+    [row] = rows(seeded_db)
+    assert row.urgent_escalated_at is not None and row.urgent_alert_status == "pending"
+
+    clock.advance(seconds=30)  # inside the threshold: not retried
+    urgent(client, patient)
+    assert alerts_to(sms, contact) == []
+
+    clock.advance(seconds=URGENT_ALERT_PENDING_RETRY_SECONDS)
+    urgent(client, patient)
+    assert len(alerts_to(sms, contact)) == 1
+    assert rows(seeded_db)[0].urgent_alert_status == "sent"
+    clock.advance(seconds=URGENT_ALERT_PENDING_RETRY_SECONDS)
+    urgent(client, patient)
+    assert len(alerts_to(sms, contact)) == 1  # sent: never again
 
 
 def test_hnd14_another_patients_escalation_is_its_own_event(seeded_db, client, sms):

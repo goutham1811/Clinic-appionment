@@ -73,4 +73,6 @@ evals/cases/        labelled eval cases (routing/spike-100.jsonl is the 100-mess
 docs/               plan, deployment and data protection, staff sign-in and break-glass, accounts and walk-ins, admin configuration, staff inbox
 ```
 
+Urgent alerts to the branch emergency contact are delivered at-least-once: the escalation commits with the alert marked pending, and a failed or long-pending alert is retried by the next urgent message. A rare duplicate alert is accepted; a silent loss is not.
+
 Encryption in transit and at rest is described in `docs/deployment.md`.

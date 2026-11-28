@@ -2,8 +2,9 @@
 
 ``urgent_escalated_at`` marks the one escalation event of a ticket: the alert to the branch
 emergency contact goes out when it is first set and never again for repeat urgent messages.
-``urgent_alert_status`` records whether that alert was delivered ('sent' or 'failed'); a failed
-alert is retried by the next urgent message, because nothing was alerted yet.
+``urgent_alert_status`` is 'pending' from the escalation commit until the alert is sent, then 'sent' or
+'failed'. A failed alert, or one pending for too long (the process died before the status write),
+is retried by the next urgent message: delivery is at-least-once.
 
 ``urgent_acknowledged_at`` is set when staff acknowledge the ticket. Until then an urgent ticket
 cannot auto-close after 24 hours of patient silence. It holds no free text.
@@ -22,7 +23,7 @@ depends_on = None
 SCHEMA = """
 ALTER TABLE handoffs ADD COLUMN urgent_escalated_at timestamptz;
 ALTER TABLE handoffs ADD COLUMN urgent_alert_status text
-    CHECK (urgent_alert_status IN ('sent', 'failed'));
+    CHECK (urgent_alert_status IN ('pending', 'sent', 'failed'));
 ALTER TABLE handoffs ADD COLUMN urgent_acknowledged_at timestamptz;
 ALTER TABLE handoffs ADD COLUMN urgent_acknowledged_by bigint REFERENCES users (id);
 -- The staff queue lists open tickets with urgent ones first.
