@@ -2,6 +2,7 @@
 
 from celery import Celery
 
+from app.bookings import expire_pending_actions
 from app.clock import SystemClock
 from app.config import Settings
 from app.db import make_engine
@@ -15,6 +16,7 @@ celery_app.conf.timezone = "UTC"
 celery_app.conf.beat_schedule = {
     "retention-daily": {"task": "clinic.retention", "schedule": 24 * 60 * 60.0},
     "handoff-autoclose": {"task": "clinic.handoff_autoclose", "schedule": 5 * 60.0},
+    "pending-cleanup": {"task": "clinic.pending_cleanup", "schedule": 60.0},
 }
 
 
@@ -34,5 +36,16 @@ def handoff_autoclose_task() -> int:
     engine = make_engine(settings)
     try:
         return close_silent_handoffs(engine, SystemClock().now(), settings.handoff_auto_close_hours)
+    finally:
+        engine.dispose()
+
+
+@celery_app.task(name="clinic.pending_cleanup")
+def pending_cleanup_task() -> int:
+    """Mark lapsed holds and staged requests as expired (plan section 6). Reads already ignore
+    a lapsed row, so a late run loses nothing."""
+    engine = make_engine(Settings())
+    try:
+        return expire_pending_actions(engine, SystemClock().now())
     finally:
         engine.dispose()
