@@ -12,6 +12,7 @@ is the fake one.
 
 from datetime import UTC, datetime
 
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.handoffs import URGENT_ALERT_PENDING_RETRY_SECONDS, close_silent_handoffs
@@ -255,8 +256,10 @@ def test_hnd14_a_crash_between_commit_and_send_leaves_the_alert_pending(
     sms.clear()
     original_send = sms.send
     die_on_send(sms)
+    # A client not entered as a context manager opens a portal per request, so the
+    # simulated death ends that request without tearing down the shared client.
     try:
-        urgent(client, patient, branch_id=branch.id)
+        urgent(TestClient(client.app), patient, branch_id=branch.id)
     except ProcessDied:
         pass
     sms.send = original_send
