@@ -7,8 +7,9 @@ Only the backend turns a hold into an appointment, and only when the patient pre
 Postgres is authoritative; Redis is never read here, so flushing it loses nothing. Three layers
 keep a time from being booked twice:
 
-1. every write takes row locks in one order, the patient account first and then the doctor, so
-   writes for one account and for one doctor are serialized and the checks below cannot race;
+1. every write takes row locks in one order, the patient account first, then the doctor, then
+   pending_actions rows, so writes for one account and for one doctor are serialized and the
+   checks below cannot race;
 2. a hold re-checks the time against the availability engine (the same rules a patient saw:
    working hours, time off, appointments, other holds, buffers, notice and window);
 3. the database refuses overlapping appointments and overlapping live holds for one doctor, and
@@ -189,10 +190,27 @@ def _lock_account(conn: Connection, account_id: int) -> None:
 
 
 def _lock_doctor(conn: Connection, doctor_id: int) -> int | None:
-    """Serialize writes for one doctor. Always taken after the account lock. Returns the branch."""
+    """Serialize writes for one doctor. Returns the branch.
+
+    Lock order, everywhere: the account, then the doctor, then pending_actions rows. ``_reserve``
+    marks other accounts' lapsed rows expired while it holds the doctor, so a request that locks
+    its own row first and the doctor second can deadlock with it (see ``_load_locked``).
+    """
     return conn.execute(
         text("SELECT branch_id FROM doctors WHERE id = :d FOR NO KEY UPDATE"), {"d": doctor_id}
     ).scalar_one_or_none()
+
+
+def _load_locked(conn: Connection, hold_id: int, account_id: int, now: datetime) -> Any:
+    """Load a booking hold FOR UPDATE, taking the doctor lock before the row lock.
+
+    The row is read unlocked first only to learn its doctor. The account lock the caller holds
+    already serializes this account's writes, and the only other writer, ``_expire_lapsed``, moves
+    a lapsed row from pending to expired, so the locked re-read below is what the caller trusts.
+    """
+    doctor_id = _load(conn, hold_id, account_id, now).doctor_id
+    _lock_doctor(conn, doctor_id)
+    return _load(conn, hold_id, account_id, now, lock=True)
 
 
 def _expire_lapsed(
@@ -377,7 +395,7 @@ def hold_again(
     """
     with engine.begin() as conn:
         _lock_account(conn, account_id)
-        old = _load(conn, hold_id, account_id, now, lock=True)
+        old = _load_locked(conn, hold_id, account_id, now)
         if old.status == "pending" and old.expires_at > now:
             raise PendingActionExists(old.id)
         if old.status not in ("pending", "expired"):
@@ -452,7 +470,7 @@ def confirm_booking(
     """
     with engine.begin() as conn:
         _lock_account(conn, account_id)
-        row = _load(conn, hold_id, account_id, now, lock=True)
+        row = _load_locked(conn, hold_id, account_id, now)
         if row.status == "confirmed":
             pending = _build(conn, row, account_id, now)
             return Confirmation(
@@ -466,7 +484,6 @@ def confirm_booking(
             pending = _build(conn, row, account_id, now)
             return Confirmation("discarded", _message("discarded", pending), pending)
 
-        _lock_doctor(conn, row.doctor_id)
         if row.status == "pending" and row.expires_at > now:
             appointment_id = _book(conn, row, account_id, now)
             if appointment_id is not None:
