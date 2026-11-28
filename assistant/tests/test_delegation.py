@@ -211,8 +211,11 @@ def test_a_turn_scoped_slot_choice_is_not_carried_into_a_later_brief():
             calls(
                 (
                     "delegate",
-                    {"agent": "booking", "intent": "pick_slot",
-                     "entities": {"slot_choice": "second"}},
+                    {
+                        "agent": "booking",
+                        "intent": "pick_slot",
+                        "entities": {"slot_choice": "second"},
+                    },
                 )
             ),  # fmt: skip
             calls(("submit_result", {"status": "done", "facts": ["ok"]})),
