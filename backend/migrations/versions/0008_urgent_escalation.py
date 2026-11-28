@@ -10,13 +10,13 @@ is retried by the next urgent message: delivery is at-least-once.
 cannot auto-close after 24 hours of patient silence. It holds no free text.
 
 Revision ID: 0008
-Revises: 0006
+Revises: 0007
 """
 
 from alembic import op
 
 revision = "0008"
-down_revision = "0006"
+down_revision = "0007"
 branch_labels = None
 depends_on = None
 
