@@ -43,6 +43,8 @@ OPEN_STATUSES = ("open", "claimed")
 
 NUDGE_TEXT = "You have a reply from the clinic. Open the chat to see it: {link}"
 EMERGENCY_LINE = "112 or 108"
+# Staff see the summary plus this many of the latest messages, in the one ticket (D33).
+STAFF_VIEW_MESSAGES = 10
 
 
 class VerificationRequired(Exception):
@@ -527,3 +529,62 @@ def close_silent_handoffs(engine: Engine, now: datetime, silent_hours: int = 24)
                 after={"outcome": "auto_closed"},
             )
     return len(ids)
+
+
+def staff_inbox(engine: Engine, staff_branch_id: int | None) -> list[dict[str, Any]]:
+    """The open tickets of the staff member's own branch, urgent first, then the oldest.
+
+    The list names tickets and carries no summary or message text; text is only in the one
+    ticket view, which is audited.
+    """
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT * FROM handoffs WHERE branch_id = :b AND status <> 'closed' "
+                "ORDER BY (priority = 'urgent') DESC, opened_at, id"
+            ),
+            {"b": staff_branch_id},
+        ).all()
+    return [_handoff_view(row) for row in rows]
+
+
+def staff_view_ticket(
+    engine: Engine,
+    *,
+    staff_user_id: int,
+    staff_branch_id: int | None,
+    handoff_id: int,
+    now: datetime,
+) -> dict[str, Any]:
+    """One ticket of the staff member's own branch: the summary plus the last 10 messages.
+
+    This is the only way staff reach a conversation. There is no search and no paging, and the
+    view is audited in the same transaction as the read, with a count and no text (D33).
+    """
+    with engine.begin() as conn:
+        handoff = conn.execute(
+            text("SELECT * FROM handoffs WHERE id = :id AND branch_id = :b"),
+            {"id": handoff_id, "b": staff_branch_id},
+        ).one_or_none()
+        if handoff is None:
+            raise HandoffNotFound
+        latest = conn.execute(
+            text(
+                "SELECT * FROM (SELECT * FROM handoff_messages WHERE handoff_id = :h "
+                "ORDER BY id DESC LIMIT :n) AS latest ORDER BY id"
+            ),
+            {"h": handoff.id, "n": STAFF_VIEW_MESSAGES},
+        ).all()
+        write_audit(
+            conn,
+            actor=f"user:{staff_user_id}",
+            action="handoff.staff_view",
+            entity="handoff",
+            entity_id=handoff.id,
+            at=now,
+            after={"messages_shown": len(latest)},
+        )
+    return {
+        "handoff": {**_handoff_view(handoff), "summary": handoff.summary},
+        "messages": [_message_view(row) for row in latest],
+    }

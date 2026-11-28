@@ -1,0 +1,36 @@
+# Staff inbox and ticket view
+
+Plan sections 8.6, 9.7 and 12 (D33). Tests: `backend/tests/test_staff_inbox.py` (STF-13 to STF-16,
+and the API side of UI-10).
+
+Both routes need a front-desk (`staff`) session and only reach tickets of the staff member's own
+branch. Admins, the privacy officer, patients and visitors are refused (`403` or `401`).
+
+## Inbox
+
+`GET /staff/handoffs` lists the open tickets of the caller's branch: urgent first, then the oldest
+opened. Each entry has the ticket id, status, priority, reason code, source agent, and the opened,
+queued and first-response times. It carries no summary and no message text.
+
+## One ticket
+
+`GET /staff/handoffs/{id}` returns `{"handoff": {..., "summary"}, "messages": [...]}`: the summary
+and the last 10 messages, oldest first. A ticket of another branch, or one that does not exist,
+returns the same `404`.
+
+- Query parameters (`limit`, `q`, `before` and so on) are ignored. There is no way to ask for
+  more than the last 10, and no search.
+- Every view writes `handoff.staff_view` to the audit log in the same transaction as the read:
+  the staff user, the ticket id and how many messages were shown. Never any text. Listing the
+  inbox is not a view and is not audited. A refused view is not audited as a view.
+- Viewing changes nothing on the ticket.
+
+## What does not exist
+
+No transcript search, no message list for a ticket, no browsing by patient, and no admin route to
+a ticket. A test reads the OpenAPI schema and fails if a staff, admin or privacy path mentions
+transcripts, search or messages. Replying to a ticket (`POST /staff/handoffs/{id}/reply`) is in
+`docs/plan.md` section 8.6 and `backend/tests/test_handoffs.py`.
+
+The staff portal screen for UI-10 is not built here: this repo has no front end yet. The Playwright
+check for UI-10 follows the portal.
