@@ -9,9 +9,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The Gemini provider of the spike (issue #87). Optional: the Anthropic path never imports it.
+gemini = [
+    "google-genai>=3.6,<4",
+]
 dev = [
     "pytest>=8.2",
     "ruff>=0.6",
+    "google-genai>=3.6,<4",  # lets the adapter tests drive the real SDK against a loopback server
 ]
 
 [build-system]

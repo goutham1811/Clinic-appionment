@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .allowlists import ALLOWLISTS, ANONYMOUS_AGENTS
+from .model import ModelCallFailed
 from .stub_backend import BackendError
 
 if TYPE_CHECKING:
@@ -106,6 +107,8 @@ class ToolExecutor:
             return {"error": refusal.code}
         except InvalidArguments:
             return {"error": "invalid_arguments"}
+        except ModelCallFailed:
+            raise  # a model call that failed for good is the turn's failure, not a tool error
         except Exception as exc:
             logger.error("tool failed agent=%s tool=%r error=%s", agent, tool, type(exc).__name__)
             return {"error": "tool_failed"}

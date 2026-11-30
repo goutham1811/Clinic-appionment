@@ -33,6 +33,12 @@ Code: `assistant/assistant/spike.py`. Cases: `evals/cases/routing/spike-100.json
   times (`--repeats`, default 3). The baseline is one agent with the Booking tools and the
   whole chat history. It carries only the booking skill, so the ratio is conservative: a real
   single agent would also carry the other flows' prompts and tools.
+- **Failed turns.** A model call that still fails after its retries is a failure, never a
+  missing row. In routing it is a miss. In a paired turn, that turn and the later turns of its
+  conversation (which cannot run) each count as an unbounded delay in the latency percentiles,
+  so they can only push p50 and p95 up. The report prints how many turns failed. Token ratio is
+  over the completed turns. The tool executor lets a failed model call out of a specialist
+  instead of turning it into a tool error, so a failure inside the Booking Agent is counted too.
 - **Decision.** Any threshold missed gives "Fold FAQ and Cancellation into the orchestrator:
   GO". All met gives "NO-GO" (keep the separate agents). A threshold not measured is never
   reported as passed, and with no miss the decision stays "NOT DECIDED".
@@ -43,10 +49,68 @@ Run it with `ANTHROPIC_API_KEY` set (it spends money and never runs in CI):
 cd assistant && python -m assistant.spike --out /tmp/spike-results
 ```
 
-Defaults: model `claude-sonnet-5-5` (plan 5: Sonnet-class), `--thinking between_tools` (no
-extended thinking, for both designs). Use `--thinking off` for a model that does not take it.
-`--routing-only` skips latency and tokens. With 8 turns and 3 repeats, p95 rests on 24 samples;
-raise `--repeats` for a firmer p95.
+Defaults: `--provider anthropic`, model `claude-sonnet-5-5` (plan 5: Sonnet-class),
+`--thinking between_tools` (no extended thinking, for both designs). Use `--thinking off` for a
+model that does not take it. `--routing-only` skips latency and tokens. With 8 turns and 3
+repeats, p95 rests on 24 samples; raise `--repeats` for a firmer p95.
+
+### Running on Gemini (provisional)
+
+The captain chose to run the spike on the Gemini API with a Google AI Studio free key, because no
+Anthropic key is available yet. The adapter is `assistant/assistant/gemini.py`, behind the same
+`Model` seam; the Anthropic path is unchanged.
+
+1. **Set the key in your own terminal, never in the assistant session.** Do not paste it into a
+   chat, a ticket, a file in the repository or a command line (shell history keeps those). Either
+   export it in the terminal you will run the spike from:
+
+   ```bash
+   read -rs GEMINI_API_KEY && export GEMINI_API_KEY   # type the key, press Enter; nothing echoes
+   ```
+
+   or store it once in a private file the spike reads when the variable is unset:
+
+   ```bash
+   mkdir -p ~/.config/clinic-spike && chmod 700 ~/.config/clinic-spike
+   ( umask 077; read -rs k && printf '%s\n' "$k" > ~/.config/clinic-spike/gemini_api_key )
+   ```
+
+   Without a key the spike stops and says where to put one. The key is never printed, logged,
+   written to `report.md` or `results.json`, or put in an error message; it is scrubbed from
+   every message the adapter raises.
+2. **Install the optional SDK and run:**
+
+   ```bash
+   cd assistant && pip install -e '.[gemini]'
+   python -m assistant.spike --provider gemini --out /tmp/spike-results
+   ```
+
+   The model is `--model`, else `ASSISTANT_MODEL`, else `gemini-3.8-flash` (a current free-tier
+   Flash model). If the free daily quota runs out, a lighter model such as
+   `gemini-3.5-flash-lite` can finish the run. Gemini runs with the model's own thinking default
+   for both designs; `--thinking` applies to Anthropic only.
+3. **Synthetic messages only.** The run sends only the 100 bundled routing messages and the
+   three bundled booking conversations. There is no option to read other text, and there must
+   never be one: on the free tier Google may use prompts and replies to improve its products, so
+   real patient data, names, phone numbers or health details must never reach it.
+4. **One request at a time, with retries.** The adapter refuses a second request while one is in
+   flight. It retries only HTTP 429 and temporary 5xx (500, 502, 503, 504), at most 5 attempts,
+   waiting the longer of an exponential backoff (1 s, 2 s, 4 s, ...) and the retry delay the
+   server asks for. A per-day quota is not retried (waiting cannot clear it), and neither is a
+   server delay over 120 s. The time spent waiting is recorded as `backoff_s` and is **not**
+   part of any latency figure. A call that still fails is counted as a failure (see "Failed
+   turns" above). Free-tier limits are small, so expect the run to take a while.
+5. **The result is PROVISIONAL.** A Gemini run measures a free-tier model, not the production
+   one, so its report starts with a PROVISIONAL banner, its decision line reads
+   "Fold FAQ and Cancellation into the orchestrator: PROVISIONAL GO / NO-GO / NOT DECIDED", and
+   `results.json` has `"provisional": true`. Record it in the table below with that label. It
+   does not settle NFR-04 until the same command is re-run on the production model:
+
+   ```bash
+   cd assistant && python -m assistant.spike --provider anthropic --model claude-sonnet-5-5 --out /tmp/spike-results
+   ```
+
+   (with `ANTHROPIC_API_KEY` set in your own terminal). The report prints this command too.
 
 ## What the spike built, and what it leaves out
 
@@ -83,6 +147,11 @@ To close this out, run the command above with a key, paste its table over this o
 decision line with the one it prints, and say which thresholds were missed and what the schedule
 re-estimate is (NFR-04). Do it before the FAQ and Cancellation slices start. The fold fallback
 needs no backend or UI change (plan 4.6).
+
+A Gemini run (see "Running on Gemini") may be recorded here first, but only labelled
+**PROVISIONAL (Gemini free tier, not the production model)**, with its fold decision labelled the
+same way. It must be replaced by a run on the production model with the Anthropic command above
+before the decision is treated as final.
 
 ## Urgent pre-screen (issue #41, plan 8.2, D42, D50)
 
