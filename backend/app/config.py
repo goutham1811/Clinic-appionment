@@ -36,17 +36,19 @@ class Settings(BaseSettings):
     mfa_encryption_key: str = DEV_MFA_ENCRYPTION_KEY
 
     # OTP (plan section 8.5 gate 12, D13, D40, D48). Limits count OTPs actually sent, per hour.
-    # All must be at least 1: startup fails on zero or a negative number, never a request.
-    otp_ttl_minutes: int = Field(5, gt=0)
-    otp_max_attempts: int = Field(5, gt=0)  # wrong guesses allowed per code
-    otp_per_phone_per_hour: int = Field(3, gt=0)
-    otp_per_ip_per_hour: int = Field(10, gt=0)
-    otp_per_allowlisted_ip_per_hour: int = Field(50, gt=0)  # branch allow-list ceiling (D48)
+    # Each must be a whole number from 1 up to its ceiling: startup fails on zero, a negative,
+    # a non-number or a value above the ceiling, never a request. The ceilings keep an expiry
+    # that cannot overflow and stop a typo from switching brute-force protection off.
+    otp_ttl_minutes: int = Field(5, gt=0, le=1440)  # at most one day
+    otp_max_attempts: int = Field(5, gt=0, le=20)  # wrong guesses allowed per code
+    otp_per_phone_per_hour: int = Field(3, gt=0, le=20)
+    otp_per_ip_per_hour: int = Field(10, gt=0, le=100)
+    otp_per_allowlisted_ip_per_hour: int = Field(50, gt=0, le=1000)  # branch allow-list (D48)
     otp_branch_ip_allowlist: list[str] = []  # IP addresses or networks, e.g. "198.51.100.0/24"
     # Proxies in front of the app that we trust. 0: read the socket address and ignore
     # X-Forwarded-For. N: the client is the Nth entry from the right of X-Forwarded-For, i.e.
-    # the address the nearest trusted proxy saw (D48).
-    trusted_proxy_hops: int = 0
+    # the address the nearest trusted proxy saw (D48). 0 to 10; no real chain is longer.
+    trusted_proxy_hops: int = Field(0, ge=0, le=10)
 
     # Handoff (plan section 8.6, D4, D32). Unanswered tickets show the branch phone after this
     # many minutes in staffed hours; silent tickets auto-close after this many hours.
