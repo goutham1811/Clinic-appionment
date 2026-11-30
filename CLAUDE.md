@@ -12,6 +12,9 @@ A two-branch, 24-hour clinic in India. Patients use one chatbot to book, resched
 - Each issue names the Appendix A test IDs it must pass. Do not finish without them passing.
 - Do not change a decision in `docs/plan.md`. If a decision looks wrong or is missing, stop and ask. Decisions are recorded in section 17.
 - Keep changes small. No unrelated refactors, and no new frameworks or services.
+- Write `Closes #N` in the pull request description when the pull request finishes a ticket, and `Part of #N` when it does not. GitHub closes the ticket only on `Closes`.
+- Confirm every check on the pull request page is green before calling the pull request ready.
+- Run at most two workers at once, on tickets that do not share files.
 
 ## Architecture rules (do not break)
 
