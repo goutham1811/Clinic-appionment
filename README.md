@@ -57,8 +57,9 @@ ruff check . && ruff format --check .
 ```
 
 The real-model run spends money, needs `ANTHROPIC_API_KEY` in your shell and never runs in CI:
-`python -m assistant.spike --out /tmp/spike-results`. How it measures, and the recorded
-result and decision, are in `docs/agents.md`.
+`python -m assistant.spike --out /tmp/spike-results`. A provisional run on a Gemini free key
+uses `--provider gemini` and `GEMINI_API_KEY`. How it measures, how to set the key, and the
+recorded result and decision, are in `docs/agents.md`.
 
 ## Layout
 

@@ -12,6 +12,13 @@ It measures the three thresholds and applies the plan's rule for the fold decisi
 Run it against the real model (spends money, needs ANTHROPIC_API_KEY, never runs in CI):
 
     python -m assistant.spike --out /tmp/spike-results
+
+Or on a Google AI Studio free key (GEMINI_API_KEY), which labels the result PROVISIONAL:
+
+    python -m assistant.spike --provider gemini --out /tmp/spike-results
+
+It only ever sends the bundled synthetic cases; there is no option to feed in other text.
+A turn that still fails after the adapter's retries counts as a failure, not as a missing row.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import gemini
 from .baseline import BaselineConversation, run_single_turn
 from .clock import FakeClock
 from .model import Model
@@ -39,6 +47,11 @@ ROUTING_SET = (
 )
 SPIKE_NOW = datetime(2026, 12, 1, 4, 0, tzinfo=UTC)  # a fixed, fictional Tuesday 09:30 IST
 DEFAULT_MODEL = "claude-sonnet-5-5"  # plan 5: Sonnet-class for the orchestrator and specialists
+PROVISIONAL_BASIS = "Gemini free tier, not the production model"
+RERUN_COMMAND = (
+    f"python -m assistant.spike --provider anthropic --model {DEFAULT_MODEL} "
+    "--out /tmp/spike-results"
+)
 
 # Booking conversations run through both designs. Each tuple is one conversation, one patient
 # message per turn. Branch names are stated where a scripted patient could not know to be asked.
@@ -99,6 +112,7 @@ class RoutingOutcome:
     error: str | None = None
     tokens: int = 0
     latency_s: float = 0.0
+    backoff_s: float = 0.0  # waiting to retry, kept out of latency_s
 
     @property
     def correct(self) -> bool:
@@ -113,6 +127,7 @@ class RoutingOutcome:
             "error": self.error,
             "tokens": self.tokens,
             "latency_s": round(self.latency_s, 3),
+            "backoff_s": round(self.backoff_s, 3),
         }
 
 
@@ -139,11 +154,19 @@ def run_routing_eval(model: Model, cases: Sequence[RoutingCase]) -> list[Routing
                 model=model, session=_session_for(case), message=case.message, now_label=now_label
             )
         except Exception as exc:  # a failed call is a miss, and the run carries on
-            outcomes.append(RoutingOutcome(case, None, error=type(exc).__name__))
+            outcomes.append(
+                RoutingOutcome(
+                    case, None, error=type(exc).__name__, backoff_s=getattr(exc, "backoff_s", 0.0)
+                )
+            )
             continue
         outcomes.append(
             RoutingOutcome(
-                case, decision.route, tokens=decision.tokens, latency_s=decision.latency_s
+                case,
+                decision.route,
+                tokens=decision.tokens,
+                latency_s=decision.latency_s,
+                backoff_s=decision.backoff_s,
             )
         )
     return outcomes
@@ -174,6 +197,7 @@ class PairedTurn:
     hop_latency_s: float
     multi_latency_s: float
     single_latency_s: float
+    backoff_s: float = 0.0  # waiting to retry across both designs; in no latency figure
 
     @property
     def end_to_end_delta_s(self) -> float:
@@ -185,7 +209,11 @@ def run_paired(
     scenarios: Sequence[Sequence[str]] = SCENARIOS,
     repeats: int = 3,
 ) -> tuple[list[PairedTurn], list[str]]:
-    """Run each conversation through the orchestrator design and the single-agent baseline."""
+    """Run each conversation through the orchestrator design and the single-agent baseline.
+
+    A turn that fails, and each later turn of its conversation that therefore cannot run, adds
+    one entry to ``errors``. Callers pass ``len(errors)`` on as the failed-turn count.
+    """
     pairs: list[PairedTurn] = []
     errors: list[str] = []
     for repeat in range(repeats):
@@ -207,9 +235,13 @@ def run_paired(
                         message=message,
                         conversation=conversation,
                     )
-                except Exception as exc:
-                    errors.append(f"scenario {index} turn {turn} repeat {repeat}: "
-                                  f"{type(exc).__name__}")  # fmt: skip
+                except Exception as exc:  # the type name only: no message text, no key
+                    where = f"scenario {index} repeat {repeat}"
+                    errors.append(f"{where} turn {turn}: {type(exc).__name__}")
+                    errors.extend(
+                        f"{where} turn {later}: not run after an earlier failure"
+                        for later in range(turn + 1, len(scenario))
+                    )
                     break
                 pairs.append(
                     PairedTurn(
@@ -223,14 +255,19 @@ def run_paired(
                         ),
                         multi_latency_s=multi.model_latency_s,
                         single_latency_s=single.model_latency_s,
+                        backoff_s=multi.backoff_s + single.backoff_s,
                     )
                 )
     return pairs, errors
 
 
-def end_to_end_latency(pairs: Sequence[PairedTurn]) -> tuple[float, float]:
-    """p50 and p95 of the added latency per paired turn: orchestrator design minus baseline."""
-    delta = [p.end_to_end_delta_s for p in pairs]
+def end_to_end_latency(pairs: Sequence[PairedTurn], failed_turns: int = 0) -> tuple[float, float]:
+    """p50 and p95 of the added latency per paired turn: orchestrator design minus baseline.
+
+    A turn that failed counts as an infinite delay, so it can only push a percentile up and is
+    never dropped. Routing treats a failed call the same way: as a miss.
+    """
+    delta = [p.end_to_end_delta_s for p in pairs] + [math.inf] * failed_turns
     return percentile(delta, 50), percentile(delta, 95)
 
 
@@ -295,11 +332,29 @@ def evaluate(
 def _show(value: float | None, unit: str) -> str:
     if value is None:
         return "-"
+    if math.isinf(value):
+        return "failed turns"
     return f"{value * 100:.1f}%" if unit == "%" else f"{value:.2f} {unit}"
 
 
-def render_report(report: SpikeReport, notes: Sequence[str] = ()) -> str:
+def provisional_banner(basis: str, rerun: str) -> list[str]:
+    return [
+        f"**PROVISIONAL RESULT** ({basis}). Do not treat the fold decision below as final.",
+        "Re-run on the production model, with ANTHROPIC_API_KEY set in your own terminal:",
+        "",
+        f"    {rerun}",
+        "",
+    ]
+
+
+def render_report(
+    report: SpikeReport,
+    notes: Sequence[str] = (),
+    provisional: str | None = None,
+    rerun: str = RERUN_COMMAND,
+) -> str:
     lines = [
+        *(provisional_banner(provisional, rerun) if provisional else []),
         "| Check | Test | Threshold | Measured | Result |",
         "|---|---|---|---|---|",
     ]
@@ -310,6 +365,8 @@ def render_report(report: SpikeReport, notes: Sequence[str] = ()) -> str:
             f"| {_show(c.value, c.unit)} | {c.status} |"
         )
     decision = "Fold FAQ and Cancellation into the orchestrator: "
+    if provisional:
+        decision += "PROVISIONAL "
     missed = [c.name.lower() for c in report.checks if c.status == "miss"]
     unmeasured = [c.name.lower() for c in report.checks if c.status == "not measured"]
     if report.decision == "fold":
@@ -337,31 +394,91 @@ class RunSummary:
     errors: list[str] = field(default_factory=list)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """Every option the spike takes. None of them reads text from anywhere: the messages are
+    the bundled synthetic cases and scenarios, always."""
     parser = argparse.ArgumentParser(prog="python -m assistant.spike", description=__doc__)
-    parser.add_argument("--model", default=os.environ.get("ASSISTANT_MODEL", DEFAULT_MODEL))
+    parser.add_argument(
+        "--provider",
+        choices=["anthropic", "gemini"],
+        default="anthropic",
+        help="gemini runs on a Google AI Studio free key and labels the result PROVISIONAL",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help=f"default: ASSISTANT_MODEL, else {DEFAULT_MODEL} (anthropic) or "
+        f"{gemini.DEFAULT_GEMINI_MODEL} (gemini)",
+    )
     parser.add_argument(
         "--thinking",
         choices=["between_tools", "adaptive", "off"],
         default="between_tools",
-        help="between_tools: no extended thinking (Sonnet 5.5). off: send no thinking field.",
+        help="anthropic only. between_tools: no extended thinking (Sonnet 5.5). "
+        "off: send no thinking field. Gemini runs with the model's own default.",
     )
     parser.add_argument("--repeats", type=int, default=3, help="paired runs per conversation")
     parser.add_argument("--routing-only", action="store_true", help="skip latency and tokens")
     parser.add_argument("--out", type=Path, help="write report.md and results.json here")
-    args = parser.parse_args(argv)
+    return parser
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("Set ANTHROPIC_API_KEY to run the spike against the real model.", file=sys.stderr)
-        return 2
+
+def model_name(args: argparse.Namespace) -> str:
+    if args.model:
+        return args.model
+    default = gemini.DEFAULT_GEMINI_MODEL if args.provider == "gemini" else DEFAULT_MODEL
+    return os.environ.get("ASSISTANT_MODEL") or default
+
+
+def build_model(args: argparse.Namespace, key: str | None) -> Model:
+    """The real model for the chosen provider. Imports its SDK here, so tests never need one."""
+    if args.provider == "gemini":
+        if not key or not key.strip():  # the last guard: no live call can start without a key
+            raise gemini.GeminiKeyMissing(
+                f"No Gemini API key: set {gemini.GEMINI_KEY_ENV} or use {gemini.GEMINI_KEY_FILE}."
+            )
+        from google import genai
+        from google.genai import types
+
+        # One attempt in the SDK: the adapter does the retrying, so it can count and time it.
+        client = genai.Client(
+            api_key=key,
+            http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+        )
+        return gemini.GeminiModel(client, model_name(args), secrets=[key or ""])
 
     import anthropic
 
     from .model import AnthropicModel
 
     thinking = None if args.thinking == "off" else {"type": args.thinking}
-    model = AnthropicModel(anthropic.Anthropic(), args.model, thinking)
+    return AnthropicModel(anthropic.Anthropic(), model_name(args), thinking)
 
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    key: str | None = None
+    if args.provider == "gemini":
+        try:
+            key = gemini.load_gemini_key(os.environ, gemini.GEMINI_KEY_FILE)
+        except gemini.GeminiKeyMissing as exc:  # includes an unusable key file
+            print(exc, file=sys.stderr)
+            return 2
+    elif not os.environ.get("ANTHROPIC_API_KEY"):
+        print("Set ANTHROPIC_API_KEY to run the spike against the real model.", file=sys.stderr)
+        return 2
+    try:
+        model = build_model(args, key)
+    except ImportError:
+        print(
+            "The Gemini provider needs the optional SDK: pip install -e '.[gemini]'",
+            file=sys.stderr,
+        )
+        return 2
+
+    provisional = PROVISIONAL_BASIS if args.provider == "gemini" else None
+    name = model_name(args)
+    thinking_label = args.thinking if args.provider == "anthropic" else "the model's default"
     run = RunSummary()
     print("Routing: 100 messages...", file=sys.stderr)
     run.outcomes = run_routing_eval(model, load_routing_set())
@@ -370,7 +487,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Paired turns: {len(SCENARIOS)} conversations x {args.repeats}...", file=sys.stderr)
         run.pairs, run.errors = run_paired(model, repeats=args.repeats)
 
-    added_p50, added_p95 = end_to_end_latency(run.pairs) if run.pairs else (None, None)
+    measured_pairs = bool(run.pairs or run.errors)
+    added_p50, added_p95 = (
+        end_to_end_latency(run.pairs, len(run.errors)) if measured_pairs else (None, None)
+    )
     report = evaluate(
         routing=routing_accuracy(run.outcomes),
         hop_p50=added_p50,
@@ -378,9 +498,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         token_ratio=token_ratio(run.pairs) if run.pairs else None,
     )
     notes = [
-        f"Model `{args.model}`, thinking `{args.thinking}`, {len(run.outcomes)} routing cases "
-        f"({routing_errors} failed calls counted as misses), {len(run.pairs)} paired turns "
-        f"({len(run.errors)} failed). p95 of {len(run.pairs)} samples is indicative only.",
+        f"Provider `{args.provider}`, model `{name}`, thinking {thinking_label}, "
+        f"{len(run.outcomes)} routing cases ({routing_errors} failed calls counted as misses), "
+        f"{len(run.pairs)} paired turns completed, {len(run.errors)} failed turns. "
+        "A failed turn counts against the latency thresholds as an unbounded delay. "
+        f"p95 of {len(run.pairs) + len(run.errors)} samples is indicative only.",
     ]
     if run.pairs:
         hop = [p.hop_latency_s for p in run.pairs]
@@ -388,7 +510,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Informational, orchestrator's own model calls per turn: "
             f"p50 {percentile(hop, 50):.2f} s, p95 {percentile(hop, 95):.2f} s."
         )
-    text = render_report(report, notes)
+    backoff_s = sum(o.backoff_s for o in run.outcomes) + sum(p.backoff_s for p in run.pairs)
+    if backoff_s:
+        notes.append(
+            f"Rate-limit handling: waiting to retry: {backoff_s:.1f} s in total, recorded "
+            "separately and excluded from latency."
+        )
+    text = render_report(
+        report,
+        notes,
+        provisional=provisional,
+        rerun=RERUN_COMMAND,
+    )
     print(text)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -396,8 +529,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         (args.out / "results.json").write_text(
             json.dumps(
                 {
-                    "model": args.model,
-                    "thinking": args.thinking,
+                    "provider": args.provider,
+                    "provisional": provisional is not None,
+                    "model": name,
+                    "thinking": args.thinking if args.provider == "anthropic" else None,
+                    "backoff_s": round(backoff_s, 3),
                     "routing": [o.as_dict() for o in run.outcomes],
                     "paired": [p.__dict__ for p in run.pairs],
                     "errors": run.errors,

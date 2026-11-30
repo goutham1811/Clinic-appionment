@@ -66,6 +66,7 @@ class CallRecord:
     role: str
     latency_s: float
     usage: Usage
+    backoff_s: float = 0.0  # time spent waiting to retry; never part of latency_s
 
 
 @dataclass
@@ -86,6 +87,10 @@ class TurnResult:
     @property
     def model_latency_s(self) -> float:
         return sum(call.latency_s for call in self.calls)
+
+    @property
+    def backoff_s(self) -> float:
+        return sum(call.backoff_s for call in self.calls)
 
 
 # ------------------------------------------------------------------ prompts' context blocks
@@ -150,6 +155,7 @@ class RoutingDecision:
     route: str
     tokens: int
     latency_s: float
+    backoff_s: float = 0.0
 
 
 def route_message(
@@ -163,7 +169,7 @@ def route_message(
     """The orchestrator's first decision alone, with specialists not run (routing evals)."""
     context = orchestrator_context(session, message, now_label)
     reply = model.create(orchestrator_request([{"role": "user", "content": context}], config))
-    return RoutingDecision(route_of(reply), reply.usage.total, reply.latency_s)
+    return RoutingDecision(route_of(reply), reply.usage.total, reply.latency_s, reply.backoff_s)
 
 
 def run_turn(
@@ -182,7 +188,7 @@ def run_turn(
 
     def record(request: ModelRequest) -> ModelReply:
         reply = model.create(request)
-        calls.append(CallRecord(request.role, reply.latency_s, reply.usage))
+        calls.append(CallRecord(request.role, reply.latency_s, reply.usage, reply.backoff_s))
         return reply
 
     def delegate(sess: Session, args: dict[str, Any], run_sink: RunSink) -> dict[str, Any]:

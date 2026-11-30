@@ -53,8 +53,32 @@ class ModelReply:
     tool_uses: list[ToolUse] = field(default_factory=list)
     stop_reason: str = "end_turn"
     usage: Usage = field(default_factory=Usage)
-    latency_s: float = 0.0
+    latency_s: float = 0.0  # the one request that answered; never includes waiting to retry
     raw_content: Any = None  # appended unchanged to the history as the assistant turn
+    backoff_s: float = 0.0  # time spent waiting to retry before this reply (kept out of latency)
+    attempts: int = 1
+
+
+class ModelCallFailed(Exception):
+    """A request that failed for good: not retryable, or still failing after the retries.
+
+    Carries numbers and a redacted, short reason only. No prompt text, no key.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        attempts: int = 1,
+        backoff_s: float = 0.0,
+        retryable: bool = False,
+    ):
+        super().__init__(message)
+        self.status = status
+        self.attempts = attempts
+        self.backoff_s = backoff_s
+        self.retryable = retryable
 
 
 class Model(Protocol):
