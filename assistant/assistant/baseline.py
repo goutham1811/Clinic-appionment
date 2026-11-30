@@ -62,7 +62,16 @@ def run_single_turn(
     for _ in range(config.max_specialist_rounds):
         request = ModelRequest(SINGLE, SINGLE_AGENT_PROMPT, tools, messages, config.max_tokens)
         reply = model.create(request)
-        calls.append(CallRecord(SINGLE, reply.latency_s, reply.usage, reply.backoff_s))
+        calls.append(
+            CallRecord(
+                SINGLE,
+                reply.latency_s,
+                reply.usage,
+                reply.backoff_s,
+                reply.timeouts,
+                reply.timeout_wait_s,
+            )
+        )
         messages.append({"role": "assistant", "content": reply.raw_content})
         if not reply.tool_uses:
             reply_text = reply.text or FALLBACK_REPLY

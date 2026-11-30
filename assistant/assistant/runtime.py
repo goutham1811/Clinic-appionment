@@ -67,6 +67,8 @@ class CallRecord:
     latency_s: float
     usage: Usage
     backoff_s: float = 0.0  # time spent waiting to retry; never part of latency_s
+    timeouts: int = 0  # timed-out attempts before this reply
+    timeout_wait_s: float = 0.0  # time those attempts ran; never part of latency_s
 
 
 @dataclass
@@ -91,6 +93,14 @@ class TurnResult:
     @property
     def backoff_s(self) -> float:
         return sum(call.backoff_s for call in self.calls)
+
+    @property
+    def timeouts(self) -> int:
+        return sum(call.timeouts for call in self.calls)
+
+    @property
+    def timeout_wait_s(self) -> float:
+        return sum(call.timeout_wait_s for call in self.calls)
 
 
 # ------------------------------------------------------------------ prompts' context blocks
@@ -156,6 +166,8 @@ class RoutingDecision:
     tokens: int
     latency_s: float
     backoff_s: float = 0.0
+    timeouts: int = 0
+    timeout_wait_s: float = 0.0
 
 
 def route_message(
@@ -169,7 +181,14 @@ def route_message(
     """The orchestrator's first decision alone, with specialists not run (routing evals)."""
     context = orchestrator_context(session, message, now_label)
     reply = model.create(orchestrator_request([{"role": "user", "content": context}], config))
-    return RoutingDecision(route_of(reply), reply.usage.total, reply.latency_s, reply.backoff_s)
+    return RoutingDecision(
+        route_of(reply),
+        reply.usage.total,
+        reply.latency_s,
+        reply.backoff_s,
+        reply.timeouts,
+        reply.timeout_wait_s,
+    )
 
 
 def run_turn(
@@ -188,7 +207,16 @@ def run_turn(
 
     def record(request: ModelRequest) -> ModelReply:
         reply = model.create(request)
-        calls.append(CallRecord(request.role, reply.latency_s, reply.usage, reply.backoff_s))
+        calls.append(
+            CallRecord(
+                request.role,
+                reply.latency_s,
+                reply.usage,
+                reply.backoff_s,
+                reply.timeouts,
+                reply.timeout_wait_s,
+            )
+        )
         return reply
 
     def delegate(sess: Session, args: dict[str, Any], run_sink: RunSink) -> dict[str, Any]:

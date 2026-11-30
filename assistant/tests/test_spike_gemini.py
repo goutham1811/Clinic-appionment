@@ -108,7 +108,7 @@ def test_there_is_no_option_to_feed_in_any_text_other_than_the_bundled_cases():
 
     assert options == {
         "-h", "--help", "--provider", "--model", "--thinking",
-        "--repeats", "--routing-only", "--out",
+        "--repeats", "--routing-only", "--out", "--request-timeout-s", "--max-minutes",
     }  # fmt: skip
     assert spike.ROUTING_SET.name == "spike-100.jsonl"
     assert spike.ROUTING_SET.is_relative_to(spike.Path(spike.__file__).resolve().parents[2])
