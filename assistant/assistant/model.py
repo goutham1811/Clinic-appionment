@@ -57,6 +57,8 @@ class ModelReply:
     raw_content: Any = None  # appended unchanged to the history as the assistant turn
     backoff_s: float = 0.0  # time spent waiting to retry before this reply (kept out of latency)
     attempts: int = 1
+    timeouts: int = 0  # attempts that timed out before this reply
+    timeout_wait_s: float = 0.0  # time those attempts ran; in neither latency_s nor backoff_s
 
 
 class ModelCallFailed(Exception):
@@ -73,12 +75,23 @@ class ModelCallFailed(Exception):
         attempts: int = 1,
         backoff_s: float = 0.0,
         retryable: bool = False,
+        timeouts: int = 0,
+        timeout_wait_s: float = 0.0,
+        timed_out: bool = False,
     ):
         super().__init__(message)
         self.status = status
         self.attempts = attempts
         self.backoff_s = backoff_s
         self.retryable = retryable
+        self.timeouts = timeouts
+        self.timeout_wait_s = timeout_wait_s
+        self.timed_out = timed_out  # the final attempt timed out
+
+
+class RunLimitReached(ModelCallFailed):
+    """The overall time limit of a run ran out. A ``ModelCallFailed`` so that the tool executor
+    lets it out of a specialist; the spike's loops stop on it and write a partial record."""
 
 
 class Model(Protocol):

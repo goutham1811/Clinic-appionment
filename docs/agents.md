@@ -102,6 +102,27 @@ Anthropic key is available yet. The adapter is `assistant/assistant/gemini.py`, 
    server delay over 120 s. The time spent waiting is recorded as `backoff_s` and is **not**
    part of any latency figure. A call that still fails is counted as a failure (see "Failed
    turns" above). Free-tier limits are small, so expect the run to take a while.
+   **Request timeout.** Every request has a timeout, 60 s by default (`--request-timeout-s`;
+   it is the google-genai SDK's `HttpOptions.timeout`, which takes milliseconds). A request that
+   times out counts as a failed attempt and is retried like a temporary 5xx: the same bounded
+   attempts and growing delays. Its time is recorded as `timeout_wait_s`, separately from
+   `backoff_s`, and is in no latency figure. A turn whose attempts all time out is a failure
+   against NFR-01 to NFR-04, never dropped, and the run goes on with the next turn.
+   **Overall limit.** `--max-minutes` (default 45) caps the whole run, checked before every
+   request. The time left shortens a request's timeout, and a retry wait that would outlast it is
+   not slept. When the limit is reached the run stops cleanly, writes a partial `report.md` and
+   `results.json` (`"partial": true`, exact counts, no fold decision), says why on stderr and
+   exits with status 3.
+   **Before and during the run.** Before the first request it prints the model and the expected
+   number of requests (an estimate: 100 routing messages plus 4 calls for each of the 24 paired
+   turns, so about 196, and at most five times that if every request retried; a turn that needs
+   more rounds sends more). Then it prints a `[progress]` line to stderr after every 10 routing
+   cases and after every paired turn: position (n of total), failed turns so far, timed-out
+   attempts so far and elapsed seconds. It holds no message text and never the key.
+   **Counts.** The report notes and `results.json` (`counts`) carry requests (retries included),
+   retries, failed turns, timed-out attempts (`timeouts`), turns that failed because they timed
+   out (`timed_out_turns`), `timeout_wait_s` and `backoff_s`; each routing row also has
+   `timeouts` and `timed_out`.
 5. **The result is PROVISIONAL.** A Gemini run measures a free-tier model, not the production
    one, so its report starts with a PROVISIONAL banner, its decision line reads
    "Fold FAQ and Cancellation into the orchestrator: PROVISIONAL GO / NO-GO / NOT DECIDED", and
@@ -124,7 +145,7 @@ routing; the orchestrator; the Booking Agent; the single-agent baseline.
 Left out, for later slices: the Reschedule, Cancellation and FAQ agents (the orchestrator gets a
 canned result from them); the real backend (the stub has canned, invented data and none of the
 real availability, pricing or policy rules); memory; streaming; PII
-redaction; model timeouts and the patient-facing error path; alerts on executor rejections
+redaction; the patient-facing model timeout and error path (the spike only times out its own Gemini requests); alerts on executor rejections
 (they are logged). `submit_result` is the runner's own result channel, not a backend tool, so
 it is not in the allowlist table. The result has no `task_state_update`: the server derives
 task state, and `ui` and `pending_action` are filled in by the server, never by a model.

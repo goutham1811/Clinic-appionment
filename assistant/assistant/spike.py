@@ -19,6 +19,8 @@ Or on a Google AI Studio free key (GEMINI_API_KEY), which labels the result PROV
 
 It only ever sends the bundled synthetic cases; there is no option to feed in other text.
 A turn that still fails after the adapter's retries counts as a failure, not as a missing row.
+Each request has a timeout (``--request-timeout-s``, 60 s) and the whole run a wall-clock limit
+(``--max-minutes``, 45); progress goes to stderr, so a stalled run is never silent.
 """
 
 from __future__ import annotations
@@ -28,7 +30,8 @@ import json
 import math
 import os
 import sys
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,7 +40,7 @@ from typing import Any
 from . import gemini
 from .baseline import BaselineConversation, run_single_turn
 from .clock import FakeClock
-from .model import Model
+from .model import Model, ModelReply, ModelRequest, RunLimitReached
 from .runtime import Session, TaskState, route_message, run_turn
 from .stub_backend import StubBackend, local_label
 
@@ -84,6 +87,105 @@ class Thresholds:
     token_ratio: float = 1.8
 
 
+# ------------------------------------------------------------- run counts and the time limit
+
+BATCH = 10  # routing cases per progress line
+MULTI_CALLS_PER_TURN = 3  # orchestrator routes, Booking Agent works, orchestrator replies
+SINGLE_CALLS_PER_TURN = 1  # the single-agent baseline
+EXIT_TIME_LIMIT = 3
+
+
+@dataclass
+class RunStats:
+    """Exact counts for the whole run, kept by ``MeteredModel`` and the two loops."""
+
+    clock: Callable[[], float] = time.monotonic
+    limit_s: float | None = None
+    requests: int = 0  # every attempt sent, retries included
+    retries: int = 0
+    timeouts: int = 0  # attempts that timed out
+    timed_out_turns: int = 0  # turns that failed because their last attempt timed out
+    failed: int = 0  # turns that failed (routing cases, and paired turns that could not run)
+    timeout_wait_s: float = 0.0  # time spent in timed-out attempts: in no latency figure
+    backoff_s: float = 0.0  # time spent waiting to retry: in no latency figure
+    limit_hit: bool = False
+    started: float = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.started = self.clock()
+
+    def elapsed_s(self) -> float:
+        return self.clock() - self.started
+
+    def remaining_s(self) -> float | None:
+        return None if self.limit_s is None else self.limit_s - self.elapsed_s()
+
+    def add_call(self, source: Any) -> None:
+        """Add a reply, or the failure that ended a call: both carry the same four numbers."""
+        attempts = getattr(source, "attempts", 1)
+        self.requests += attempts
+        self.retries += max(attempts - 1, 0)
+        self.timeouts += source.timeouts
+        self.timeout_wait_s += source.timeout_wait_s
+        self.backoff_s += source.backoff_s
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "requests": self.requests,
+            "retries": self.retries,
+            "failed": self.failed,
+            "timeouts": self.timeouts,
+            "timed_out_turns": self.timed_out_turns,
+            "timeout_wait_s": round(self.timeout_wait_s, 3),
+            "backoff_s": round(self.backoff_s, 3),
+        }
+
+    def note_failure(self, exc: Exception, turns: int = 1) -> None:
+        self.failed += turns
+        self.timed_out_turns += bool(getattr(exc, "timed_out", False))
+
+
+class MeteredModel:
+    """Counts every request and refuses to start one after the overall time limit.
+
+    It also hands the adapter the time left, so that no single request or wait can outlast it.
+    """
+
+    def __init__(self, inner: Model, stats: RunStats):
+        self._inner = inner
+        self._stats = stats
+        bind = getattr(inner, "bind_budget", None)
+        if bind is not None:
+            bind(stats.remaining_s)
+
+    def create(self, request: ModelRequest) -> ModelReply:
+        left = self._stats.remaining_s()
+        if left is not None and left <= 0:
+            raise RunLimitReached("the overall run time limit was reached", attempts=0)
+        try:
+            reply = self._inner.create(request)
+        except Exception as exc:
+            if hasattr(exc, "timeouts"):
+                self._stats.add_call(exc)
+            else:
+                self._stats.requests += 1
+            raise
+        self._stats.add_call(reply)
+        return reply
+
+
+def expected_requests(*, repeats: int, routing_only: bool, max_attempts: int) -> tuple[int, int]:
+    """An estimate of the requests in a run, and the most it could take if every one retried.
+
+    One request per routing case, plus for each paired turn the calls both designs make when the
+    Booking Agent answers in one round. A turn that needs more rounds sends more.
+    """
+    turns = sum(len(scenario) for scenario in SCENARIOS) * repeats
+    paired = 0 if routing_only else turns * (MULTI_CALLS_PER_TURN + SINGLE_CALLS_PER_TURN)
+    estimate = len(load_routing_set()) + paired
+    return estimate, estimate * max_attempts
+
+
 # ---------------------------------------------------------------------------------- routing
 
 
@@ -113,6 +215,9 @@ class RoutingOutcome:
     tokens: int = 0
     latency_s: float = 0.0
     backoff_s: float = 0.0  # waiting to retry, kept out of latency_s
+    timeouts: int = 0  # timed-out attempts, also kept out of latency_s
+    timeout_wait_s: float = 0.0
+    timed_out: bool = False  # the call failed because its last attempt timed out
 
     @property
     def correct(self) -> bool:
@@ -128,6 +233,9 @@ class RoutingOutcome:
             "tokens": self.tokens,
             "latency_s": round(self.latency_s, 3),
             "backoff_s": round(self.backoff_s, 3),
+            "timeouts": self.timeouts,
+            "timeout_wait_s": round(self.timeout_wait_s, 3),
+            "timed_out": self.timed_out,
         }
 
 
@@ -145,30 +253,53 @@ def _session_for(case: RoutingCase) -> Session:
     return Session(case.id, case.authenticated, task_state=task_state)
 
 
-def run_routing_eval(model: Model, cases: Sequence[RoutingCase]) -> list[RoutingOutcome]:
+def run_routing_eval(
+    model: Model,
+    cases: Sequence[RoutingCase],
+    *,
+    stats: RunStats | None = None,
+    progress: Callable[[str, int, int], None] | None = None,
+) -> list[RoutingOutcome]:
+    """Route every case. A failed call is a miss and the run carries on; the overall time limit
+    ends the loop early, with ``stats.limit_hit`` set, and the outcomes so far are returned."""
+    stats = stats or RunStats()
     now_label = local_label(SPIKE_NOW)
     outcomes = []
-    for case in cases:
+    for position, case in enumerate(cases, 1):
         try:
             decision = route_message(
                 model=model, session=_session_for(case), message=case.message, now_label=now_label
             )
-        except Exception as exc:  # a failed call is a miss, and the run carries on
+        except RunLimitReached:
+            stats.limit_hit = True
+            break
+        except Exception as exc:
+            stats.note_failure(exc)
             outcomes.append(
                 RoutingOutcome(
-                    case, None, error=type(exc).__name__, backoff_s=getattr(exc, "backoff_s", 0.0)
+                    case,
+                    None,
+                    error=type(exc).__name__,
+                    backoff_s=getattr(exc, "backoff_s", 0.0),
+                    timeouts=getattr(exc, "timeouts", 0),
+                    timeout_wait_s=getattr(exc, "timeout_wait_s", 0.0),
+                    timed_out=bool(getattr(exc, "timed_out", False)),
                 )
             )
-            continue
-        outcomes.append(
-            RoutingOutcome(
-                case,
-                decision.route,
-                tokens=decision.tokens,
-                latency_s=decision.latency_s,
-                backoff_s=decision.backoff_s,
+        else:
+            outcomes.append(
+                RoutingOutcome(
+                    case,
+                    decision.route,
+                    tokens=decision.tokens,
+                    latency_s=decision.latency_s,
+                    backoff_s=decision.backoff_s,
+                    timeouts=decision.timeouts,
+                    timeout_wait_s=decision.timeout_wait_s,
+                )
             )
-        )
+        if progress and (position % BATCH == 0 or position == len(cases)):
+            progress("routing", position, len(cases))
     return outcomes
 
 
@@ -198,6 +329,8 @@ class PairedTurn:
     multi_latency_s: float
     single_latency_s: float
     backoff_s: float = 0.0  # waiting to retry across both designs; in no latency figure
+    timeouts: int = 0  # timed-out attempts across both designs
+    timeout_wait_s: float = 0.0  # their time, in no latency figure either
 
     @property
     def end_to_end_delta_s(self) -> float:
@@ -208,12 +341,19 @@ def run_paired(
     model: Model,
     scenarios: Sequence[Sequence[str]] = SCENARIOS,
     repeats: int = 3,
+    *,
+    stats: RunStats | None = None,
+    progress: Callable[[str, int, int], None] | None = None,
 ) -> tuple[list[PairedTurn], list[str]]:
     """Run each conversation through the orchestrator design and the single-agent baseline.
 
     A turn that fails, and each later turn of its conversation that therefore cannot run, adds
-    one entry to ``errors``. Callers pass ``len(errors)`` on as the failed-turn count.
+    one entry to ``errors``. Callers pass ``len(errors)`` on as the failed-turn count. The overall
+    time limit ends the run early, with ``stats.limit_hit`` set.
     """
+    stats = stats or RunStats()
+    total = sum(len(scenario) for scenario in scenarios) * repeats
+    done = 0
     pairs: list[PairedTurn] = []
     errors: list[str] = []
     for repeat in range(repeats):
@@ -235,6 +375,9 @@ def run_paired(
                         message=message,
                         conversation=conversation,
                     )
+                except RunLimitReached:
+                    stats.limit_hit = True
+                    return pairs, errors
                 except Exception as exc:  # the type name only: no message text, no key
                     where = f"scenario {index} repeat {repeat}"
                     errors.append(f"{where} turn {turn}: {type(exc).__name__}")
@@ -242,6 +385,11 @@ def run_paired(
                         f"{where} turn {later}: not run after an earlier failure"
                         for later in range(turn + 1, len(scenario))
                     )
+                    skipped = len(scenario) - turn - 1
+                    stats.note_failure(exc, 1 + skipped)
+                    done += 1 + skipped
+                    if progress:
+                        progress("paired", done, total)
                     break
                 pairs.append(
                     PairedTurn(
@@ -256,8 +404,13 @@ def run_paired(
                         multi_latency_s=multi.model_latency_s,
                         single_latency_s=single.model_latency_s,
                         backoff_s=multi.backoff_s + single.backoff_s,
+                        timeouts=multi.timeouts + single.timeouts,
+                        timeout_wait_s=multi.timeout_wait_s + single.timeout_wait_s,
                     )
                 )
+                done += 1
+                if progress:
+                    progress("paired", done, total)
     return pairs, errors
 
 
@@ -394,6 +547,13 @@ class RunSummary:
     errors: list[str] = field(default_factory=list)
 
 
+def _positive(text: str) -> float:
+    value = float(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be more than 0")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Every option the spike takes. None of them reads text from anywhere: the messages are
     the bundled synthetic cases and scenarios, always."""
@@ -419,6 +579,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--repeats", type=int, default=3, help="paired runs per conversation")
     parser.add_argument("--routing-only", action="store_true", help="skip latency and tokens")
+    parser.add_argument(
+        "--request-timeout-s",
+        type=_positive,
+        default=gemini.DEFAULT_TIMEOUT_S,
+        help="gemini only: seconds one request may take before it counts as a timed-out attempt "
+        "and is retried (default 60)",
+    )
+    parser.add_argument(
+        "--max-minutes",
+        type=_positive,
+        default=45,
+        help="wall-clock limit for the whole run; when it is reached the run stops, writes a "
+        "partial record and exits with status 3 (default 45)",
+    )
     parser.add_argument("--out", type=Path, help="write report.md and results.json here")
     return parser
 
@@ -441,11 +615,18 @@ def build_model(args: argparse.Namespace, key: str | None) -> Model:
         from google.genai import types
 
         # One attempt in the SDK: the adapter does the retrying, so it can count and time it.
+        # HttpOptions.timeout is in milliseconds; the adapter sends the same value on each
+        # request (cut to the time left in the run).
         client = genai.Client(
             api_key=key,
-            http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+            http_options=types.HttpOptions(
+                timeout=int(args.request_timeout_s * 1000),
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
         )
-        return gemini.GeminiModel(client, model_name(args), secrets=[key or ""])
+        return gemini.GeminiModel(
+            client, model_name(args), timeout_s=args.request_timeout_s, secrets=[key or ""]
+        )
 
     import anthropic
 
@@ -455,7 +636,15 @@ def build_model(args: argparse.Namespace, key: str | None) -> Model:
     return AnthropicModel(anthropic.Anthropic(), model_name(args), thinking)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _minutes(value: float) -> str:
+    return f"{value:g} minute" + ("" if value == 1 else "s")
+
+
+def _say(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
+def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time.monotonic) -> int:
     args = build_parser().parse_args(argv)
     key: str | None = None
     if args.provider == "gemini":
@@ -468,7 +657,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Set ANTHROPIC_API_KEY to run the spike against the real model.", file=sys.stderr)
         return 2
     try:
-        model = build_model(args, key)
+        built = build_model(args, key)
     except ImportError:
         print(
             "The Gemini provider needs the optional SDK: pip install -e '.[gemini]'",
@@ -479,49 +668,101 @@ def main(argv: Sequence[str] | None = None) -> int:
     provisional = PROVISIONAL_BASIS if args.provider == "gemini" else None
     name = model_name(args)
     thinking_label = args.thinking if args.provider == "anthropic" else "the model's default"
-    run = RunSummary()
-    print("Routing: 100 messages...", file=sys.stderr)
-    run.outcomes = run_routing_eval(model, load_routing_set())
-    routing_errors = sum(o.error is not None for o in run.outcomes)
-    if not args.routing_only:
-        print(f"Paired turns: {len(SCENARIOS)} conversations x {args.repeats}...", file=sys.stderr)
-        run.pairs, run.errors = run_paired(model, repeats=args.repeats)
+    limit_s = args.max_minutes * 60
+    stats = RunStats(clock=clock, limit_s=limit_s)
+    model = MeteredModel(built, stats)
 
-    measured_pairs = bool(run.pairs or run.errors)
-    added_p50, added_p95 = (
-        end_to_end_latency(run.pairs, len(run.errors)) if measured_pairs else (None, None)
+    attempts = 5 if args.provider == "gemini" else 1  # the adapter's bound; Anthropic's SDK retries
+    estimate, upper = expected_requests(
+        repeats=args.repeats, routing_only=args.routing_only, max_attempts=attempts
     )
-    report = evaluate(
-        routing=routing_accuracy(run.outcomes),
-        hop_p50=added_p50,
-        hop_p95=added_p95,
-        token_ratio=token_ratio(run.pairs) if run.pairs else None,
+    bound = (
+        f", at most {upper} if every request used all {attempts} attempts" if attempts > 1 else ""
     )
-    notes = [
-        f"Provider `{args.provider}`, model `{name}`, thinking {thinking_label}, "
-        f"{len(run.outcomes)} routing cases ({routing_errors} failed calls counted as misses), "
-        f"{len(run.pairs)} paired turns completed, {len(run.errors)} failed turns. "
-        "A failed turn counts against the latency thresholds as an unbounded delay. "
-        f"p95 of {len(run.pairs) + len(run.errors)} samples is indicative only.",
-    ]
-    if run.pairs:
-        hop = [p.hop_latency_s for p in run.pairs]
-        notes.append(
-            "Informational, orchestrator's own model calls per turn: "
-            f"p50 {percentile(hop, 50):.2f} s, p95 {percentile(hop, 95):.2f} s."
+    timeout_label = (
+        f" Each request times out after {args.request_timeout_s:g} s and is retried."
+        if args.provider == "gemini"
+        else ""
+    )
+    _say(
+        f"Model: {name}. Expected: about {estimate} requests (an estimate{bound}).{timeout_label} "
+        f"The run stops after {_minutes(args.max_minutes)}."
+    )
+
+    def progress(kind: str, position: int, total: int) -> None:
+        unit = "cases" if kind == "routing" else "turns"
+        _say(
+            f"[progress] {kind} {position} of {total} {unit} | failed {stats.failed} | "
+            f"timeouts {stats.timeouts} | elapsed {stats.elapsed_s():.0f} s"
         )
-    backoff_s = sum(o.backoff_s for o in run.outcomes) + sum(p.backoff_s for p in run.pairs)
-    if backoff_s:
-        notes.append(
-            f"Rate-limit handling: waiting to retry: {backoff_s:.1f} s in total, recorded "
-            "separately and excluded from latency."
+
+    run = RunSummary()
+    _say(f"Routing: {len(load_routing_set())} messages...")
+    run.outcomes = run_routing_eval(model, load_routing_set(), stats=stats, progress=progress)
+    if not args.routing_only and not stats.limit_hit:
+        _say(f"Paired turns: {len(SCENARIOS)} conversations x {args.repeats}...")
+        run.pairs, run.errors = run_paired(
+            model, repeats=args.repeats, stats=stats, progress=progress
         )
-    text = render_report(
-        report,
-        notes,
-        provisional=provisional,
-        rerun=RERUN_COMMAND,
+
+    routing_errors = sum(o.error is not None for o in run.outcomes)
+    counts_note = (
+        f"{stats.requests} requests ({stats.retries} retries), {stats.timeouts} timed-out "
+        f"attempts, {stats.timed_out_turns} turns timed out ({stats.timeout_wait_s:.1f} s in "
+        "timed-out attempts, recorded separately and excluded from latency)."
     )
+    if stats.limit_hit:
+        stop = (
+            f"the overall time limit of {_minutes(args.max_minutes)} was reached after "
+            f"{stats.elapsed_s():.0f} s"
+        )
+        notes = [
+            f"Provider `{args.provider}`, model `{name}`. The run stopped because {stop}: "
+            f"{len(run.outcomes)} routing cases, {len(run.pairs)} paired turns completed, "
+            f"{stats.failed} failed turns. {counts_note}"
+        ]
+        lines = [
+            *(provisional_banner(provisional, RERUN_COMMAND) if provisional else []),
+            "**PARTIAL RUN**: stopped at the overall time limit. No decision is drawn.",
+            "",
+            *notes,
+            "",
+        ]
+        text = "\n".join(lines)
+        _say(f"Stopped: {stop}. A partial record was written; this run decides nothing.")
+        code = EXIT_TIME_LIMIT
+    else:
+        measured_pairs = bool(run.pairs or run.errors)
+        added_p50, added_p95 = (
+            end_to_end_latency(run.pairs, len(run.errors)) if measured_pairs else (None, None)
+        )
+        report = evaluate(
+            routing=routing_accuracy(run.outcomes),
+            hop_p50=added_p50,
+            hop_p95=added_p95,
+            token_ratio=token_ratio(run.pairs) if run.pairs else None,
+        )
+        notes = [
+            f"Provider `{args.provider}`, model `{name}`, thinking {thinking_label}, "
+            f"{len(run.outcomes)} routing cases ({routing_errors} failed calls counted as "
+            f"misses), {len(run.pairs)} paired turns completed, {len(run.errors)} failed turns. "
+            "A failed turn counts against the latency thresholds as an unbounded delay. "
+            f"p95 of {len(run.pairs) + len(run.errors)} samples is indicative only.",
+            counts_note,
+        ]
+        if run.pairs:
+            hop = [p.hop_latency_s for p in run.pairs]
+            notes.append(
+                "Informational, orchestrator's own model calls per turn: "
+                f"p50 {percentile(hop, 50):.2f} s, p95 {percentile(hop, 95):.2f} s."
+            )
+        if stats.backoff_s:
+            notes.append(
+                f"Rate-limit handling: waiting to retry: {stats.backoff_s:.1f} s in total, "
+                "recorded separately and excluded from latency."
+            )
+        text = render_report(report, notes, provisional=provisional, rerun=RERUN_COMMAND)
+        code = 0
     print(text)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -533,7 +774,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "provisional": provisional is not None,
                     "model": name,
                     "thinking": args.thinking if args.provider == "anthropic" else None,
-                    "backoff_s": round(backoff_s, 3),
+                    "partial": stats.limit_hit,
+                    "stopped_by": "time_limit" if stats.limit_hit else None,
+                    "request_timeout_s": args.request_timeout_s,
+                    "max_minutes": args.max_minutes,
+                    "elapsed_s": round(stats.elapsed_s(), 3),
+                    "counts": stats.as_dict(),
+                    "backoff_s": round(stats.backoff_s, 3),
                     "routing": [o.as_dict() for o in run.outcomes],
                     "paired": [p.__dict__ for p in run.pairs],
                     "errors": run.errors,
@@ -541,7 +788,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 indent=2,
             )
         )
-    return 0
+    return code
 
 
 if __name__ == "__main__":

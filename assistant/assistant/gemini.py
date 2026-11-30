@@ -9,9 +9,14 @@ Rules the module keeps:
 
 - One request at a time. A second call while one is in flight (including while it waits to
   retry) raises instead of queueing.
-- Retry only 429 and temporary 5xx, a bounded number of times, with exponential backoff that
-  honours the server's own retry delay. Waiting is recorded in ``backoff_s`` and never counted
-  in ``latency_s``, which is the time of the one request that answered.
+- Retry only 429, temporary 5xx and a request timeout, a bounded number of times, with
+  exponential backoff that honours the server's own retry delay. Waiting is recorded in
+  ``backoff_s`` and never counted in ``latency_s``, which is the time of the one request that
+  answered. A timed-out attempt is counted in ``timeouts`` and its time in ``timeout_wait_s``.
+- Every request carries a timeout (``HttpOptions.timeout``, in milliseconds), 60 s by default, so
+  one stalled request cannot hang a run. An optional budget (seconds left in the whole run)
+  shortens that timeout, stops a run that has none left, and stops a retry wait that would
+  outlast it (``RunLimitReached``).
 - The key is never printed, logged, stored on a record or put in an error: it is redacted from
   every message, and an error is raised without the original exception chained to it.
 - The SDK is imported by the caller (``spike.py``), not here, so tests need no SDK or key.
@@ -31,7 +36,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .model import ModelCallFailed, ModelReply, ModelRequest, ToolUse, Usage
+from .model import ModelCallFailed, ModelReply, ModelRequest, RunLimitReached, ToolUse, Usage
 
 # A current free-tier Flash model (Gemini API models page). Override with --model or
 # ASSISTANT_MODEL. gemini-3.5-flash-lite has a lighter free quota cost if the daily limit bites.
@@ -41,6 +46,13 @@ GEMINI_KEY_FILE = Path("~/.config/clinic-spike/gemini_api_key").expanduser()
 
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 REDACTED = "[redacted]"
+DEFAULT_TIMEOUT_S = 60.0
+
+
+def is_timeout(exc: BaseException) -> bool:
+    """A request that timed out: ``TimeoutError`` or an httpx ``*Timeout*`` class, by name, so
+    this module needs no HTTP library. google-genai lets the httpx exception out unchanged."""
+    return any(klass is TimeoutError or "Timeout" in klass.__name__ for klass in type(exc).__mro__)
 
 
 # ------------------------------------------------------------------------------- the key
@@ -243,6 +255,7 @@ class GeminiModel:
         max_attempts: int = 5,
         base_delay_s: float = 1.0,
         max_wait_s: float = 120.0,
+        timeout_s: float = DEFAULT_TIMEOUT_S,
         max_output_tokens: int = 8192,
         clock: Callable[[], float] = time.perf_counter,
         sleep: Callable[[float], None] = time.sleep,
@@ -253,6 +266,8 @@ class GeminiModel:
         self._max_attempts = max(1, max_attempts)
         self._base_delay_s = base_delay_s
         self._max_wait_s = max_wait_s
+        self._timeout_s = timeout_s
+        self._budget: Callable[[], float | None] = lambda: None
         # Thinking tokens count toward the output cap, so a small cap can cut an answer short.
         self._max_output_tokens = max_output_tokens
         self._clock = clock
@@ -263,6 +278,10 @@ class GeminiModel:
 
     def __repr__(self) -> str:
         return f"GeminiModel(model={self._model!r})"
+
+    def bind_budget(self, remaining_s: Callable[[], float | None]) -> None:
+        """Seconds left in the whole run (None: no limit), asked before each request and wait."""
+        self._budget = remaining_s
 
     # -- the one public call
 
@@ -285,35 +304,66 @@ class GeminiModel:
             config["tools"] = [
                 {"function_declarations": [function_declaration(t) for t in request.tools]}
             ]
-        backoff_s = 0.0
+        backoff_s = timeout_wait_s = 0.0
+        timeouts = 0
         for attempt in range(1, self._max_attempts + 1):
+            left = self._budget()
+            if left is not None and left <= 0:
+                raise RunLimitReached(
+                    "the overall run time limit was reached", attempts=attempt - 1
+                )
+            timeout_s = self._timeout_s if left is None else min(self._timeout_s, left)
+            config["http_options"] = {"timeout": max(int(timeout_s * 1000), 1)}
             started = self._clock()
             try:
                 response = self._client.models.generate_content(
                     model=self._model, contents=contents, config=config
                 )
             except Exception as exc:
-                backoff_s += self._wait_or_fail(exc, attempt, backoff_s)
+                timed_out = is_timeout(exc)
+                if timed_out:
+                    timeouts += 1
+                    timeout_wait_s += self._clock() - started
+                backoff_s += self._wait_or_fail(
+                    exc, attempt, backoff_s, timed_out, timeouts, timeout_wait_s
+                )
                 continue
             latency_s = self._clock() - started
-            return self._reply(response, latency_s, backoff_s, attempt)
+            return self._reply(response, latency_s, backoff_s, attempt, timeouts, timeout_wait_s)
         raise AssertionError("unreachable: the last attempt raises")  # pragma: no cover
 
     # -- retry policy
 
-    def _wait_or_fail(self, exc: Exception, attempt: int, backoff_s: float) -> float:
+    def _wait_or_fail(
+        self,
+        exc: Exception,
+        attempt: int,
+        backoff_s: float,
+        timed_out: bool,
+        timeouts: int,
+        timeout_wait_s: float,
+    ) -> float:
         """Sleep before the next attempt and return the wait, or raise ``ModelCallFailed``."""
         status = getattr(exc, "code", None)
         status = status if isinstance(status, int) else None
-        retryable = status in RETRYABLE_STATUS and not is_daily_quota(exc)
+        retryable = timed_out or (status in RETRYABLE_STATUS and not is_daily_quota(exc))
         server_delay = server_retry_delay_s(exc) if retryable else None
         wait = min(self._base_delay_s * 2 ** (attempt - 1), self._max_wait_s)
         if server_delay is not None:
             wait = max(wait, server_delay)
         if not retryable or attempt >= self._max_attempts or wait > self._max_wait_s:
             raise self._failure(
-                exc, status, attempt, backoff_s, retryable, gave_up_waiting=wait > self._max_wait_s
-            ) from None
+                exc, status, attempt, backoff_s, retryable,
+                gave_up_waiting=wait > self._max_wait_s, timed_out=timed_out,
+                timeouts=timeouts, timeout_wait_s=timeout_wait_s,
+            ) from None  # fmt: skip
+        left = self._budget()
+        if left is not None and wait >= left:
+            raise RunLimitReached(
+                "the overall run time limit would pass during the retry wait",
+                attempts=attempt, backoff_s=backoff_s, timeouts=timeouts,
+                timeout_wait_s=timeout_wait_s, timed_out=timed_out,
+            ) from None  # fmt: skip
         self._sleep(wait)
         return wait
 
@@ -326,12 +376,15 @@ class GeminiModel:
         retryable: bool,
         *,
         gave_up_waiting: bool = False,
+        timed_out: bool = False,
+        timeouts: int = 0,
+        timeout_wait_s: float = 0.0,
     ) -> ModelCallFailed:
         reason = redact(str(getattr(exc, "message", None) or type(exc).__name__), self._redact)
         label = (
             f"HTTP {status} {getattr(exc, 'status', '') or ''}".strip()
             if status
-            else (type(exc).__name__)
+            else ("request timed out" if timed_out else type(exc).__name__)
         )
         if is_daily_quota(exc):
             label += ", daily quota used up (waiting will not clear it)"
@@ -344,12 +397,21 @@ class GeminiModel:
             attempts=attempts,
             backoff_s=backoff_s,
             retryable=retryable,
+            timeouts=timeouts,
+            timeout_wait_s=timeout_wait_s,
+            timed_out=timed_out,
         )
 
     # -- reading the reply
 
     def _reply(
-        self, response: Any, latency_s: float, backoff_s: float, attempts: int
+        self,
+        response: Any,
+        latency_s: float,
+        backoff_s: float,
+        attempts: int,
+        timeouts: int = 0,
+        timeout_wait_s: float = 0.0,
     ) -> ModelReply:
         candidates = getattr(response, "candidates", None) or []
         if not candidates or getattr(candidates[0], "content", None) is None:
@@ -360,7 +422,11 @@ class GeminiModel:
                 else ("the reply had no content")
             )
             raise ModelCallFailed(
-                f"Gemini call failed: {reason}", attempts=attempts, backoff_s=backoff_s
+                f"Gemini call failed: {reason}",
+                attempts=attempts,
+                backoff_s=backoff_s,
+                timeouts=timeouts,
+                timeout_wait_s=timeout_wait_s,
             )
         candidate = candidates[0]
         parts = list(getattr(candidate.content, "parts", None) or [])
@@ -382,6 +448,8 @@ class GeminiModel:
             raw_content=GeminiTurn(parts, calls),
             backoff_s=backoff_s,
             attempts=attempts,
+            timeouts=timeouts,
+            timeout_wait_s=timeout_wait_s,
         )
 
     @staticmethod
