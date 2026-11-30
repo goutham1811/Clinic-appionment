@@ -75,7 +75,9 @@ Anthropic key is available yet. The adapter is `assistant/assistant/gemini.py`, 
    ( umask 077; read -rs k && printf '%s\n' "$k" > ~/.config/clinic-spike/gemini_api_key )
    ```
 
-   Without a key the spike stops and says where to put one. The key is never printed, logged,
+   Without a key the spike stops and says where to put one. An empty or blank key (variable or
+   file) counts as no key, and a key file that group or others can read is refused until you run
+   `chmod 600` on it; both are refused before any request is sent. The key is never printed, logged,
    written to `report.md` or `results.json`, or put in an error message; it is scrubbed from
    every message the adapter raises.
 2. **Install the optional SDK and run:**

@@ -15,6 +15,7 @@ import pytest
 from assistant.gemini import (
     GEMINI_KEY_FILE,
     GeminiKeyMissing,
+    GeminiKeyUnusable,
     GeminiModel,
     ModelCallFailed,
     load_gemini_key,
@@ -510,16 +511,20 @@ def test_the_lock_is_released_after_a_failure():
 # ------------------------------------------------------------------------- the key
 
 
+def write_key_file(path, text, mode=0o600):
+    path.write_text(text)
+    path.chmod(mode)
+    return path
+
+
 def test_the_key_comes_from_the_environment_first(tmp_path):
-    key_file = tmp_path / "key"
-    key_file.write_text("file-key\n")
+    key_file = write_key_file(tmp_path / "key", "file-key\n")
 
     assert load_gemini_key({"GEMINI_API_KEY": f"  {KEY}\n"}, key_file) == KEY
 
 
 def test_the_key_falls_back_to_the_file(tmp_path):
-    key_file = tmp_path / "key"
-    key_file.write_text(f"{KEY}\n")
+    key_file = write_key_file(tmp_path / "key", f"{KEY}\n")
 
     assert load_gemini_key({}, key_file) == KEY
     assert load_gemini_key({"GEMINI_API_KEY": "  "}, key_file) == KEY  # blank means unset
@@ -538,12 +543,55 @@ def test_a_missing_key_gives_a_message_that_says_where_to_put_it(tmp_path):
     assert "outside" in message  # set it in your own terminal, not in the assistant chat
 
 
-def test_an_empty_key_file_counts_as_missing(tmp_path):
-    key_file = tmp_path / "key"
-    key_file.write_text("\n")
+@pytest.mark.parametrize("content", ["", "\n", "  \n\t\n"])
+@pytest.mark.parametrize("mode", [0o600, 0o664])
+def test_an_empty_or_blank_key_file_counts_as_missing_whatever_its_mode(tmp_path, content, mode):
+    key_file = write_key_file(tmp_path / "key", content, mode)
 
-    with pytest.raises(GeminiKeyMissing):
+    for env in ({}, {"GEMINI_API_KEY": ""}, {"GEMINI_API_KEY": "   "}):
+        with pytest.raises(GeminiKeyMissing) as caught:
+            load_gemini_key(env, key_file)
+        assert not isinstance(caught.value, GeminiKeyUnusable)
+        assert "set GEMINI_API_KEY or put the key in" in str(caught.value)
+        assert str(key_file) in str(caught.value)
+
+
+@pytest.mark.parametrize("mode", [0o664, 0o640, 0o604, 0o644, 0o666, 0o660])
+def test_a_key_file_that_group_or_others_can_read_is_refused_with_the_chmod_to_run(tmp_path, mode):
+    key_file = write_key_file(tmp_path / "key", f"{KEY}\n", mode)
+
+    with pytest.raises(GeminiKeyUnusable) as caught:
         load_gemini_key({}, key_file)
+
+    message = str(caught.value)
+    assert f"chmod 600 {key_file}" in message
+    assert KEY not in message
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o400])
+def test_an_owner_only_key_file_is_accepted(tmp_path, mode):
+    assert load_gemini_key({}, write_key_file(tmp_path / "key", KEY, mode)) == KEY
+
+
+def test_the_file_mode_does_not_matter_when_the_key_comes_from_the_environment(tmp_path):
+    key_file = write_key_file(tmp_path / "key", "ignored", 0o666)
+
+    assert load_gemini_key({"GEMINI_API_KEY": KEY}, key_file) == KEY
+
+
+@pytest.mark.parametrize("junk", ["two words", f"{KEY}\nsecond line", "a" * 300])
+def test_a_value_that_is_not_one_token_is_refused_without_echoing_it(tmp_path, junk):
+    key_file = write_key_file(tmp_path / "key", junk)
+
+    for env in ({}, {"GEMINI_API_KEY": junk}):
+        with pytest.raises(GeminiKeyUnusable) as caught:
+            load_gemini_key(env, key_file)
+        assert junk.split()[0] not in str(caught.value)
+
+
+def test_a_missing_key_file_is_missing_not_an_error(tmp_path):
+    with pytest.raises(GeminiKeyMissing):
+        load_gemini_key({}, tmp_path / "does-not-exist")
 
 
 def test_redact_removes_every_secret_and_its_url_encoded_form():

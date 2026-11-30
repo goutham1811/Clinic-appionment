@@ -47,6 +47,45 @@ def test_the_gemini_run_refuses_clearly_without_a_key(capsys):
     assert "ANTHROPIC" not in err
 
 
+@pytest.mark.parametrize("mode, content", [(0o600, ""), (0o664, ""), (0o600, "\n "), (0o664, "x")])
+def test_no_live_call_can_start_without_a_non_empty_key_in_a_private_file(
+    tmp_path, monkeypatch, capsys, mode, content
+):
+    key_file = tmp_path / "key"
+    key_file.write_text(content)
+    key_file.chmod(mode)
+    monkeypatch.setattr(gemini, "GEMINI_KEY_FILE", key_file)
+
+    def must_not_be_built(args, key):
+        raise AssertionError("a model was built, so a live call could have started")
+
+    monkeypatch.setattr(spike, "build_model", must_not_be_built)
+
+    code = main(["--provider", "gemini"])
+
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "GEMINI_API_KEY" in err or "chmod 600" in err
+
+
+def test_building_the_gemini_model_with_no_key_fails_before_the_sdk_is_touched(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_sdk(name, *args, **kwargs):
+        if name.startswith("google"):
+            raise AssertionError("the SDK was imported with no key")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_sdk)
+    args = build_parser().parse_args(["--provider", "gemini"])
+
+    for key in (None, "", "   "):
+        with pytest.raises(gemini.GeminiKeyMissing):
+            spike.build_model(args, key)
+
+
 def test_the_anthropic_run_is_still_the_default_and_still_asks_for_its_own_key(capsys):
     code = main(["--routing-only"])
 

@@ -47,26 +47,58 @@ REDACTED = "[redacted]"
 
 
 class GeminiKeyMissing(Exception):
-    """No key was found. The message says where to put one, and never shows a key."""
+    """No usable key was found. The message says what to do, and never shows a key."""
+
+
+class GeminiKeyUnusable(GeminiKeyMissing):
+    """A key was found but must not be used: an unsafe file mode or a value that is not a key."""
+
+
+MAX_KEY_LENGTH = 256
+
+
+def _missing(key_file: Path) -> GeminiKeyMissing:
+    return GeminiKeyMissing(
+        f"No Gemini API key found: set {GEMINI_KEY_ENV} or put the key in {key_file} "
+        "(chmod 600). Do it in your own terminal, outside the assistant chat. Never paste a key "
+        "into a chat, a ticket or a file in the repository."
+    )
+
+
+def _checked(key: str, where: str) -> str:
+    """A key is one token on one line. Anything else is refused without echoing it."""
+    if len(key) > MAX_KEY_LENGTH or any(ch.isspace() for ch in key):
+        raise GeminiKeyUnusable(
+            f"The Gemini key in {where} does not look like a single API key (it must be only the "
+            "key, on one line, with no spaces). Nothing was sent."
+        )
+    return key
 
 
 def load_gemini_key(env: Mapping[str, str] | None = None, key_file: Path = GEMINI_KEY_FILE) -> str:
-    """``GEMINI_API_KEY`` first, then the key file. Blank counts as unset."""
+    """The key from ``GEMINI_API_KEY``, else from the key file; never an empty one.
+
+    A blank variable or an empty or whitespace-only file counts as missing. A key file that
+    group or others can read is refused (``chmod 600``); the variable is not subject to that.
+    """
     env = os.environ if env is None else env
     key = (env.get(GEMINI_KEY_ENV) or "").strip()
     if key:
-        return key
+        return _checked(key, f"${GEMINI_KEY_ENV}")
     try:
         key = key_file.read_text().strip()
+        mode = key_file.stat().st_mode
     except OSError:
         key = ""
-    if key:
-        return key
-    raise GeminiKeyMissing(
-        f"No Gemini API key found. Set {GEMINI_KEY_ENV} in your own terminal, outside the "
-        f"assistant chat, or put the key alone in the file {key_file} (chmod 600). Never paste "
-        "a key into a chat, a ticket or a file in the repository."
-    )
+        mode = 0
+    if not key:
+        raise _missing(key_file)
+    if mode & 0o077:
+        raise GeminiKeyUnusable(
+            f"The key file {key_file} can be read by other users (mode {mode & 0o777:03o}). "
+            f"Run: chmod 600 {key_file}. Nothing was sent."
+        )
+    return _checked(key, str(key_file))
 
 
 def redact(text: str, secrets: Sequence[str]) -> str:

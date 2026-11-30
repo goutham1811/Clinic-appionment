@@ -433,6 +433,10 @@ def model_name(args: argparse.Namespace) -> str:
 def build_model(args: argparse.Namespace, key: str | None) -> Model:
     """The real model for the chosen provider. Imports its SDK here, so tests never need one."""
     if args.provider == "gemini":
+        if not key or not key.strip():  # the last guard: no live call can start without a key
+            raise gemini.GeminiKeyMissing(
+                f"No Gemini API key: set {gemini.GEMINI_KEY_ENV} or use {gemini.GEMINI_KEY_FILE}."
+            )
         from google import genai
         from google.genai import types
 
@@ -457,7 +461,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.provider == "gemini":
         try:
             key = gemini.load_gemini_key(os.environ, gemini.GEMINI_KEY_FILE)
-        except gemini.GeminiKeyMissing as exc:
+        except gemini.GeminiKeyMissing as exc:  # includes an unusable key file
             print(exc, file=sys.stderr)
             return 2
     elif not os.environ.get("ANTHROPIC_API_KEY"):
