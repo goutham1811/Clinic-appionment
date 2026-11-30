@@ -2,7 +2,7 @@
 
 from ipaddress import ip_network
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 HOSTED_ENVIRONMENTS = {"staging", "production"}
@@ -36,11 +36,12 @@ class Settings(BaseSettings):
     mfa_encryption_key: str = DEV_MFA_ENCRYPTION_KEY
 
     # OTP (plan section 8.5 gate 12, D13, D40, D48). Limits count OTPs actually sent, per hour.
-    otp_ttl_minutes: int = 5
-    otp_max_attempts: int = 5  # wrong guesses allowed per code
-    otp_per_phone_per_hour: int = 3
-    otp_per_ip_per_hour: int = 10
-    otp_per_allowlisted_ip_per_hour: int = 50  # branch allow-list ceiling (D48)
+    # All must be at least 1: startup fails on zero or a negative number, never a request.
+    otp_ttl_minutes: int = Field(5, gt=0)
+    otp_max_attempts: int = Field(5, gt=0)  # wrong guesses allowed per code
+    otp_per_phone_per_hour: int = Field(3, gt=0)
+    otp_per_ip_per_hour: int = Field(10, gt=0)
+    otp_per_allowlisted_ip_per_hour: int = Field(50, gt=0)  # branch allow-list ceiling (D48)
     otp_branch_ip_allowlist: list[str] = []  # IP addresses or networks, e.g. "198.51.100.0/24"
     # Proxies in front of the app that we trust. 0: read the socket address and ignore
     # X-Forwarded-For. N: the client is the Nth entry from the right of X-Forwarded-For, i.e.
