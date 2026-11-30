@@ -279,3 +279,41 @@ def test_a_failed_sms_send_counts_nothing_and_keeps_the_earlier_code_valid(
     assert failed.status_code == 503
     assert failed.json()["detail"]["code"] == "sms_unavailable"
     assert logged == 1  # only the code that was delivered
+
+
+class SlowFirstSend(FakeSmsProvider):
+    """Holds only the first send to ``slow_for``; later sends to that phone go straight through."""
+
+    def __init__(self, slow_for: str):
+        super().__init__()
+        self.slow_for = slow_for
+        self.entered = Event()
+        self.release = Event()
+        self._held = False
+
+    def send(self, to: str, body: str) -> None:
+        if to == self.slow_for and not self._held:
+            self._held = True
+            self.entered.set()
+            assert self.release.wait(20), "the test never released the slow send"
+        super().send(to, body)
+
+
+def test_an_older_code_cannot_log_in_after_a_newer_one_was_used(settings, db, redis_client, clock):
+    """Two requests for one phone overlap and the first send is slow. When the older request
+    finishes after the newer code was verified, it must not bring its own code back to life."""
+    sms = SlowFirstSend(PHONE_A)
+    with make_client(settings, clock, sms) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(request_otp, client, PHONE_A)
+        try:
+            assert sms.entered.wait(10), "the first request never reached the provider"
+            assert request_otp(client, PHONE_A).status_code == 202  # the newer request
+            newer = read_code(sms, PHONE_A)
+            assert verify_otp(client, PHONE_A, newer).status_code == 200
+        finally:
+            sms.release.set()
+        assert first.result(timeout=10).status_code == 202
+        older = read_code(sms, PHONE_A)
+        assert older != newer
+        assert verify_otp(client, PHONE_A, older).status_code == 401
+        assert verify_otp(client, PHONE_A, newer).status_code == 401

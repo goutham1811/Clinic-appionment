@@ -106,7 +106,8 @@ class OtpService:
         The row is written already consumed, so it counts against the limits at once but cannot
         be guessed before the SMS is sent. The locks and the connection are released before the
         provider is called, so a slow provider blocks nobody. A second short transaction then
-        activates the code (and retires the earlier ones), or deletes the row if the send failed.
+        activates the code (and retires the earlier ones) unless a newer request for the phone
+        exists, or deletes the row if the send failed.
         """
         s = self._settings
         phone_hash, ip_hash = self._hash("phone", phone), self._hash("ip", ip)
@@ -157,8 +158,10 @@ class OtpService:
             raise SmsFailed from exc
         with self._engine.begin() as conn:
             self._lock(conn, f"otp-phone:{phone_hash}")
-            # A new code replaces any earlier one. Only older rows: a newer request that
-            # finished sending first stays valid.
+            # A new code replaces any earlier one, and only the newest request may be active. If a
+            # newer request for this phone exists (it finished sending first, or was already
+            # verified and used), this older code stays retired: bringing it back would let a
+            # superseded code log in again. The newer request activates itself.
             conn.execute(
                 text(
                     "UPDATE otp_requests SET consumed_at = :now "
@@ -167,8 +170,11 @@ class OtpService:
                 {"now": now, "p": phone_hash, "id": request_id},
             )
             conn.execute(
-                text("UPDATE otp_requests SET consumed_at = NULL WHERE id = :id"),
-                {"id": request_id},
+                text(
+                    "UPDATE otp_requests SET consumed_at = NULL WHERE id = :id AND NOT EXISTS "
+                    "(SELECT 1 FROM otp_requests WHERE phone_hash = :p AND id > :id)"
+                ),
+                {"p": phone_hash, "id": request_id},
             )
         self._metrics.inc("otp_requests")
         return s.otp_ttl_minutes * 60
