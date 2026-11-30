@@ -1,6 +1,7 @@
 """AUTH-05, AUTH-28 to AUTH-30: per-IP OTP limits and the trusted proxy hop (D40, D48)."""
 
 import pytest
+from starlette.datastructures import Headers
 
 from app.auth.client_ip import client_ip
 from tests.auth_helpers import make_client, phone, request_otp
@@ -12,7 +13,8 @@ class FakeRequest:
             host = peer
 
         self.client = _Client() if peer else None
-        self.headers = {"x-forwarded-for": forwarded} if forwarded is not None else {}
+        lines = [forwarded] if isinstance(forwarded, str) else (forwarded or [])
+        self.headers = Headers(raw=[(b"x-forwarded-for", line.encode()) for line in lines])
 
 
 def test_auth05_the_eleventh_otp_from_one_ip_is_rejected_and_the_metric_counts_volume(
@@ -95,11 +97,35 @@ def test_auth28_behind_a_trusted_proxy_only_the_proxy_appended_hop_counts(
         ("10.0.0.1", "not-an-ip", 1, "10.0.0.1"),  # garbage is never used as a key
         ("10.0.0.1", "", 1, "10.0.0.1"),
         ("2001:db8::1", "2001:db8::7", 1, "2001:db8::7"),
+        # Several header lines read as one list, in order: the proxy's entry is still last.
+        ("10.0.0.1", ["6.6.6.6", "1.2.3.4"], 1, "1.2.3.4"),
+        ("10.0.0.1", ["6.6.6.6, 7.7.7.7", "1.2.3.4"], 1, "1.2.3.4"),
+        ("10.0.0.1", ["6.6.6.6", "1.2.3.4", "10.0.0.2"], 2, "1.2.3.4"),
+        ("10.0.0.1", ["6.6.6.6", ""], 1, "10.0.0.1"),  # an empty last line is not a client
         (None, "1.2.3.4", 0, "unknown"),
     ],
 )
 def test_client_ip_comes_only_from_the_trusted_proxy_hop(peer, forwarded, hops, expected):
     assert client_ip(FakeRequest(peer, forwarded), hops) == expected
+
+
+def test_extra_and_forged_forwarded_for_lines_cannot_dodge_the_ip_cap(
+    settings, db, redis_client, clock, sms
+):
+    with make_client(settings, clock, sms, trusted_proxy_hops=1) as client:
+        for n in range(10):
+            # The client sends its own lines; the proxy adds the real address as the last one.
+            lines = [
+                ("X-Forwarded-For", f"198.51.100.{n}"),
+                ("X-Forwarded-For", f"198.51.100.{n + 100}, 203.0.113.{n}"),
+                ("X-Forwarded-For", "192.0.2.50"),
+            ]
+            assert request_otp(client, phone(n), headers=lines).status_code == 202
+        forged = [("X-Forwarded-For", "198.51.100.200"), ("X-Forwarded-For", "192.0.2.50")]
+        spoofed = request_otp(client, phone(10), headers=forged)
+        other = request_otp(client, phone(11), headers=[("X-Forwarded-For", "192.0.2.51")])
+    assert spoofed.status_code == 429
+    assert other.status_code == 202
 
 
 def test_auth29_the_ip_cap_and_the_phone_cap_show_different_messages(

@@ -1,7 +1,11 @@
 """AUTH-01 to AUTH-04: requesting and verifying a phone OTP (plan section 12, D13)."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 from sqlalchemy import text
 
+from app.notifications.sms import FakeSmsProvider
 from tests.auth_helpers import PHONE_A, PHONE_B, make_client, read_code, request_otp, verify_otp
 
 
@@ -202,3 +206,76 @@ def test_the_otp_log_holds_no_plain_phone_code_or_ip(settings, db, redis_client,
     assert len(rows) == 1
     for secret in (PHONE_A, code, "203.0.113.9"):
         assert secret not in rows[0]
+
+
+class SlowSms(FakeSmsProvider):
+    """Holds the send for ``slow_for`` until the test releases it."""
+
+    def __init__(self, slow_for: str):
+        super().__init__()
+        self.slow_for = slow_for
+        self.entered = Event()
+        self.release = Event()
+
+    def send(self, to: str, body: str) -> None:
+        if to == self.slow_for:
+            self.entered.set()
+            assert self.release.wait(20), "the test never released the slow send"
+        super().send(to, body)
+
+
+class BrokenSms(FakeSmsProvider):
+    broken = True
+
+    def send(self, to: str, body: str) -> None:
+        if self.broken:
+            raise RuntimeError("provider down")
+        super().send(to, body)
+
+
+def test_a_slow_sms_provider_holds_no_connection_or_lock_and_blocks_nobody(
+    settings, db, redis_client, clock
+):
+    slow = SlowSms(PHONE_A)
+    with make_client(settings, clock, slow) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(request_otp, client, PHONE_A)
+        try:
+            assert slow.entered.wait(10), "the first request never reached the provider"
+            # Same IP, so the per-IP lock would block this request if it were still held.
+            second = pool.submit(request_otp, client, PHONE_B).result(timeout=5)
+            with db.connect() as conn:
+                open_transactions = conn.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() AND state LIKE 'idle in transaction%'"
+                    )
+                ).scalar_one()
+                advisory_locks = conn.execute(
+                    text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
+                ).scalar_one()
+        finally:
+            slow.release.set()
+        assert first.result(timeout=10).status_code == 202
+    assert second.status_code == 202
+    assert open_transactions == 0
+    assert advisory_locks == 0
+    assert [m.to for m in slow.sent] == [PHONE_B, PHONE_A]
+
+
+def test_a_failed_sms_send_counts_nothing_and_keeps_the_earlier_code_valid(
+    settings, db, redis_client, clock
+):
+    sms = BrokenSms()
+    sms.broken = False
+    with make_client(settings, clock, sms) as client:
+        assert request_otp(client, PHONE_A).status_code == 202
+        earlier = read_code(sms, PHONE_A)
+        sms.broken = True
+        failed = request_otp(client, PHONE_A)
+        sms.broken = False
+        with db.connect() as conn:
+            logged = conn.execute(text("SELECT count(*) FROM otp_requests")).scalar_one()
+        assert verify_otp(client, PHONE_A, earlier).status_code == 200
+    assert failed.status_code == 503
+    assert failed.json()["detail"]["code"] == "sms_unavailable"
+    assert logged == 1  # only the code that was delivered

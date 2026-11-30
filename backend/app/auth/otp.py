@@ -2,7 +2,8 @@
 
 Limits (D13, D40, D48) count OTPs actually sent in the last hour, read from ``otp_requests`` in
 PostgreSQL with the injected clock. Per-phone and per-IP checks run under advisory locks so two
-simultaneous requests cannot both slip under a cap. Phones, IPs and codes are stored as keyed
+simultaneous requests cannot both slip under a cap; the locks are never held while the SMS
+provider is called. Phones, IPs and codes are stored as keyed
 hashes. Nothing here logs a phone, a code or an IP.
 """
 
@@ -99,10 +100,19 @@ class OtpService:
         return max(frees_at + WINDOW - now, timedelta(seconds=1))
 
     def request(self, phone: str, ip: str, now: datetime) -> int:
-        """Send a code. Returns its lifetime in seconds. Raises ``OtpRateLimited``."""
+        """Send a code. Returns its lifetime in seconds. Raises ``OtpRateLimited``.
+
+        The limit check and the log row go in one short transaction under the advisory locks.
+        The row is written already consumed, so it counts against the limits at once but cannot
+        be guessed before the SMS is sent. The locks and the connection are released before the
+        provider is called, so a slow provider blocks nobody. A second short transaction then
+        activates the code (and retires the earlier ones), or deletes the row if the send failed.
+        """
         s = self._settings
         phone_hash, ip_hash = self._hash("phone", phone), self._hash("ip", ip)
         limited: OtpRateLimited | None = None
+        request_id: int | None = None
+        code = ""
         with self._engine.begin() as conn:
             self._lock(conn, f"otp-ip:{ip_hash}")  # always ip first, then phone
             self._lock(conn, f"otp-phone:{phone_hash}")
@@ -117,18 +127,11 @@ class OtpService:
                     limited = OtpRateLimited("phone", wait)
             if limited is None:
                 code, nonce = new_otp_code(), new_otp_code() + new_otp_code()
-                # A new code replaces any earlier one.
-                conn.execute(
-                    text(
-                        "UPDATE otp_requests SET consumed_at = :now "
-                        "WHERE phone_hash = :p AND consumed_at IS NULL"
-                    ),
-                    {"now": now, "p": phone_hash},
-                )
-                conn.execute(
+                request_id = conn.execute(
                     text(
                         "INSERT INTO otp_requests (phone_hash, ip_hash, nonce, code_hash, "
-                        "requested_at, expires_at) VALUES (:p, :i, :n, :c, :now, :exp)"
+                        "requested_at, consumed_at, expires_at) "
+                        "VALUES (:p, :i, :n, :c, :now, :now, :exp) RETURNING id"
                     ),
                     {
                         "p": phone_hash,
@@ -138,18 +141,35 @@ class OtpService:
                         "now": now,
                         "exp": now + timedelta(minutes=s.otp_ttl_minutes),
                     },
-                )
-                try:
-                    self._sms.send(
-                        phone,
-                        f"Your clinic verification code is {code}. "
-                        f"It expires in {s.otp_ttl_minutes} minutes.",
-                    )
-                except Exception as exc:  # roll back: a code nobody received must not count
-                    raise SmsFailed from exc
+                ).scalar_one()
         if limited is not None:
             self._metrics.inc(f"otp_rate_limited_{limited.scope}")
             raise limited
+        try:
+            self._sms.send(
+                phone,
+                f"Your clinic verification code is {code}. "
+                f"It expires in {s.otp_ttl_minutes} minutes.",
+            )
+        except Exception as exc:  # a code nobody received must not count
+            with self._engine.begin() as conn:
+                conn.execute(text("DELETE FROM otp_requests WHERE id = :id"), {"id": request_id})
+            raise SmsFailed from exc
+        with self._engine.begin() as conn:
+            self._lock(conn, f"otp-phone:{phone_hash}")
+            # A new code replaces any earlier one. Only older rows: a newer request that
+            # finished sending first stays valid.
+            conn.execute(
+                text(
+                    "UPDATE otp_requests SET consumed_at = :now "
+                    "WHERE phone_hash = :p AND consumed_at IS NULL AND id < :id"
+                ),
+                {"now": now, "p": phone_hash, "id": request_id},
+            )
+            conn.execute(
+                text("UPDATE otp_requests SET consumed_at = NULL WHERE id = :id"),
+                {"id": request_id},
+            )
         self._metrics.inc("otp_requests")
         return s.otp_ttl_minutes * 60
 

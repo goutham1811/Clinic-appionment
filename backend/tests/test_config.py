@@ -118,3 +118,24 @@ def test_the_branch_allow_list_must_hold_ip_addresses_or_networks():
     Settings(environment="test", otp_branch_ip_allowlist=["198.51.100.20", "203.0.113.0/24"])
     with pytest.raises(ValidationError):
         Settings(environment="test", otp_branch_ip_allowlist=["not-an-ip"])
+
+
+OTP_NUMBER_SETTINGS = [
+    "otp_ttl_minutes",
+    "otp_max_attempts",
+    "otp_per_phone_per_hour",
+    "otp_per_ip_per_hour",
+    "otp_per_allowlisted_ip_per_hour",
+]
+
+
+@pytest.mark.parametrize("name", OTP_NUMBER_SETTINGS)
+@pytest.mark.parametrize("value", [0, -1])
+def test_a_zero_or_negative_otp_setting_stops_startup_and_names_the_setting(name, value):
+    with pytest.raises(ValidationError, match=name):
+        Settings(environment="test", **{name: value})
+
+
+@pytest.mark.parametrize("name", OTP_NUMBER_SETTINGS)
+def test_the_smallest_valid_otp_setting_still_starts(name):
+    assert getattr(Settings(environment="test", **{name: 1}), name) == 1
