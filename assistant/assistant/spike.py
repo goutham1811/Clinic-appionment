@@ -1015,7 +1015,7 @@ def _run_measure(built: Model, args: argparse.Namespace, clock: Callable[[], flo
         if stats.failed or not routing or routing[0].error:
             raise RuntimeError("the routing call failed")
         routing_tokens = stats.tokens
-        routing_calls = stats.requests - 2
+        routing_calls = stats.requests
         before_tokens, before_requests = stats.tokens, stats.requests
         pairs, errors = run_paired(model, [SCENARIOS[0][:1]], 1, stats=stats)
         if errors or not pairs:
