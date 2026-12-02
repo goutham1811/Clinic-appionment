@@ -40,7 +40,7 @@ from typing import Any
 from . import gemini, groq, groq_run
 from .baseline import BaselineConversation, run_single_turn
 from .clock import FakeClock
-from .model import Model, ModelReply, ModelRequest, RunLimitReached
+from .model import Model, ModelCallFailed, ModelReply, ModelRequest, RunLimitReached
 from .runtime import Session, TaskState, route_message, run_turn
 from .stub_backend import StubBackend, local_label
 
@@ -599,8 +599,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="anthropic only. between_tools: no extended thinking (Sonnet 5.5). "
         "off: send no thinking field. Gemini runs with the model's own default.",
     )
-    parser.add_argument("--repeats", type=int, default=3, help="paired runs per conversation")
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=None,
+        help="paired runs per conversation (default 3; 1 for the provisional groq run)",
+    )
     parser.add_argument("--routing-only", action="store_true", help="skip latency and tokens")
+    parser.add_argument(
+        "--phase",
+        choices=groq_run.PHASES,
+        default=None,
+        help="groq only: routing (the 100 routing messages, orchestrator prompts only, then its "
+        "accuracy report), paired (the paired turns) or all (routing first, then paired; "
+        "default). Each phase is checkpointed and resumable. --routing-only is --phase routing",
+    )
+    parser.add_argument(
+        "--measure",
+        action="store_true",
+        help="groq only, live: send the same small request twice, report prompt tokens and the "
+        "rate-limit headers around each call, measure the real tokens per call of one routing "
+        "message and one paired turn, save them to the measure file, then stop",
+    )
+    parser.add_argument(
+        "--measure-file",
+        type=Path,
+        default=None,
+        help="groq only: the saved --measure numbers the plan print uses. Default: measure.json "
+        "in --state-dir",
+    )
     parser.add_argument(
         "--request-timeout-s",
         type=_positive,
@@ -722,9 +749,20 @@ def main(
     utc_now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     args = build_parser().parse_args(argv)
-    if args.check and args.provider != "groq":
-        print("--check is only for --provider groq.", file=sys.stderr)
+    if (args.check or args.measure) and args.provider != "groq":
+        print("--check and --measure are only for --provider groq.", file=sys.stderr)
         return 2
+    if args.provider != "groq" and (args.phase or args.measure_file):
+        print("--phase and --measure-file are only for --provider groq.", file=sys.stderr)
+        return 2
+    if args.routing_only and args.phase in ("paired", "all"):
+        print("--routing-only means --phase routing; use one of them.", file=sys.stderr)
+        return 2
+    if args.phase is None:
+        args.phase = "routing" if args.routing_only else "all"
+    args.routing_only = args.phase == "routing"
+    if args.repeats is None:
+        args.repeats = 1 if args.provider == "groq" else 3
     key: str | None = None
     if args.provider in ("gemini", "groq"):
         loader, key_file, missing = (
@@ -759,6 +797,8 @@ def main(
 
     if args.check:
         return _run_check(built, args)
+    if args.measure:
+        return _run_measure(built, args, clock)
 
     provisional = {"gemini": PROVISIONAL_BASIS, "groq": GROQ_PROVISIONAL_BASIS}.get(args.provider)
     rerun = RERUN_COMMAND
@@ -866,7 +906,7 @@ def main(
             end_to_end_latency(run.pairs, len(run.errors)) if measured_pairs else (None, None)
         )
         report = evaluate(
-            routing=routing_accuracy(run.outcomes),
+            routing=routing_accuracy(run.outcomes) if run.outcomes else None,
             hop_p50=added_p50,
             hop_p95=added_p95,
             token_ratio=token_ratio(run.pairs) if run.pairs else None,
@@ -941,6 +981,70 @@ def _run_check(built: Model, args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def _run_measure(built: Model, args: argparse.Namespace, clock: Callable[[], float]) -> int:
+    """Live, run later by another worker. Numbers only; nothing sensitive is printed or saved.
+
+    1. The same small request twice in a row, with prompt tokens (and any cached count) from
+       usage and the x-ratelimit-remaining-tokens and -requests values before and after each
+       call: is a repeated prefix counted less?
+    2. The real tokens per call of one routing message and of one paired turn.
+    The two per-call numbers are saved to the measure file the plan print reads.
+    """
+    name = model_name(args)
+    state_dir = groq_run.check_state_dir(args.state_dir or args.out or groq_run.DEFAULT_STATE_DIR)
+    target = args.measure_file or state_dir / groq_run.MEASURE_NAME
+    _say(f"Measuring on {name}: about 2 small requests, 1 routing call and 1 paired turn.")
+    stats = RunStats(clock=clock, limit_s=args.max_minutes * 60)
+    model = MeteredModel(built, stats)
+    try:
+        calls = groq.measure_repeated_request(built)  # type: ignore[arg-type]
+        for number, call in enumerate(calls, 1):
+            _say(
+                f"  small request {number}: prompt tokens {call.prompt_tokens} "
+                f"(cached {call.cached_tokens}), output tokens {call.output_tokens}"
+            )
+            for label, seen in (("before", call.before), ("after", call.after)):
+                shown = ", ".join(f"{k}={v}" for k, v in sorted(seen.items())) or "not reported"
+                _say(f"    {label}: {shown}")
+        if len(calls) == 2:
+            _say(
+                f"  second call's prompt tokens minus the first's: "
+                f"{calls[1].prompt_tokens - calls[0].prompt_tokens}"
+            )
+        routing = run_routing_eval(model, load_routing_set()[:1], stats=stats)
+        if stats.failed or not routing or routing[0].error:
+            raise RuntimeError("the routing call failed")
+        routing_tokens = stats.tokens
+        routing_calls = stats.requests - 2
+        before_tokens, before_requests = stats.tokens, stats.requests
+        pairs, errors = run_paired(model, [SCENARIOS[0][:1]], 1, stats=stats)
+        if errors or not pairs:
+            raise RuntimeError("the paired turn failed")
+    except (ModelCallFailed, RuntimeError) as exc:
+        _say(f"Measure failed: {str(exc)[:200]}. Nothing was saved.")
+        return 1
+    paired_calls = stats.requests - before_requests
+    routing_per_call = round(routing_tokens / max(routing_calls, 1))
+    paired_per_call = round((stats.tokens - before_tokens) / max(paired_calls, 1))
+    _say(
+        f"Measured tokens per call: {routing_per_call} for a routing call "
+        f"({routing_calls} call), {paired_per_call} for a paired-turn call "
+        f"({paired_calls} calls across both designs)."
+    )
+    groq_run.save_measure(
+        target,
+        {
+            "model": name,
+            "routing_tokens_per_call": routing_per_call,
+            "paired_tokens_per_call": paired_per_call,
+            "small_request_prompt_tokens": [c.prompt_tokens for c in calls],
+            "small_request_cached_tokens": [c.cached_tokens for c in calls],
+        },
+    )
+    _say(f"Saved to {target}. The next plan print will use these numbers.")
+    return 0
+
+
 def _run_groq(
     args: argparse.Namespace,
     model: Model,
@@ -960,17 +1064,22 @@ def _run_groq(
             f"{groq.LIMIT_TPM} a minute)."
         )
         return 2
+    state_dir = groq_run.check_state_dir(args.state_dir or args.out or groq_run.DEFAULT_STATE_DIR)
+    try:
+        measured = groq_run.load_measure(
+            args.measure_file or state_dir / groq_run.MEASURE_NAME, name
+        )
+    except groq_run.MeasureUnusable as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    per_call = measured or groq_run.estimated_per_call(sizes)
     units = groq_run.plan_units(
-        cases, SCENARIOS, args.repeats, args.routing_only, sizes,
+        cases, SCENARIOS, args.repeats, args.phase, per_call,
         MULTI_CALLS_PER_TURN, SINGLE_CALLS_PER_TURN,
     )  # fmt: skip
-    meta = {
-        "provider": "groq",
-        "model": name,
-        "repeats": args.repeats,
-        "routing_only": args.routing_only,
-    }
-    state_dir = groq_run.check_state_dir(args.state_dir or args.out or groq_run.DEFAULT_STATE_DIR)
+    # The phase and the repeats are not part of the checkpoint's identity: a routing phase and a
+    # later paired phase share one checkpoint, and more repeats only add units.
+    meta = {"provider": "groq", "model": name}
     try:
         checkpoint = groq_run.Checkpoint.open(state_dir, meta)
     except groq_run.CheckpointMismatch as exc:
@@ -983,6 +1092,7 @@ def _run_groq(
         done=len(units) - len(todo),
         token_budget=args.daily_token_budget,
         request_budget=args.daily_request_budget,
+        per_call=per_call,
     ):
         _say(line)
     _say(
@@ -1002,13 +1112,10 @@ def _run_groq(
         progress=lambda text: _say(
             f"[progress] {text} | failed {stats.failed} | elapsed {stats.elapsed_s():.0f} s"
         ),
+        after_routing=lambda: _write_routing_report(args, name, cases, checkpoint),
     )
     run = RunSummary()
-    for case in cases:
-        if case.id in checkpoint.routing:
-            run.outcomes.append(
-                RoutingOutcome(case, **_outcome_fields(checkpoint.routing[case.id]))
-            )
+    run.outcomes = _routing_outcomes(cases, checkpoint)
     for _, saved in sorted(checkpoint.paired.items()):
         run.pairs.extend(PairedTurn(**p) for p in saved["pairs"])
         run.errors.extend(saved["errors"])
@@ -1017,6 +1124,46 @@ def _run_groq(
     if stop is not None and stop.reason == "time_limit":
         stats.limit_hit = True
     return run, stop, counts, checkpoint.days
+
+
+def _routing_outcomes(
+    cases: Sequence[RoutingCase], checkpoint: groq_run.Checkpoint
+) -> list[RoutingOutcome]:
+    return [
+        RoutingOutcome(case, **_outcome_fields(checkpoint.routing[case.id]))
+        for case in cases
+        if case.id in checkpoint.routing
+    ]
+
+
+def _write_routing_report(
+    args: argparse.Namespace,
+    name: str,
+    cases: Sequence[RoutingCase],
+    checkpoint: groq_run.Checkpoint,
+) -> None:
+    """The routing accuracy, written as soon as the routing phase is whole and before any paired
+    turn starts. It decides nothing: latency and tokens are not measured yet."""
+    outcomes = _routing_outcomes(cases, checkpoint)
+    if not outcomes:
+        return
+    failed = sum(o.error is not None for o in outcomes)
+    report = evaluate(
+        routing=routing_accuracy(outcomes), hop_p50=None, hop_p95=None, token_ratio=None
+    )
+    notes = [
+        f"Routing phase only. Provider `groq`, model `{name}`: {len(outcomes)} of {len(cases)} "
+        f"routing cases ({failed} failed calls counted as misses). The paired turns have not run "
+        "yet, so latency and tokens are not measured."
+    ]
+    text = render_report(report, notes, provisional=GROQ_PROVISIONAL_BASIS, rerun=RERUN_COMMAND)
+    _say(f"Routing phase complete: accuracy {routing_accuracy(outcomes) * 100:.1f}% "
+         f"({len(outcomes)} cases). Report written before any paired turn.")  # fmt: skip
+    if args.out:
+        args.out.mkdir(parents=True, exist_ok=True)
+        (args.out / "routing-report.md").write_text(text)
+    else:
+        _say(text)
 
 
 def _outcome_fields(saved: dict[str, Any]) -> dict[str, Any]:

@@ -416,3 +416,29 @@ def test_the_check_notices_a_reply_with_no_tool_call():
     model, _, _ = make([reply(completion("no tool"))])
     result = run_check(model)
     assert result.key_works and not result.tool_call_returned and not result.ok
+
+
+def test_two_requests_that_differ_only_in_the_conversation_share_a_serialised_prefix():
+    tools = [
+        TOOL,
+        {"name": "other", "description": "d", "input_schema": {"type": "object", "properties": {}}},
+    ]
+    first = ModelRequest("a", "Be brief.", tools, [{"role": "user", "content": "one"}])
+    second = ModelRequest(
+        "a",
+        "Be brief.",
+        [dict(reversed(list(t.items()))) for t in tools],  # same tools, keys in another order
+        [{"role": "user", "content": "two, and quite different"}],
+    )
+
+    def wire(request):
+        body = groq.build_payload(request, "m", max_output_tokens=64, reasoning_effort="low")
+        assert list(body)[:3] == ["model", "tools", "messages"]
+        return json.dumps(body), body
+
+    one, body_one = wire(first)
+    two, body_two = wire(second)
+    system = json.dumps(body_one["messages"][0])
+    cut = one.index(system) + len(system)
+    assert one[:cut] == two[:cut]
+    assert one != two

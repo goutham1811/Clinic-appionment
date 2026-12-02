@@ -328,3 +328,201 @@ def test_check_exits_nonzero_when_the_call_does_not_work(monkeypatch, capsys):
 def test_check_is_only_for_groq(capsys):
     assert main(["--check"]) == 2
     assert "--provider groq" in capsys.readouterr().err
+
+
+# ------------------------------------------------- phases, repeats, measure (scope addition)
+
+
+def run_phase(monkeypatch, tmp_path, model, *extra, now=DAY1):
+    monkeypatch.setenv("GROQ_API_KEY", KEY)
+    monkeypatch.setattr(spike, "build_model", lambda args, key: model)
+    argv = [
+        "--provider", "groq",
+        "--state-dir", str(tmp_path / "state"), "--out", str(tmp_path / "out"),
+        *extra,
+    ]  # fmt: skip
+    return main(argv, utc_now=lambda: now)
+
+
+def test_groq_repeats_default_to_one_and_other_providers_keep_three(monkeypatch):
+    seen = {}
+    monkeypatch.setenv("GROQ_API_KEY", KEY)
+    monkeypatch.setattr(spike, "build_model", lambda a, k: Metered())
+    monkeypatch.setattr(
+        spike,
+        "_run_groq",
+        lambda args, model, stats, name, utc_now: seen.update(r=args.repeats) or 0,
+    )
+
+    main(["--provider", "groq"])
+
+    assert seen["r"] == 1
+    assert spike.build_parser().get_default("repeats") is None
+
+
+def test_the_paired_phase_starts_only_after_the_routing_report_is_written(
+    tmp_path, monkeypatch, capsys
+):
+    order = []
+
+    def fake_paired(model, scenarios, repeats, *, stats, progress=None, only=None):
+        order.append(("paired", (tmp_path / "out" / "routing-report.md").exists()))
+        return [], []
+
+    monkeypatch.setattr(spike, "run_paired", fake_paired)
+
+    code = run_phase(monkeypatch, tmp_path, Metered())
+
+    err = capsys.readouterr().err
+    assert code == 0 and order and all(seen_report for _, seen_report in order)
+    report = (tmp_path / "out" / "routing-report.md").read_text()
+    assert "Routing phase only" in report and "100 of 100 routing cases" in report
+    assert "Routing phase complete: accuracy 100.0%" in err
+    assert err.index("Routing phase complete") < err.index("[progress] paired")
+
+
+def test_routing_then_paired_phases_share_one_checkpoint(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(spike, "run_paired", lambda *a, **k: calls.append(k["only"]) or ([], []))
+    routing_model = Metered()
+    assert run_phase(monkeypatch, tmp_path, routing_model, "--phase", "routing") == 0
+    assert routing_model.requests == 100 and not calls
+    capsys.readouterr()
+
+    second = Metered()
+    code = run_phase(monkeypatch, tmp_path, second, "--phase", "paired")
+
+    err = capsys.readouterr().err
+    assert code == 0 and second.requests == 0 and calls
+    assert "different run" not in err
+
+
+def test_routing_only_is_an_alias_for_the_routing_phase_and_both_together_are_refused(
+    tmp_path, monkeypatch, capsys
+):
+    model = Metered()
+    assert run_phase(monkeypatch, tmp_path, model, "--routing-only") == 0
+    assert model.requests == 100
+    assert run_phase(monkeypatch, tmp_path, Metered(), "--routing-only", "--phase", "all") == 2
+
+
+def test_phase_and_measure_flags_are_only_for_groq(capsys):
+    assert main(["--provider", "anthropic", "--phase", "routing"]) == 2
+    assert main(["--provider", "anthropic", "--measure"]) == 2
+    assert "only for --provider groq" in capsys.readouterr().err
+
+
+def test_the_plan_uses_measured_tokens_when_a_measure_file_exists(tmp_path, monkeypatch, capsys):
+    state = tmp_path / "state"
+    groq_run.save_measure(
+        state / "measure.json",
+        {
+            "model": groq.DEFAULT_GROQ_MODEL,
+            "routing_tokens_per_call": 1000,
+            "paired_tokens_per_call": 2000,
+        },
+    )
+
+    run_phase(monkeypatch, tmp_path, Metered(), "--phase", "routing")
+
+    err = capsys.readouterr().err
+    assert "Tokens per call (measured): 1000 for a routing call, 2000" in err
+    assert "Expected total: 100000 tokens in 1 daily batch(es) against the 160000" in err
+
+
+def test_without_a_measure_file_the_plan_says_the_numbers_are_estimates(
+    tmp_path, monkeypatch, capsys
+):
+    run_phase(monkeypatch, tmp_path, Metered(), "--phase", "routing")
+
+    err = capsys.readouterr().err
+    assert "Tokens per call (estimated)" in err and "run --measure for real numbers" in err
+
+
+def test_a_measure_file_for_another_model_is_refused(tmp_path, monkeypatch, capsys):
+    groq_run.save_measure(
+        tmp_path / "state" / "measure.json",
+        {"model": "other/model", "routing_tokens_per_call": 5, "paired_tokens_per_call": 5},
+    )
+
+    code = run_phase(monkeypatch, tmp_path, Metered())
+
+    assert code == 2 and "other/model" in capsys.readouterr().err
+
+
+def test_load_measure_refuses_bad_numbers_and_returns_none_when_absent(tmp_path):
+    path = tmp_path / "m.json"
+    assert groq_run.load_measure(path, "m") is None
+    groq_run.save_measure(
+        path, {"model": "m", "routing_tokens_per_call": 0, "paired_tokens_per_call": 5}
+    )
+    with pytest.raises(groq_run.MeasureUnusable):
+        groq_run.load_measure(path, "m")
+    groq_run.save_measure(
+        path, {"model": "m", "routing_tokens_per_call": 7, "paired_tokens_per_call": 9}
+    )
+    assert groq_run.load_measure(path, "m") == groq_run.PerCall(7, 9, "measured")
+
+
+class MeasureModel:
+    """Counts tokens per call: 40 for a small request, 300 for everything else."""
+
+    def __init__(self, fail_after=None):
+        self.n, self.fail_after = 0, fail_after
+        self.last_rate_limits: dict = {}
+        self.inner = oracle()
+
+    def create(self, request):
+        from assistant.model import say
+
+        if self.fail_after is not None and self.n >= self.fail_after:
+            raise ModelCallFailed("boom")
+        self.n += 1
+        before = self.n
+        self.last_rate_limits = {"remaining-tokens": 8000 - 300 * before, "remaining-requests": 99}
+        if request.role == "measure":
+            reply = say("ok")
+            reply.usage = Usage(input_tokens=40, output_tokens=2, cache_read_input_tokens=30)
+            return reply
+        reply = self.inner.create(request)
+        reply.usage = Usage(input_tokens=300, output_tokens=0)
+        return reply
+
+
+def test_measure_prints_headers_and_per_call_tokens_and_saves_numbers_only(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("GROQ_API_KEY", KEY)
+    monkeypatch.setattr(spike, "build_model", lambda a, k: MeasureModel())
+
+    def fake_paired(model, scenarios, repeats, *, stats, **kwargs):
+        stats.requests += 2
+        stats.tokens += 1000
+        return [object()], []
+
+    monkeypatch.setattr(spike, "run_paired", fake_paired)
+
+    code = main(["--provider", "groq", "--measure", "--state-dir", str(tmp_path / "state")])
+
+    err = capsys.readouterr().err
+    assert code == 0
+    assert "small request 1: prompt tokens 70 (cached 30)" in err
+    assert "small request 2:" in err and "before:" in err and "after:" in err
+    assert (
+        "remaining-tokens=" in err
+        and "Measured tokens per call: 300 for a routing" in err
+        and "500 for a paired" in err
+    )
+    saved = json.loads((tmp_path / "state" / "measure.json").read_text())
+    assert saved["routing_tokens_per_call"] == 300 and saved["model"] == groq.DEFAULT_GROQ_MODEL
+    assert KEY not in json.dumps(saved) + err
+
+
+def test_a_failed_measure_exits_one_and_saves_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GROQ_API_KEY", KEY)
+    monkeypatch.setattr(spike, "build_model", lambda a, k: MeasureModel(fail_after=1))
+
+    code = main(["--provider", "groq", "--measure", "--state-dir", str(tmp_path / "state")])
+
+    assert code == 1 and "Nothing was saved" in capsys.readouterr().err
+    assert not (tmp_path / "state" / "measure.json").exists()

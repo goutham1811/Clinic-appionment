@@ -264,6 +264,42 @@ class GroqTurn:
     calls: dict[str, str] = field(default_factory=dict)  # tool call id -> function name
 
 
+def build_payload(
+    request: ModelRequest,
+    model: str,
+    *,
+    max_output_tokens: int,
+    reasoning_effort: str | None,
+) -> dict[str, Any]:
+    """The request body, with the part that never changes first and the changing part last.
+
+    Order on the wire: model, then the tool definitions, then the messages (the system prompt
+    first, the conversation after it), then the per-call settings. The tools are serialised in
+    the order the caller gives them with their keys sorted, so two requests that differ only in
+    the conversation share a byte-identical prefix up to the first changing message, which is
+    what any provider-side prefix caching can reuse.
+    """
+    payload: dict[str, Any] = {"model": model}
+    if request.tools:
+        payload["tools"] = [_stable(function_tool(t)) for t in request.tools]
+    payload["messages"] = to_messages(request.system, request.messages)
+    payload["max_completion_tokens"] = max_output_tokens
+    extra: dict[str, Any] = {"include_reasoning": False}
+    if reasoning_effort:
+        extra["reasoning_effort"] = reasoning_effort
+    payload["extra_body"] = extra
+    return payload
+
+
+def _stable(value: Any) -> Any:
+    """The same value with every mapping's keys in sorted order, so it serialises identically."""
+    if isinstance(value, dict):
+        return {key: _stable(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_stable(item) for item in value]
+    return value
+
+
 def function_tool(tool: dict[str, Any]) -> dict[str, Any]:
     schema = tool.get("input_schema") or {"type": "object", "properties": {}}
     return {
@@ -381,17 +417,12 @@ class GroqModel:
 
     def _create(self, request: ModelRequest) -> ModelReply:
         estimate = self._guard_size(request)
-        payload: dict[str, Any] = {
-            "model": self._model,
-            "messages": to_messages(request.system, request.messages),
-            "max_completion_tokens": self._max_output_tokens,
-        }
-        if request.tools:
-            payload["tools"] = [function_tool(t) for t in request.tools]
-        extra: dict[str, Any] = {"include_reasoning": False}
-        if self._effort:
-            extra["reasoning_effort"] = self._effort
-        payload["extra_body"] = extra
+        payload = build_payload(
+            request,
+            self._model,
+            max_output_tokens=self._max_output_tokens,
+            reasoning_effort=self._effort,
+        )
         backoff_s = timeout_wait_s = 0.0
         timeouts = 0
         for attempt in range(1, self._max_attempts + 1):
@@ -712,6 +743,49 @@ def run_check(model: GroqModel) -> CheckResult:
         return CheckResult(True, True, False, tokens, model.last_rate_limits, _short(exc))
     tokens += second.usage.total
     return CheckResult(True, True, True, tokens, model.last_rate_limits)
+
+
+# ------------------------------------------------------------------------- the --measure call
+
+MEASURE_SYSTEM = "You are a measurement. Reply with the single word ok."
+MEASURE_MESSAGE = "Reply now."
+
+
+@dataclass(frozen=True)
+class CallMeasure:
+    """One call of the repeated small request: what usage reported, and the rate-limit headers
+    seen before and after it ("before" is empty for the first call: nothing was sent yet)."""
+
+    prompt_tokens: int
+    cached_tokens: int
+    output_tokens: int
+    before: dict[str, str]
+    after: dict[str, str]
+
+
+def measure_repeated_request(model: GroqModel, times: int = 2) -> list[CallMeasure]:
+    """Send the same small request ``times`` times in a row and record each call's prompt tokens
+    and the ``x-ratelimit-remaining-*`` headers around it. It shows whether a repeated prefix is
+    counted less. Raises ``ModelCallFailed`` if a call fails: the caller reports it."""
+    request = ModelRequest(
+        "measure", MEASURE_SYSTEM, [CHECK_TOOL], [{"role": "user", "content": MEASURE_MESSAGE}],
+        max_tokens=64,
+    )  # fmt: skip
+    out: list[CallMeasure] = []
+    for _ in range(times):
+        before = dict(model.last_rate_limits)
+        reply = model.create(request)
+        usage = reply.usage
+        out.append(
+            CallMeasure(
+                prompt_tokens=usage.input_tokens + usage.cache_read_input_tokens,
+                cached_tokens=usage.cache_read_input_tokens,
+                output_tokens=usage.output_tokens,
+                before=before,
+                after=dict(model.last_rate_limits),
+            )
+        )
+    return out
 
 
 def _short(exc: BaseException) -> str:

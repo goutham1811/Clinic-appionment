@@ -36,6 +36,8 @@ DEFAULT_DAILY_REQUEST_BUDGET = 800  # under the account's 1,000 a day
 ASSUMED_OUTPUT_TOKENS = 250  # per request, at low reasoning effort: an estimate, not a measurement
 DEFAULT_STATE_DIR = Path("~/.local/state/clinic-spike/groq").expanduser()
 CHECKPOINT_NAME = "checkpoint.json"
+MEASURE_NAME = "measure.json"
+PHASES = ("routing", "paired", "all")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COUNT_KEYS = (
     "requests",
@@ -139,25 +141,82 @@ def measure_sizes(session_for: Callable[[Any], Session], first_case: Any, now_la
     return Sizes(prompt_tokens(routing.request), prompt_tokens(single.request))
 
 
+@dataclass(frozen=True)
+class PerCall:
+    """Tokens per request used to size the plan, and whether they were measured or estimated."""
+
+    routing: int
+    paired: int
+    source: str  # "measured" (from a saved measure file) or "estimated" (from the prompt sizes)
+
+
+def estimated_per_call(sizes: Sizes) -> PerCall:
+    return PerCall(
+        sizes.routing + ASSUMED_OUTPUT_TOKENS,
+        max(sizes.routing, sizes.single) + ASSUMED_OUTPUT_TOKENS,
+        "estimated",
+    )
+
+
+def save_measure(path: Path, data: dict[str, Any]) -> None:
+    """Write numbers only (no prompt, no reply, no key) to the measure file, atomically."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".measure-")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(json.dumps(data, indent=1, sort_keys=True))
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+class MeasureUnusable(ValueError):
+    """The measure file exists but does not hold the two per-call numbers."""
+
+
+def load_measure(path: Path, model: str) -> PerCall | None:
+    """The measured tokens per call from a ``--measure`` run, or None when there is no file.
+
+    A file measured on another model is refused: its numbers would size the wrong plan."""
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text())
+        routing, paired = int(raw["routing_tokens_per_call"]), int(raw["paired_tokens_per_call"])
+        measured_model = raw["model"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise MeasureUnusable(
+            f"The measure file {path} cannot be read. Run --measure again, or move it aside."
+        ) from None
+    if measured_model != model or routing <= 0 or paired <= 0:
+        raise MeasureUnusable(
+            f"The measure file {path} was made for {measured_model}, not {model}, or holds "
+            "no usable numbers. Run --measure again, or move it aside."
+        )
+    return PerCall(routing, paired, "measured")
+
+
 def plan_units(
     cases: Sequence[Any],
     scenarios: Sequence[Sequence[str]],
     repeats: int,
-    routing_only: bool,
-    sizes: Sizes,
+    phase: str,
+    per_call: PerCall,
     multi_calls: int,
     single_calls: int,
 ) -> list[Unit]:
-    """Every unit of work with an estimate: one request per routing case; for a paired
-    conversation repeat, the calls both designs make per turn, sized by the larger prompt."""
-    per_routing = sizes.routing + ASSUMED_OUTPUT_TOKENS
-    units = [Unit("routing", case.id, 1, per_routing) for case in cases]
-    if not routing_only:
-        per_call = max(sizes.routing, sizes.single) + ASSUMED_OUTPUT_TOKENS
+    """Every unit of work with an estimate, routing first and then paired: one request per
+    routing case; for a paired conversation repeat, the calls both designs make per turn.
+    ``phase`` keeps only the routing units, only the paired ones, or both."""
+    units: list[Unit] = []
+    if phase in ("routing", "all"):
+        units += [Unit("routing", case.id, 1, per_call.routing) for case in cases]
+    if phase in ("paired", "all"):
         for repeat in range(repeats):
             for index, scenario in enumerate(scenarios):
                 calls = len(scenario) * (multi_calls + single_calls)
-                units.append(Unit("paired", f"{index}-{repeat}", calls, calls * per_call))
+                units.append(Unit("paired", f"{index}-{repeat}", calls, calls * per_call.paired))
     return units
 
 
@@ -186,6 +245,7 @@ def format_plan(
     done: int,
     token_budget: int,
     request_budget: int,
+    per_call: PerCall | None = None,
 ) -> list[str]:
     requests = sum(u.requests for u in units)
     tokens = sum(u.tokens for u in units)
@@ -199,6 +259,14 @@ def format_plan(
         f"That is about {math.ceil(tokens / groq.LIMIT_TPD) if tokens else 0} day(s) against "
         f"{groq.LIMIT_TPD} tokens a day, and {len(batches)} daily batch(es) under the budget.",
     ]
+    if per_call is not None:
+        lines.insert(
+            1,
+            f"Tokens per call ({per_call.source}): {per_call.routing} for a routing call, "
+            f"{per_call.paired} for a paired-turn call. Expected total: {tokens} tokens in "
+            f"{len(batches)} daily batch(es) against the {token_budget} daily budget"
+            + ("." if per_call.source == "measured" else " (run --measure for real numbers)."),
+        )
     if done:
         lines.append(f"Resuming: {done} unit(s) were done on an earlier day and are skipped.")
     for number, batch in enumerate(batches, 1):
@@ -333,8 +401,11 @@ def execute(
     request_budget: int,
     utc_now: Callable[[], datetime],
     progress: Callable[[str], None],
+    after_routing: Callable[[], None] = lambda: None,
 ) -> Stop | None:
-    """Work through the units not yet done. Returns why it stopped early, or None when whole."""
+    """Work through the units not yet done. Returns why it stopped early, or None when whole.
+    ``after_routing`` runs once the last routing unit of this run is saved, before any paired
+    unit starts."""
     from .spike import SCENARIOS, run_paired, run_routing_eval
 
     date = f"{utc_now():%Y-%m-%d}"
@@ -382,5 +453,7 @@ def execute(
             return stop_for(stats.stop_reason or "time_limit", rest, stats.stop_exc)
         save()
         progress(f"{unit.kind} {unit.ident} done ({len(todo) - position - 1} units left)")
+        if unit.kind == "routing" and not any(u.kind == "routing" for u in todo[position + 1 :]):
+            after_routing()  # the routing report is written before the first paired turn
     save()
     return None
