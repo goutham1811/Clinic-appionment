@@ -13,6 +13,10 @@ dependencies = [
 gemini = [
     "google-genai>=3.6,<4",
 ]
+# The Groq provider of the spike (issue #91): Groq serves an OpenAI-compatible API.
+groq = [
+    "openai>=1.40,<3",
+]
 dev = [
     "pytest>=8.2",
     "ruff>=0.6",

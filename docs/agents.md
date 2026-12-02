@@ -135,6 +135,46 @@ Anthropic key is available yet. The adapter is `assistant/assistant/gemini.py`, 
 
    (with `ANTHROPIC_API_KEY` set in your own terminal). The report prints this command too.
 
+### Running on Groq (provisional, issue #91)
+
+An OpenAI-compatible adapter for a Groq free account, for when the Gemini quota is the limit.
+It changes nothing for the Anthropic or Gemini providers.
+
+```bash
+cd assistant && pip install -e '.[groq]'            # the optional openai SDK
+python -m assistant.spike --provider groq --check    # the first call: tiny prompt, one trivial tool
+python -m assistant.spike --provider groq            # the run; repeat it on each later day
+```
+
+- **Key.** `GROQ_API_KEY`, else the file `~/.config/clinic-spike/groq_api_key` (mode 600, one
+  token). It is never printed, logged or written to the report or the checkpoint.
+- **Model.** Pinned to `openai/gpt-oss-120b` with low reasoning effort; `--model` or
+  `ASSISTANT_MODEL` overrides it. Same per-request timeout, 5 attempts and `--max-minutes` limit
+  as Gemini, and strictly one request in flight.
+- **Account limits** (free tier): 30 requests/min, 1,000/day, 8,000 tokens/min, 200,000/day. The
+  adapter refuses to send any request estimated over 6,000 tokens and names the prompt or tool
+  set; the run also measures the routing and single-agent prompts before starting and refuses
+  with exit 2 if one is too large. It paces itself with the `x-ratelimit-*` headers (requests
+  headers are per day, token headers per minute) and its own 28-per-minute window.
+- **Daily batches.** `--daily-token-budget` (default 160000) and `--daily-request-budget`
+  (default 800) keep a day under the limits. Before the run it prints the model, the expected
+  requests and tokens, the days that is against 200,000 a day, and the per-batch plan.
+- **Stopping and resuming.** A budget stop or a daily-quota 429 ends the run cleanly with
+  **exit code 4**, a message with the units left and when the quota resets, and no retry; it is
+  not a failure or a timeout. A unit cut short is discarded and runs again. Progress is kept in
+  `--state-dir` (default `~/.local/state/clinic-spike/groq`; a directory inside the repository is
+  refused), written atomically, holding ids and counts only. Run the same command again to
+  resume: finished units are skipped, and the final report merges every day and its counts. The
+  checkpoint belongs to one model, `--repeats` and scope; change any and it asks for a new
+  directory.
+- **Unverified.** Groq's 429 body for the daily quotas is not documented, so a daily quota is
+  recognised by a tolerant match on the message ("tokens per day", "TPD", "requests per day",
+  "RPD"). If it is not recognised the 429 is retried within the normal bound and then fails,
+  and the checkpoint still lets the run resume. Confirm the wording on the first real
+  quota hit.
+- **PROVISIONAL.** As with Gemini, the report, decision line and `results.json` are labelled
+  provisional; the production model must be re-run before NFR-04 is settled.
+
 ## What the spike built, and what it leaves out
 
 Built: the tool executor with the section 7.1 allowlists (checked against the plan table by a

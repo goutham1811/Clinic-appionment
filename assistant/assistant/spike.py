@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import gemini
+from . import gemini, groq, groq_run
 from .baseline import BaselineConversation, run_single_turn
 from .clock import FakeClock
 from .model import Model, ModelReply, ModelRequest, RunLimitReached
@@ -51,6 +51,7 @@ ROUTING_SET = (
 SPIKE_NOW = datetime(2026, 12, 1, 4, 0, tzinfo=UTC)  # a fixed, fictional Tuesday 09:30 IST
 DEFAULT_MODEL = "claude-sonnet-5-5"  # plan 5: Sonnet-class for the orchestrator and specialists
 PROVISIONAL_BASIS = "Gemini free tier, not the production model"
+GROQ_PROVISIONAL_BASIS = "Groq free tier (gpt-oss), not the production model"
 RERUN_COMMAND = (
     f"python -m assistant.spike --provider anthropic --model {DEFAULT_MODEL} "
     "--out /tmp/spike-results"
@@ -109,6 +110,8 @@ class RunStats:
     timeout_wait_s: float = 0.0  # time spent in timed-out attempts: in no latency figure
     backoff_s: float = 0.0  # time spent waiting to retry: in no latency figure
     limit_hit: bool = False
+    tokens: int = 0  # tokens of every reply received (prompt plus output); not in as_dict
+    stop_exc: RunLimitReached | None = None  # what ended the run early: time limit or a quota
     started: float = field(init=False)
 
     def __post_init__(self) -> None:
@@ -139,6 +142,17 @@ class RunStats:
             "timeout_wait_s": round(self.timeout_wait_s, 3),
             "backoff_s": round(self.backoff_s, 3),
         }
+
+    def stop(self, exc: RunLimitReached) -> None:
+        self.limit_hit = True
+        self.stop_exc = exc
+
+    @property
+    def stop_reason(self) -> str | None:
+        """ "time_limit", "quota" (a per-day limit) or None while the run is whole."""
+        if not self.limit_hit:
+            return None
+        return getattr(self.stop_exc, "stop_reason", "time_limit")
 
     def note_failure(self, exc: Exception, turns: int = 1) -> None:
         self.failed += turns
@@ -171,6 +185,7 @@ class MeteredModel:
                 self._stats.requests += 1
             raise
         self._stats.add_call(reply)
+        self._stats.tokens += reply.usage.total
         return reply
 
 
@@ -270,8 +285,8 @@ def run_routing_eval(
             decision = route_message(
                 model=model, session=_session_for(case), message=case.message, now_label=now_label
             )
-        except RunLimitReached:
-            stats.limit_hit = True
+        except RunLimitReached as exc:
+            stats.stop(exc)
             break
         except Exception as exc:
             stats.note_failure(exc)
@@ -344,20 +359,26 @@ def run_paired(
     *,
     stats: RunStats | None = None,
     progress: Callable[[str, int, int], None] | None = None,
+    only: Sequence[tuple[int, int]] | None = None,
 ) -> tuple[list[PairedTurn], list[str]]:
     """Run each conversation through the orchestrator design and the single-agent baseline.
 
     A turn that fails, and each later turn of its conversation that therefore cannot run, adds
     one entry to ``errors``. Callers pass ``len(errors)`` on as the failed-turn count. The overall
-    time limit ends the run early, with ``stats.limit_hit`` set.
+    time limit ends the run early, with ``stats.limit_hit`` set. ``only`` limits the run to those
+    (scenario index, repeat) pairs, for a run that resumes from a checkpoint.
     """
     stats = stats or RunStats()
     total = sum(len(scenario) for scenario in scenarios) * repeats
+    if only is not None:
+        total = sum(len(scenarios[index]) for index, _ in only)
     done = 0
     pairs: list[PairedTurn] = []
     errors: list[str] = []
     for repeat in range(repeats):
         for index, scenario in enumerate(scenarios):
+            if only is not None and (index, repeat) not in only:
+                continue
             tag = f"spike-{index}-{repeat}"
             multi_backend, single_backend = (StubBackend(FakeClock(SPIKE_NOW)) for _ in range(2))
             multi_session = Session(f"{tag}-multi", authenticated=True)
@@ -375,8 +396,8 @@ def run_paired(
                         message=message,
                         conversation=conversation,
                     )
-                except RunLimitReached:
-                    stats.limit_hit = True
+                except RunLimitReached as exc:
+                    stats.stop(exc)
                     return pairs, errors
                 except Exception as exc:  # the type name only: no message text, no key
                     where = f"scenario {index} repeat {repeat}"
@@ -560,15 +581,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m assistant.spike", description=__doc__)
     parser.add_argument(
         "--provider",
-        choices=["anthropic", "gemini"],
+        choices=["anthropic", "gemini", "groq"],
         default="anthropic",
-        help="gemini runs on a Google AI Studio free key and labels the result PROVISIONAL",
+        help="gemini (Google AI Studio free key) and groq (free key, daily token batches with "
+        "resume) label the result PROVISIONAL",
     )
     parser.add_argument(
         "--model",
         default=None,
         help=f"default: ASSISTANT_MODEL, else {DEFAULT_MODEL} (anthropic) or "
-        f"{gemini.DEFAULT_GEMINI_MODEL} (gemini)",
+        f"{gemini.DEFAULT_GEMINI_MODEL} (gemini) or {groq.DEFAULT_GROQ_MODEL} (groq)",
     )
     parser.add_argument(
         "--thinking",
@@ -583,8 +605,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--request-timeout-s",
         type=_positive,
         default=gemini.DEFAULT_TIMEOUT_S,
-        help="gemini only: seconds one request may take before it counts as a timed-out attempt "
-        "and is retried (default 60)",
+        help="gemini and groq: seconds one request may take before it counts as a timed-out "
+        "attempt and is retried (default 60)",
     )
     parser.add_argument(
         "--max-minutes",
@@ -594,13 +616,43 @@ def build_parser() -> argparse.ArgumentParser:
         "partial record and exits with status 3 (default 45)",
     )
     parser.add_argument("--out", type=Path, help="write report.md and results.json here")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="groq only: send one tiny prompt with one trivial tool, print yes/no and rate-limit "
+        "numbers, then stop",
+    )
+    parser.add_argument(
+        "--daily-token-budget",
+        type=int,
+        default=groq_run.DEFAULT_DAILY_TOKEN_BUDGET,
+        help="groq only: tokens to spend in one UTC day before stopping cleanly (default 160000, "
+        "under the account's 200000)",
+    )
+    parser.add_argument(
+        "--daily-request-budget",
+        type=int,
+        default=groq_run.DEFAULT_DAILY_REQUEST_BUDGET,
+        help="groq only: requests to send in one UTC day before stopping cleanly (default 800, "
+        "under the account's 1000)",
+    )
+    parser.add_argument(
+        "--state-dir",
+        type=Path,
+        default=None,
+        help="groq only: where the resumable checkpoint (ids and numbers) lives, outside the "
+        "repository. Default: --out if given, else ~/.local/state/clinic-spike/groq",
+    )
     return parser
 
 
 def model_name(args: argparse.Namespace) -> str:
     if args.model:
         return args.model
-    default = gemini.DEFAULT_GEMINI_MODEL if args.provider == "gemini" else DEFAULT_MODEL
+    default = {
+        "gemini": gemini.DEFAULT_GEMINI_MODEL,
+        "groq": groq.DEFAULT_GROQ_MODEL,
+    }.get(args.provider, DEFAULT_MODEL)
     return os.environ.get("ASSISTANT_MODEL") or default
 
 
@@ -628,6 +680,25 @@ def build_model(args: argparse.Namespace, key: str | None) -> Model:
             client, model_name(args), timeout_s=args.request_timeout_s, secrets=[key or ""]
         )
 
+    if args.provider == "groq":
+        if not key or not key.strip():
+            raise groq.GroqKeyMissing(
+                f"No Groq API key: set {groq.GROQ_KEY_ENV} or use {groq.GROQ_KEY_FILE}."
+            )
+        import openai
+
+        # One attempt in the SDK: the adapter retries, paces and counts. A short connect time
+        # keeps a dead network from hiding behind the per-request timeout.
+        client = openai.OpenAI(
+            api_key=key,
+            base_url=groq.GROQ_BASE_URL,
+            max_retries=0,
+            timeout=args.request_timeout_s,
+        )
+        return groq.GroqModel(
+            client, model_name(args), timeout_s=args.request_timeout_s, secrets=[key]
+        )
+
     import anthropic
 
     from .model import AnthropicModel
@@ -644,50 +715,60 @@ def _say(text: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
 
-def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time.monotonic) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    utc_now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
     args = build_parser().parse_args(argv)
+    if args.check and args.provider != "groq":
+        print("--check is only for --provider groq.", file=sys.stderr)
+        return 2
     key: str | None = None
-    if args.provider == "gemini":
+    if args.provider in ("gemini", "groq"):
+        loader, key_file, missing = (
+            (gemini.load_gemini_key, gemini.GEMINI_KEY_FILE, gemini.GeminiKeyMissing)
+            if args.provider == "gemini"
+            else (groq.load_groq_key, groq.GROQ_KEY_FILE, groq.GroqKeyMissing)
+        )
         try:
-            key = gemini.load_gemini_key(os.environ, gemini.GEMINI_KEY_FILE)
-        except gemini.GeminiKeyMissing as exc:  # includes an unusable key file
+            key = loader(os.environ, key_file)
+        except missing as exc:  # includes an unusable key file
             print(exc, file=sys.stderr)
             return 2
     elif not os.environ.get("ANTHROPIC_API_KEY"):
         print("Set ANTHROPIC_API_KEY to run the spike against the real model.", file=sys.stderr)
         return 2
+    if args.provider == "groq" and not args.check:
+        try:
+            groq_run.check_state_dir(args.state_dir or args.out or groq_run.DEFAULT_STATE_DIR)
+        except groq_run.StateDirInRepo as exc:
+            print(exc, file=sys.stderr)
+            return 2
     try:
         built = build_model(args, key)
     except ImportError:
+        extra = "groq" if args.provider == "groq" else "gemini"
         print(
-            "The Gemini provider needs the optional SDK: pip install -e '.[gemini]'",
+            f"The {extra.capitalize()} provider needs the optional SDK: "
+            f"pip install -e '.[{extra}]'",
             file=sys.stderr,
         )
         return 2
 
-    provisional = PROVISIONAL_BASIS if args.provider == "gemini" else None
+    if args.check:
+        return _run_check(built, args)
+
+    provisional = {"gemini": PROVISIONAL_BASIS, "groq": GROQ_PROVISIONAL_BASIS}.get(args.provider)
+    rerun = RERUN_COMMAND
     name = model_name(args)
     thinking_label = args.thinking if args.provider == "anthropic" else "the model's default"
+    if args.provider == "groq":
+        thinking_label = "low reasoning effort"
     limit_s = args.max_minutes * 60
     stats = RunStats(clock=clock, limit_s=limit_s)
     model = MeteredModel(built, stats)
-
-    attempts = 5 if args.provider == "gemini" else 1  # the adapter's bound; Anthropic's SDK retries
-    estimate, upper = expected_requests(
-        repeats=args.repeats, routing_only=args.routing_only, max_attempts=attempts
-    )
-    bound = (
-        f", at most {upper} if every request used all {attempts} attempts" if attempts > 1 else ""
-    )
-    timeout_label = (
-        f" Each request times out after {args.request_timeout_s:g} s and is retried."
-        if args.provider == "gemini"
-        else ""
-    )
-    _say(
-        f"Model: {name}. Expected: about {estimate} requests (an estimate{bound}).{timeout_label} "
-        f"The run stops after {_minutes(args.max_minutes)}."
-    )
 
     def progress(kind: str, position: int, total: int) -> None:
         unit = "cases" if kind == "routing" else "turns"
@@ -697,40 +778,88 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
         )
 
     run = RunSummary()
-    _say(f"Routing: {len(load_routing_set())} messages...")
-    run.outcomes = run_routing_eval(model, load_routing_set(), stats=stats, progress=progress)
-    if not args.routing_only and not stats.limit_hit:
-        _say(f"Paired turns: {len(SCENARIOS)} conversations x {args.repeats}...")
-        run.pairs, run.errors = run_paired(
-            model, repeats=args.repeats, stats=stats, progress=progress
+    quota_stop: groq_run.Stop | None = None
+    days: dict[str, Any] = {}
+    counts: dict[str, Any]
+    if args.provider == "groq":
+        outcome = _run_groq(args, model, stats, name, utc_now)
+        if isinstance(outcome, int):
+            return outcome
+        run, quota_stop, counts, days = outcome
+    else:
+        attempts = 5 if args.provider == "gemini" else 1  # the adapter's bound; SDK retries
+        estimate, upper = expected_requests(
+            repeats=args.repeats, routing_only=args.routing_only, max_attempts=attempts
         )
+        bound = (
+            f", at most {upper} if every request used all {attempts} attempts"
+            if attempts > 1
+            else ""
+        )
+        timeout_label = (
+            f" Each request times out after {args.request_timeout_s:g} s and is retried."
+            if args.provider == "gemini"
+            else ""
+        )
+        _say(
+            f"Model: {name}. Expected: about {estimate} requests (an estimate{bound})."
+            f"{timeout_label} The run stops after {_minutes(args.max_minutes)}."
+        )
+        _say(f"Routing: {len(load_routing_set())} messages...")
+        run.outcomes = run_routing_eval(model, load_routing_set(), stats=stats, progress=progress)
+        if not args.routing_only and not stats.limit_hit:
+            _say(f"Paired turns: {len(SCENARIOS)} conversations x {args.repeats}...")
+            run.pairs, run.errors = run_paired(
+                model, repeats=args.repeats, stats=stats, progress=progress
+            )
+        counts = stats.as_dict()
 
     routing_errors = sum(o.error is not None for o in run.outcomes)
     counts_note = (
-        f"{stats.requests} requests ({stats.retries} retries), {stats.timeouts} timed-out "
-        f"attempts, {stats.timed_out_turns} turns timed out ({stats.timeout_wait_s:.1f} s in "
-        "timed-out attempts, recorded separately and excluded from latency)."
+        f"{counts['requests']} requests ({counts['retries']} retries), {counts['timeouts']} "
+        f"timed-out attempts, {counts['timed_out_turns']} turns timed out "
+        f"({counts['timeout_wait_s']:.1f} s in timed-out attempts, recorded separately and "
+        "excluded from latency)."
     )
-    if stats.limit_hit:
-        stop = (
-            f"the overall time limit of {_minutes(args.max_minutes)} was reached after "
-            f"{stats.elapsed_s():.0f} s"
+    if args.provider == "groq":
+        counts_note += (
+            f" {counts['tokens']} tokens over {len(days)} day(s) "
+            f"({', '.join(sorted(days))}); every day is merged here."
         )
+    stopped = stats.limit_hit or quota_stop is not None
+    if stopped:
+        if quota_stop is not None:
+            stop = groq_run.stop_message(quota_stop)
+            partial_banner = (
+                "**PARTIAL RUN**: stopped on a daily budget or quota. No decision is drawn."
+            )
+            code = (
+                EXIT_TIME_LIMIT if quota_stop.reason == "time_limit" else groq_run.EXIT_QUOTA_STOP
+            )
+        else:
+            stop = (
+                f"the overall time limit of {_minutes(args.max_minutes)} was reached after "
+                f"{stats.elapsed_s():.0f} s"
+            )
+            partial_banner = (
+                "**PARTIAL RUN**: stopped at the overall time limit. No decision is drawn."
+            )
+            code = EXIT_TIME_LIMIT
         notes = [
             f"Provider `{args.provider}`, model `{name}`. The run stopped because {stop}: "
             f"{len(run.outcomes)} routing cases, {len(run.pairs)} paired turns completed, "
-            f"{stats.failed} failed turns. {counts_note}"
+            f"{counts['failed']} failed turns. {counts_note}"
         ]
         lines = [
-            *(provisional_banner(provisional, RERUN_COMMAND) if provisional else []),
-            "**PARTIAL RUN**: stopped at the overall time limit. No decision is drawn.",
+            *(provisional_banner(provisional, rerun) if provisional else []),
+            partial_banner,
             "",
             *notes,
             "",
         ]
         text = "\n".join(lines)
-        _say(f"Stopped: {stop}. A partial record was written; this run decides nothing.")
-        code = EXIT_TIME_LIMIT
+        _say(f"{stop if quota_stop is not None else f'Stopped: {stop}.'}")
+        _say("A partial record was written; this run decides nothing.")
     else:
         measured_pairs = bool(run.pairs or run.errors)
         added_p50, added_p95 = (
@@ -756,17 +885,20 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
                 "Informational, orchestrator's own model calls per turn: "
                 f"p50 {percentile(hop, 50):.2f} s, p95 {percentile(hop, 95):.2f} s."
             )
-        if stats.backoff_s:
+        if counts["backoff_s"]:
             notes.append(
-                f"Rate-limit handling: waiting to retry: {stats.backoff_s:.1f} s in total, "
+                f"Rate-limit handling: waiting to retry: {counts['backoff_s']:.1f} s in total, "
                 "recorded separately and excluded from latency."
             )
-        text = render_report(report, notes, provisional=provisional, rerun=RERUN_COMMAND)
+        text = render_report(report, notes, provisional=provisional, rerun=rerun)
         code = 0
     print(text)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "report.md").write_text(text)
+        stopped_by = (
+            quota_stop.reason if quota_stop else ("time_limit" if stats.limit_hit else None)
+        )
         (args.out / "results.json").write_text(
             json.dumps(
                 {
@@ -774,13 +906,14 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
                     "provisional": provisional is not None,
                     "model": name,
                     "thinking": args.thinking if args.provider == "anthropic" else None,
-                    "partial": stats.limit_hit,
-                    "stopped_by": "time_limit" if stats.limit_hit else None,
+                    "partial": stopped,
+                    "stopped_by": stopped_by,
                     "request_timeout_s": args.request_timeout_s,
                     "max_minutes": args.max_minutes,
                     "elapsed_s": round(stats.elapsed_s(), 3),
-                    "counts": stats.as_dict(),
-                    "backoff_s": round(stats.backoff_s, 3),
+                    "counts": counts,
+                    **({"days": days} if args.provider == "groq" else {}),
+                    "backoff_s": round(counts["backoff_s"], 3),
                     "routing": [o.as_dict() for o in run.outcomes],
                     "paired": [p.__dict__ for p in run.pairs],
                     "errors": run.errors,
@@ -789,6 +922,115 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
             )
         )
     return code
+
+
+def _run_check(built: Model, args: argparse.Namespace) -> int:
+    """The first live call: one tiny prompt, one trivial tool. Numbers and yes/no only."""
+    assert isinstance(built, groq.GroqModel)
+    result = groq.run_check(built)
+    yes = {True: "yes", False: "no"}
+    _say(f"Check on {model_name(args)}:")
+    _say(f"  key accepted: {yes[result.key_works]}")
+    _say(f"  tool call came back: {yes[result.tool_call_returned]}")
+    _say(f"  tool result round-trip: {yes[result.round_trip_ok]}")
+    _say(f"  tokens used: {result.tokens}")
+    for header, value in sorted(result.rate_limits.items()):
+        _say(f"  {header}: {value}")
+    if result.problem:
+        _say(f"  problem: {result.problem}")
+    return 0 if result.ok else 1
+
+
+def _run_groq(
+    args: argparse.Namespace,
+    model: Model,
+    stats: RunStats,
+    name: str,
+    utc_now: Callable[[], datetime],
+) -> tuple[RunSummary, groq_run.Stop | None, dict[str, Any], dict[str, Any]] | int:
+    """Plan, print the plan, resume from the checkpoint and run the units not yet done."""
+    cases = load_routing_set()
+    by_id = {case.id: case for case in cases}
+    sizes = groq_run.measure_sizes(_session_for, cases[0], local_label(SPIKE_NOW))
+    too_big = sizes.over(groq.MAX_REQUEST_TOKENS - 1024)
+    if too_big:
+        _say(
+            f"Refused before sending anything: {'; '.join(too_big)}, over the "
+            f"{groq.MAX_REQUEST_TOKENS} tokens one request may use (the account allows "
+            f"{groq.LIMIT_TPM} a minute)."
+        )
+        return 2
+    units = groq_run.plan_units(
+        cases, SCENARIOS, args.repeats, args.routing_only, sizes,
+        MULTI_CALLS_PER_TURN, SINGLE_CALLS_PER_TURN,
+    )  # fmt: skip
+    meta = {
+        "provider": "groq",
+        "model": name,
+        "repeats": args.repeats,
+        "routing_only": args.routing_only,
+    }
+    state_dir = groq_run.check_state_dir(args.state_dir or args.out or groq_run.DEFAULT_STATE_DIR)
+    try:
+        checkpoint = groq_run.Checkpoint.open(state_dir, meta)
+    except groq_run.CheckpointMismatch as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    todo = [u for u in units if not checkpoint.done(u)]
+    for line in groq_run.format_plan(
+        model=name,
+        units=todo,
+        done=len(units) - len(todo),
+        token_budget=args.daily_token_budget,
+        request_budget=args.daily_request_budget,
+    ):
+        _say(line)
+    _say(
+        f"Each request times out after {args.request_timeout_s:g} s and is retried up to 5 "
+        f"attempts; one request at a time. The run stops after {_minutes(args.max_minutes)}. "
+        f"Checkpoint: {checkpoint.path}"
+    )
+    stop = groq_run.execute(
+        model=model,
+        stats=stats,
+        checkpoint=checkpoint,
+        units=units,
+        cases=by_id,
+        token_budget=args.daily_token_budget,
+        request_budget=args.daily_request_budget,
+        utc_now=utc_now,
+        progress=lambda text: _say(
+            f"[progress] {text} | failed {stats.failed} | elapsed {stats.elapsed_s():.0f} s"
+        ),
+    )
+    run = RunSummary()
+    for case in cases:
+        if case.id in checkpoint.routing:
+            run.outcomes.append(
+                RoutingOutcome(case, **_outcome_fields(checkpoint.routing[case.id]))
+            )
+    for _, saved in sorted(checkpoint.paired.items()):
+        run.pairs.extend(PairedTurn(**p) for p in saved["pairs"])
+        run.errors.extend(saved["errors"])
+    counts = checkpoint.totals()
+    counts = {k: (round(v, 3) if isinstance(v, float) else int(v)) for k, v in counts.items()}
+    if stop is not None and stop.reason == "time_limit":
+        stats.limit_hit = True
+    return run, stop, counts, checkpoint.days
+
+
+def _outcome_fields(saved: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "got",
+        "error",
+        "tokens",
+        "latency_s",
+        "backoff_s",
+        "timeouts",
+        "timeout_wait_s",
+        "timed_out",
+    )
+    return {key: saved[key] for key in keys}
 
 
 if __name__ == "__main__":
