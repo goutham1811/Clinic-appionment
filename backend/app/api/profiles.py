@@ -14,6 +14,7 @@ from sqlalchemy import Connection
 from app.api.deps import db_conn
 from app.auth.deps import PatientSession, require_patient
 from app.auth.sessions import utc_iso
+from app.consent import set_sms_consent, sms_consent
 from app.profiles import (
     AccountNotVerified,
     GuardianConsentRequired,
@@ -158,3 +159,23 @@ def change_phone(_body: PhoneBody, _patient: Patient) -> dict:
         "phone_change_in_person",
         "A phone number can only be changed at the front desk, in person.",
     )
+
+
+@router.get("/account/consent")
+def my_consent(request: Request, patient: Patient) -> dict:
+    with request.app.state.engine.connect() as conn:
+        return {"sms": sms_consent(conn, patient.account_id)}
+
+
+@router.put("/account/consent/sms")
+def give_sms_consent(request: Request, patient: Patient) -> dict:
+    """Consent to confirmation and reminder SMS (plan section 12)."""
+    state = request.app.state
+    return {"sms": set_sms_consent(state.engine, patient.account_id, True, state.clock.now())}
+
+
+@router.delete("/account/consent/sms")
+def withdraw_sms_consent(request: Request, patient: Patient) -> dict:
+    """Withdrawing takes the same one call as giving, and reminders stop at once (PRV-11)."""
+    state = request.app.state
+    return {"sms": set_sms_consent(state.engine, patient.account_id, False, state.clock.now())}

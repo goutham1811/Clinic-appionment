@@ -10,7 +10,7 @@ from typing import Annotated, Any, NoReturn
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import bookings
+from app import bookings, reminders
 from app.auth.deps import PatientSession, require_patient
 from app.auth.sessions import utc_iso
 
@@ -164,6 +164,10 @@ def confirm_booking(hold_id: int, request: Request, patient: Patient) -> Confirm
             pending_action_id=pending.id,
         )
     assert result.appointment_id is not None
+    if not result.already_confirmed:
+        reminders.send_confirmation(
+            state.engine, state.sms, result.appointment_id, state.clock.now()
+        )
     return ConfirmOut(
         status="confirmed",
         appointment_id=result.appointment_id,
