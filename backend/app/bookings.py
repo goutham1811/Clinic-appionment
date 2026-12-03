@@ -177,12 +177,9 @@ def _load(
 def current_pending_action(
     conn: Connection, account_id: int, now: datetime
 ) -> PendingAction | None:
-    """The account's live booking hold, if any. Any device sees the same answer."""
+    """The account's live pending action (hold, reschedule or cancel). Any device sees it."""
     row = conn.execute(
-        text(
-            _SELECT + "WHERE p.account_id = :a AND p.type = 'booking' AND p.status = 'pending' "
-            "AND p.expires_at > :now"
-        ),
+        text(_SELECT + "WHERE p.account_id = :a AND p.status = 'pending' AND p.expires_at > :now"),
         {"a": account_id, "now": now},
     ).one_or_none()
     return None if row is None else _build(conn, row, account_id, now)

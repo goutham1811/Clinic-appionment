@@ -479,3 +479,32 @@ def test_confirming_a_lapsed_cancel_while_another_hold_is_taken_does_not_deadloc
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "request_expired"
     assert appointment(clinic.db, appointment_id).status == "confirmed"
+
+
+# ---- GET /pending-action shows staged changes too ----
+
+
+def current(patient, headers=None):
+    return patient.client.get("/pending-action", headers=headers or patient.headers).json()
+
+
+def test_the_current_pending_action_shows_a_staged_reschedule_on_any_device(client, clinic, alice):
+    appointment_id = book(alice, clinic, 10)
+    staged = stage_reschedule(alice, clinic, appointment_id, 11)
+    seen = current(alice, alice.device())
+    assert seen["id"] == staged["id"]
+    assert seen["type"] == "reschedule"
+    assert seen["label"] == "Tuesday 3 March 2026, 11:00 IST"
+    confirm(alice, staged["id"])
+    assert current(alice) is None
+
+
+def test_the_current_pending_action_shows_a_staged_cancel_on_any_device(client, clinic, alice):
+    appointment_id = book(alice, clinic, 10)
+    staged = cancel(alice, appointment_id).json()
+    seen = current(alice, alice.device())
+    assert seen["id"] == staged["id"]
+    assert seen["type"] == "cancel"
+    assert seen["label"] == "Tuesday 3 March 2026, 10:00 IST"
+    discard(alice, staged["id"])
+    assert current(alice) is None
