@@ -60,6 +60,13 @@ class Timeout(Exception):
 Timeout.__name__ = "APITimeoutError"
 
 
+class ConnectionDrop(Exception):
+    """The shape of openai.APIConnectionError: no status code, no body."""
+
+
+ConnectionDrop.__name__ = "APIConnectionError"
+
+
 def completion(text="ok", calls=(), finish="stop", usage=(10, 5)):
     tool_calls = [
         NS(id=cid, type="function", function=NS(name=name, arguments=json.dumps(args)))
@@ -442,3 +449,22 @@ def test_two_requests_that_differ_only_in_the_conversation_share_a_serialised_pr
     cut = one.index(system) + len(system)
     assert one[:cut] == two[:cut]
     assert one != two
+
+
+def test_a_dropped_connection_with_no_status_is_retried_and_counted_as_backoff():
+    model, client, clock = make([ConnectionDrop("Connection error."), reply(completion())])
+
+    out = model.create(REQUEST)
+
+    assert len(client.calls) == 2 and out.attempts == 2
+    assert out.backoff_s == 1.0 and out.timeouts == 0
+    assert clock.sleeps == [1.0]
+
+
+def test_a_connection_that_keeps_dropping_fails_after_the_bounded_attempts():
+    model, client, _ = make([ConnectionDrop("x")] * 5)
+
+    with pytest.raises(ModelCallFailed) as info:
+        model.create(REQUEST)
+
+    assert len(client.calls) == 5 and info.value.attempts == 5 and info.value.retryable

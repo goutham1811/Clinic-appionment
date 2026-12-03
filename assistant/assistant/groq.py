@@ -203,6 +203,12 @@ def _error_text(exc: BaseException) -> str:
     return str(getattr(exc, "message", None) or exc)
 
 
+def is_connection_error(exc: BaseException) -> bool:
+    """A connection that dropped before any reply (the SDK's ``APIConnectionError``), by class
+    name so this module needs no SDK import. It has no HTTP status and is safe to retry."""
+    return any(klass.__name__ == "APIConnectionError" for klass in type(exc).__mro__)
+
+
 def _status(exc: BaseException) -> int | None:
     for attr in ("status_code", "status", "code"):
         value = getattr(exc, attr, None)
@@ -542,7 +548,7 @@ class GroqModel:
                 attempts=attempt, backoff_s=backoff_s, timeouts=timeouts,
                 timeout_wait_s=timeout_wait_s, timed_out=timed_out,
             ) from None  # fmt: skip
-        retryable = timed_out or status in RETRYABLE_STATUS
+        retryable = timed_out or status in RETRYABLE_STATUS or is_connection_error(exc)
         server_delay = server_retry_delay_s(exc) if retryable else None
         wait = min(self._base_delay_s * 2 ** (attempt - 1), self._max_wait_s)
         if server_delay is not None:
