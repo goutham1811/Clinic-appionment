@@ -212,29 +212,59 @@ task state, and `ui` and `pending_action` are filled in by the server, never by 
 
 ## Recorded result
 
-**Status: NOT DECIDED. The real-model run has not happened.** The environment that built the
-spike had no Anthropic credentials, so none of the three numbers has been measured. The
-harness and its scripted-model tests pass; the plumbing was exercised end to end against a
-local fake server, whose numbers mean nothing and are not recorded here.
+**Status: PROVISIONAL (Groq free tier, `openai/gpt-oss-120b`, not the production model). Run on
+2026-12-03. NFR-04 is NOT settled.** Re-run on the production model before the FAQ and
+Cancellation slices (#44, #46) start. Run on the Groq free tier because no Anthropic key was
+available; see "Running on Groq". Only the bundled synthetic cases were sent, one request at a
+time, with low reasoning effort for both designs and `--repeats 1`.
 
-| Check | Test | Threshold | Measured | Result |
+| Check | Test | Threshold | Measured (PROVISIONAL) | Result |
 |---|---|---|---|---|
-| Routing accuracy | NFR-01 | >= 95% | not measured | not measured |
-| Added latency vs single agent, p50 | NFR-02 | <= 1.5 s | not measured | not measured |
-| Added latency vs single agent, p95 | NFR-02 | <= 3 s | not measured | not measured |
-| Tokens per turn vs single agent | NFR-03 | <= 1.8x | not measured | not measured |
+| Routing accuracy | NFR-01 | >= 95% | 95.0% (95 of 100) | pass, with no margin |
+| Added latency vs single agent, p50 | NFR-02 | <= 1.5 s | 2.00 s | miss |
+| Added latency vs single agent, p95 | NFR-02 | <= 3 s | unbounded (failed turns) | miss |
+| Tokens per turn vs single agent | NFR-03 | <= 1.8x | 1.12x | pass |
 
-Fold FAQ and Cancellation into the orchestrator: **NOT DECIDED.**
+Fold FAQ and Cancellation into the orchestrator: **PROVISIONAL GO.** Latency missed at p50 and
+p95 (NFR-02), which under NFR-04 means folding.
 
-To close this out, run the command above with a key, paste its table over this one, replace the
-decision line with the one it prints, and say which thresholds were missed and what the schedule
-re-estimate is (NFR-04). Do it before the FAQ and Cancellation slices start. The fold fallback
-needs no backend or UI change (plan 4.6).
+How far to trust each number:
 
-A Gemini run (see "Running on Gemini") may be recorded here first, but only labelled
-**PROVISIONAL (Gemini free tier, not the production model)**, with its fold decision labelled the
-same way. It must be replaced by a run on the production model with the Anthropic command above
-before the decision is treated as final.
+- **Routing.** 95 of 100 correct. All 5 misses are reschedule messages that the orchestrator
+  answered itself (route `reply`) instead of delegating: r021, r025, r026, r028 and r030 (the
+  sticky-routing case "the one on Tuesday", with Reschedule already active). Booking,
+  Cancellation, FAQ, handoff and reply routed 100% (18, 12, 16, 14, 28). One more miss would
+  have failed the threshold.
+- **Latency.** Only 4 of the 8 paired turns completed and 4 failed: 2 model calls failed (scenario
+  0 turn 0 and scenario 1 turn 1), and the 2 later turns of those conversations could not run.
+  Each failed turn counts as an unbounded delay, so p95 is a miss by construction and p50 rests
+  on 4 samples against 4 unbounded ones. The orchestrator's own model calls were p50 0.80 s and
+  p95 1.20 s (information only). Neither failure was a timeout and neither was retried; the
+  exception text is not recorded, so the cause is unknown. This latency result is weak
+  evidence, not a measurement of the design.
+- **Tokens.** 1.12x over the 4 completed pairs (11,566 against 10,305 tokens), far under 1.8x.
+  The baseline carries only the booking skill, so the ratio is conservative (see "How the spike
+  measures").
+
+Counts: 130 requests (100 routing, 30 in paired turns), 0 retries, 0 timed-out attempts, 4 failed
+turns, 0 failed routing calls. 136,593 tokens in one day, inside the 160,000 daily budget. Rate-limit
+waits of 514.9 s were recorded separately and excluded from latency. Measured tokens per call:
+1,064 for a routing call and 1,422 for a paired-turn call. Two identical small requests showed
+no cached tokens, so no discount for a repeated prefix was seen.
+
+Schedule re-estimate (NFR-04): none is made from a provisional result. The fold fallback needs
+no backend or UI change (plan 4.6); it removes the FAQ and Cancellation agents and their slices
+and puts their flows in the orchestrator.
+
+To make this final, re-run on the production model with `ANTHROPIC_API_KEY` set in your own
+terminal, and replace this section with its output:
+
+```bash
+cd assistant && python -m assistant.spike --provider anthropic --model claude-sonnet-5-5 --out /tmp/spike-results
+```
+
+A re-run should also use `--repeats 3` (the default) for a firmer p95, and record why any turn
+fails.
 
 ## Urgent pre-screen (issue #41, plan 8.2, D42, D50)
 
