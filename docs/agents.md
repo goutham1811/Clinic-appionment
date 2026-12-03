@@ -22,6 +22,24 @@ Code: `assistant/assistant/spike.py`. Cases: `evals/cases/routing/spike-100.json
   anonymous session). The set has 100 invented messages: 18 booking, 12 reschedule, 12
   cancellation, 16 FAQ, 14 handoff and 28 reply. 16 are anonymous and 10 depend on task
   state (sticky routing). A failed model call counts as a miss.
+Routing confusion matrix, 100 labelled messages (rows are the expected route, columns the route
+the orchestrator chose; `·` is zero):
+
+| expected \ chosen | booking | cancellation | faq | handoff | reply | reschedule | total | accuracy |
+|---|---|---|---|---|---|---|---|---|
+| booking | 18 | · | · | · | · | · | 18 | 18/18 = 100% |
+| cancellation | · | 12 | · | · | · | · | 12 | 12/12 = 100% |
+| faq | · | · | 16 | · | · | · | 16 | 16/16 = 100% |
+| handoff | · | · | · | 14 | · | · | 14 | 14/14 = 100% |
+| reply | · | · | · | · | 28 | · | 28 | 28/28 = 100% |
+| reschedule | · | · | · | · | 5 | 7 | 12 | 7/12 = 58% |
+
+The five misses, all reschedule routed to `reply`: r021 "Can I change my appointment to next
+week?", r025 "Postpone my check-up by a few days", r026 "Can I swap my Saturday appointment for
+Sunday?", r028 "Need to move my son's appointment to a different day", r030 "the one on Tuesday"
+(Reschedule already active). Nothing was routed to a wrong agent: the one error pattern is the
+orchestrator answering a reschedule request itself.
+
 - **Latency.** Added latency is, per paired turn, the model time of the orchestrator design
   minus the model time of the single-agent baseline. p50 and p95 of that difference use the
   nearest-rank method over the paired turns and are what the thresholds gate. The report also
@@ -240,8 +258,8 @@ How far to trust each number:
   Each failed turn counts as an unbounded delay, so p95 is a miss by construction and p50 rests
   on 4 samples against 4 unbounded ones. The orchestrator's own model calls were p50 0.80 s and
   p95 1.20 s (information only). Neither failure was a timeout and neither was retried; the
-  exception text is not recorded, so the cause is unknown. This latency result is weak
-  evidence, not a measurement of the design.
+  exception text was not recorded, so the cause of those two is inferred, not proven (see below). This latency result is
+  weak evidence, not a measurement of the design.
 - **Tokens.** 1.12x over the 4 completed pairs (11,566 against 10,305 tokens), far under 1.8x.
   The baseline carries only the booking skill, so the ratio is conservative (see "How the spike
   measures").
@@ -249,8 +267,26 @@ How far to trust each number:
 Counts: 130 requests (100 routing, 30 in paired turns), 0 retries, 0 timed-out attempts, 4 failed
 turns, 0 failed routing calls. 136,593 tokens in one day, inside the 160,000 daily budget. Rate-limit
 waits of 514.9 s were recorded separately and excluded from latency. Measured tokens per call:
-1,064 for a routing call and 1,422 for a paired-turn call. Two identical small requests showed
-no cached tokens, so no discount for a repeated prefix was seen.
+1,064 for a routing call and 1,422 for a paired-turn call. The two small identical requests in
+`--measure` showed no cached tokens, but a later diagnostic saw `cached_tokens` of 256 to 1,024 on
+paired-turn calls, so the API does report a repeated-prefix discount; the token counts above are
+what was billed against the limits and already include it.
+
+Why the two paired calls failed (diagnostic, 2 turns, about 10,000 tokens, one request at a time).
+The saved results kept only the exception type, so the original error text is gone. The diagnostic
+reproduced the same kind of failure: 1 call in about 19 failed with the SDK's `APIConnectionError`,
+with no HTTP status and no Groq error body. That is a connection failing in transit, not Groq
+rejecting the request (no 400, no `tool_use_failed`), and not a request our code built wrongly:
+the same request succeeded on the next try. It became a failed turn because the adapter treats an
+error with no status that is not a timeout as not retryable, so it made no retry. The two original
+failures fit this (0 retries, not timeouts), but that match is inferred. Re-running only the
+failed conversations after retrying connection errors is the way to find out.
+
+Reasoning effort: the requests sent `reasoning_effort: low` and `include_reasoning: false`
+(in `extra_body`) with a 1,024-token output cap. The API reports
+`completion_tokens_details.reasoning_tokens`: 5 to 55 per call in the diagnostic (about 25 on
+average) out of 24 to 145 completion tokens, so reasoning is a small part of the 1,064 to 1,422
+tokens per call.
 
 Schedule re-estimate (NFR-04): none is made from a provisional result. The fold fallback needs
 no backend or UI change (plan 4.6); it removes the FAQ and Cancellation agents and their slices
