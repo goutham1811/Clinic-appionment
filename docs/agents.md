@@ -96,8 +96,8 @@ Anthropic key is available yet. The adapter is `assistant/assistant/gemini.py`, 
    never be one: on the free tier Google may use prompts and replies to improve its products, so
    real patient data, names, phone numbers or health details must never reach it.
 4. **One request at a time, with retries.** The adapter refuses a second request while one is in
-   flight. It retries only HTTP 429 and temporary 5xx (500, 502, 503, 504), at most 5 attempts,
-   waiting the longer of an exponential backoff (1 s, 2 s, 4 s, ...) and the retry delay the
+   flight. It retries only HTTP 429, temporary 5xx (500, 502, 503, 504) and, on the Groq adapter, a
+   connection that dropped before any reply, at most 5 attempts, waiting the longer of an exponential backoff (1 s, 2 s, 4 s, ...) and the retry delay the
    server asks for. A per-day quota is not retried (waiting cannot clear it), and neither is a
    server delay over 120 s. The time spent waiting is recorded as `backoff_s` and is **not**
    part of any latency figure. A call that still fails is counted as a failure (see "Failed
