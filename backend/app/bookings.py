@@ -121,10 +121,13 @@ class Confirmation:
 # ---- reading ----
 
 _SELECT = (
-    "SELECT p.id, p.type, p.status, p.profile_id, p.service_id, p.doctor_id, p.start_at, "
-    "p.end_at, p.expires_at, p.appointment_id, d.display_name AS doctor_name, "
+    "SELECT p.id, p.type, p.status, p.profile_id, p.service_id, p.doctor_id, "
+    # A cancel reserves nothing, so it has no time of its own: it shows the appointment's.
+    "COALESCE(p.start_at, a.start_at) AS start_at, COALESCE(p.end_at, a.end_at) AS end_at, "
+    "p.expires_at, p.appointment_id, d.display_name AS doctor_name, "
     "d.branch_id, b.timezone, s.name AS service_name "
     "FROM pending_actions p JOIN doctors d ON d.id = p.doctor_id "
+    "LEFT JOIN appointments a ON a.id = p.appointment_id "
     "JOIN branches b ON b.id = d.branch_id JOIN services s ON s.id = p.service_id "
 )
 
@@ -150,15 +153,21 @@ def _build(conn: Connection, row: Any, account_id: int, now: datetime) -> Pendin
 
 
 def _load(
-    conn: Connection, hold_id: int, account_id: int, now: datetime, *, lock: bool = False
+    conn: Connection,
+    hold_id: int,
+    account_id: int,
+    now: datetime,
+    *,
+    lock: bool = False,
+    kind: str = "booking",
 ) -> Any:
     row = conn.execute(
         text(
             _SELECT
-            + "WHERE p.id = :id AND p.account_id = :a AND p.type = 'booking'"
+            + "WHERE p.id = :id AND p.account_id = :a AND p.type = :kind"
             + (" FOR UPDATE OF p" if lock else "")
         ),
-        {"id": hold_id, "a": account_id},
+        {"id": hold_id, "a": account_id, "kind": kind},
     ).one_or_none()
     if row is None:
         raise PendingActionNotFound
@@ -168,12 +177,9 @@ def _load(
 def current_pending_action(
     conn: Connection, account_id: int, now: datetime
 ) -> PendingAction | None:
-    """The account's live booking hold, if any. Any device sees the same answer."""
+    """The account's live pending action (hold, reschedule or cancel). Any device sees it."""
     row = conn.execute(
-        text(
-            _SELECT + "WHERE p.account_id = :a AND p.type = 'booking' AND p.status = 'pending' "
-            "AND p.expires_at > :now"
-        ),
+        text(_SELECT + "WHERE p.account_id = :a AND p.status = 'pending' AND p.expires_at > :now"),
         {"a": account_id, "now": now},
     ).one_or_none()
     return None if row is None else _build(conn, row, account_id, now)
@@ -201,16 +207,18 @@ def _lock_doctor(conn: Connection, doctor_id: int) -> int | None:
     ).scalar_one_or_none()
 
 
-def _load_locked(conn: Connection, hold_id: int, account_id: int, now: datetime) -> Any:
-    """Load a booking hold FOR UPDATE, taking the doctor lock before the row lock.
+def _load_locked(
+    conn: Connection, hold_id: int, account_id: int, now: datetime, *, kind: str = "booking"
+) -> Any:
+    """Load a pending action FOR UPDATE, taking the doctor lock before the row lock.
 
     The row is read unlocked first only to learn its doctor. The account lock the caller holds
     already serializes this account's writes, and the only other writer, ``_expire_lapsed``, moves
     a lapsed row from pending to expired, so the locked re-read below is what the caller trusts.
     """
-    doctor_id = _load(conn, hold_id, account_id, now).doctor_id
+    doctor_id = _load(conn, hold_id, account_id, now, kind=kind).doctor_id
     _lock_doctor(conn, doctor_id)
-    return _load(conn, hold_id, account_id, now, lock=True)
+    return _load(conn, hold_id, account_id, now, lock=True, kind=kind)
 
 
 def _expire_lapsed(
@@ -296,7 +304,13 @@ def _reserve(
     service_id: int,
     start_at: datetime,
     now: datetime,
+    kind: str = "booking",
+    appointment_id: int | None = None,
 ) -> PendingAction:
+    """Reserve a time for a booking hold or a staged reschedule (``kind``).
+
+    A hold lives ``hold_minutes``; a staged reschedule lives ``staged_request_minutes``.
+    """
     _lock_account(conn, account_id)
     branch_id = _lock_doctor(conn, doctor_id)
     if branch_id is None:
@@ -323,19 +337,23 @@ def _reserve(
     )
     if slot is None:
         raise SlotUnavailable
-    minutes = float(policy_value(conn, "hold_minutes"))
+    minutes = float(
+        policy_value(conn, "hold_minutes" if kind == "booking" else "staged_request_minutes")
+    )
     try:
         with conn.begin_nested():
             hold_id = conn.execute(
                 text(
-                    "INSERT INTO pending_actions (account_id, profile_id, type, doctor_id, "
-                    "service_id, start_at, end_at, status, expires_at, created_at) "
-                    "VALUES (:a, :p, 'booking', :d, :s, :start, :end, 'pending', :exp, :now) "
+                    "INSERT INTO pending_actions (account_id, profile_id, type, appointment_id, "
+                    "doctor_id, service_id, start_at, end_at, status, expires_at, created_at) "
+                    "VALUES (:a, :p, :kind, :ap, :d, :s, :start, :end, 'pending', :exp, :now) "
                     "RETURNING id"
                 ),
                 {
                     "a": account_id,
                     "p": profile_id,
+                    "kind": kind,
+                    "ap": appointment_id,
                     "d": doctor_id,
                     "s": service_id,
                     "start": slot.start_at,
@@ -348,7 +366,7 @@ def _reserve(
         if _constraint(error) == "pending_actions_one_per_account":
             raise PendingActionExists(None) from None
         raise SlotUnavailable from None
-    return _build(conn, _load(conn, hold_id, account_id, now), account_id, now)
+    return _build(conn, _load(conn, hold_id, account_id, now, kind=kind), account_id, now)
 
 
 def hold_slot(

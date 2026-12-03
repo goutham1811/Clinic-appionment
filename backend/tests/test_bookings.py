@@ -470,9 +470,10 @@ def test_bkg_29_the_same_account_holding_twice_at_once_gets_one_hold(client, cli
 
 
 def _expired_hold_meets_another_hold_on_the_same_doctor(
-    monkeypatch, clinic, alice, bob, clock, act
+    monkeypatch, clinic, alice, bob, clock, act, stage=None, lapse_minutes=6
 ):
-    """Alice's hold on 10:00 lapsed. While she acts on it (``act``), Bob holds 11:00 with the
+    """Alice's hold on 10:00 lapsed (or, with ``stage``, her own staged request, which returns
+    its JSON). While she acts on it (``act``), Bob holds 11:00 with the
     same doctor. The interleaving that deadlocked when the two paths locked in opposite orders:
 
     1. Alice's request is just about to take the doctor lock;
@@ -483,8 +484,8 @@ def _expired_hold_meets_another_hold_on_the_same_doctor(
 
     from app import bookings
 
-    hold = alice.hold_at(clinic, 10)
-    clock.advance(minutes=6)
+    hold = stage() if stage else alice.hold_at(clinic, 10)
+    clock.advance(minutes=lapse_minutes)
     bob_token = bob.token_for(clinic, TOMORROW, 11)
 
     real_lock_doctor = bookings._lock_doctor

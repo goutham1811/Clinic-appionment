@@ -135,7 +135,7 @@ def hold_slot(body: HoldIn, request: Request, patient: Patient) -> PendingAction
 
 @router.get("/pending-action", response_model=PendingActionOut | None)
 def get_pending_action(request: Request, patient: Patient) -> PendingActionOut | None:
-    """The booking hold waiting for this account, from any device; null when there is none."""
+    """The hold or staged change waiting for this account, from any device; null if none."""
     state = request.app.state
     with state.engine.connect() as conn:
         pending = bookings.current_pending_action(conn, patient.account_id, state.clock.now())
