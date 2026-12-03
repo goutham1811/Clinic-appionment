@@ -20,7 +20,7 @@ uvicorn app.main:app_factory --factory --reload
 ```
 
 `curl localhost:8000/health` checks PostgreSQL and Redis. `docker compose up` runs the whole
-stack, including a Celery worker with the daily retention job.
+stack, including a Celery worker with its scheduled jobs (retention, handoff auto-close, pending cleanup, SMS reminders).
 
 ## Test and lint
 
@@ -64,7 +64,7 @@ recorded result and decision, are in `docs/agents.md`.
 ## Layout
 
 ```
-backend/app/        API, config, clock, database, patient and staff login (app/auth), handoff tickets, urgent escalation and the staff inbox (handoffs.py, staffed_hours.py), booking holds and confirm (bookings.py), SMS and email provider interfaces, Celery jobs
+backend/app/        API, config, clock, database, patient and staff login (app/auth), handoff tickets, urgent escalation and the staff inbox (handoffs.py, staffed_hours.py), booking holds and confirm (bookings.py), SMS and email provider interfaces, SMS confirmations and durable reminders (reminders.py, consent.py), Celery jobs
 backend/migrations/ Alembic migrations (0001 base schema, plan section 6; 0002 patient login, 0003 staff login, 0004 accounts, 0005 handoffs, 0006 admin configuration, 0007 booking reminders, 0008 urgent escalation)
 backend/seed/       invented demo clinic data and its loader
 backend/app/defaults.py  default policies and retention periods (installed by migration 0001)

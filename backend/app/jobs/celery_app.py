@@ -8,6 +8,8 @@ from app.config import Settings
 from app.db import make_engine
 from app.handoffs import close_silent_handoffs
 from app.jobs.retention import run_retention
+from app.notifications.sms import get_sms_provider
+from app.reminders import send_due_reminders
 
 settings = Settings()
 
@@ -17,6 +19,7 @@ celery_app.conf.beat_schedule = {
     "retention-daily": {"task": "clinic.retention", "schedule": 24 * 60 * 60.0},
     "handoff-autoclose": {"task": "clinic.handoff_autoclose", "schedule": 5 * 60.0},
     "pending-cleanup": {"task": "clinic.pending_cleanup", "schedule": 60.0},
+    "send-reminders": {"task": "clinic.send_reminders", "schedule": 60.0},
 }
 
 
@@ -47,5 +50,18 @@ def pending_cleanup_task() -> int:
     engine = make_engine(Settings())
     try:
         return expire_pending_actions(engine, SystemClock().now())
+    finally:
+        engine.dispose()
+
+
+@celery_app.task(name="clinic.send_reminders")
+def send_reminders_task() -> int:
+    """Send the SMS reminders that have come due (plan section 9.9). The reminders are rows in
+    PostgreSQL, so a restart of the worker or Redis loses none of them."""
+    settings = Settings()
+    engine = make_engine(settings)
+    try:
+        clock = SystemClock()
+        return send_due_reminders(engine, get_sms_provider(settings, clock), clock.now())
     finally:
         engine.dispose()
