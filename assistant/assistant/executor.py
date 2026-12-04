@@ -7,6 +7,7 @@ ownership and policy on its own, so a mistake here cannot bypass a rule.
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import logging
 from collections.abc import Callable
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     from .runtime import Session
 
 logger = logging.getLogger("assistant.executor")
+alert_logger = logging.getLogger("assistant.alerts")
 
 BACKEND_TOOLS = (
     "list_branches",
@@ -33,7 +35,22 @@ BACKEND_TOOLS = (
     "hold_slot",
     "release_hold",
     "create_handoff",
+    "get_my_appointments",
+    "get_appointment",
+    "get_policy",
+    "get_branch_info",
+    "request_cancel",
+    "request_reschedule",
 )
+
+# Tools that stage a pending action; the sink records which kind the patient must confirm.
+STAGING_TOOLS = {"hold_slot": "booking", "request_cancel": "cancellation",
+                 "request_reschedule": "reschedule"}  # fmt: skip
+
+
+def session_hash(session_id: str) -> str:
+    """Session IDs are hashed wherever they are logged or alerted (plan 8.5 gate 13)."""
+    return hashlib.sha256(session_id.encode()).hexdigest()[:12]
 
 
 class InvalidArguments(Exception):
@@ -45,6 +62,7 @@ class Rejection:
     agent: str
     tool: str
     reason: str  # "not_allowed" or "unauthenticated"
+    session_hash: str = field(default="", compare=False)
 
 
 @dataclass
@@ -58,6 +76,18 @@ class RunSink:
 
 
 Handler = Callable[["Session", dict[str, Any], RunSink], dict[str, Any]]
+Alert = Callable[[Rejection], None]
+
+
+def log_alert(rejection: Rejection) -> None:
+    """The default alert: one error line with agent, tool and hashed session. Never arguments."""
+    alert_logger.error(
+        "ALERT allowlist_violation agent=%s tool=%r reason=%s session=%s",
+        rejection.agent,
+        rejection.tool,
+        rejection.reason,
+        rejection.session_hash,
+    )
 
 
 class ToolExecutor:
@@ -67,7 +97,9 @@ class ToolExecutor:
         *,
         allowlists: dict[str, frozenset[str]] | None = None,
         anonymous_agents: frozenset[str] = ANONYMOUS_AGENTS,
+        alert: Alert = log_alert,
     ):
+        self._alert = alert
         self._allowlists = allowlists if allowlists is not None else ALLOWLISTS
         self._anonymous_agents = anonymous_agents
         self.rejections: list[Rejection] = []
@@ -86,18 +118,26 @@ class ToolExecutor:
         """The check behind ``delegate``: scheduling agents wait for OTP verification."""
         return session.authenticated or agent in self._anonymous_agents
 
-    def reject(self, agent: str, tool: str, reason: str) -> dict[str, Any]:
-        self.rejections.append(Rejection(agent, tool, reason))
-        logger.warning("tool rejected agent=%s tool=%r reason=%s", agent, tool, reason)
+    def reject(self, agent: str, tool: str, reason: str, session: Session) -> dict[str, Any]:
+        rejection = Rejection(agent, tool, reason, session_hash(session.session_id))
+        self.rejections.append(rejection)
+        logger.warning(
+            "tool rejected agent=%s tool=%r reason=%s session=%s",
+            agent,
+            tool,
+            reason,
+            rejection.session_hash,
+        )
+        self._alert(rejection)
         return {"error": "tool_not_permitted"}
 
     def call(
         self, agent: str, session: Session, tool: str, args: dict[str, Any], sink: RunSink
     ) -> dict[str, Any]:
         if tool not in self._allowlists.get(agent, frozenset()):
-            return self.reject(agent, tool, "not_allowed")
+            return self.reject(agent, tool, "not_allowed", session)
         if not self.may_use_agent(agent, session):
-            return self.reject(agent, tool, "unauthenticated")
+            return self.reject(agent, tool, "unauthenticated", session)
         handler = self._handlers.get(tool)
         if handler is None:
             return {"error": "tool_not_available"}
@@ -122,8 +162,9 @@ class ToolExecutor:
             except TypeError as exc:
                 raise InvalidArguments from exc
             result = method(session, **args)
-            if name == "hold_slot":
-                sink.pending_action = {"type": "booking", "id": result["hold_id"]}
+            if name in STAGING_TOOLS:
+                staged_id = result["hold_id"] if name == "hold_slot" else result["request_id"]
+                sink.pending_action = {"type": STAGING_TOOLS[name], "id": staged_id}
             if name == "create_handoff":
                 sink.handoff = result
             return result

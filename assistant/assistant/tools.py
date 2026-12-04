@@ -106,6 +106,37 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         ),
         _tool("release_hold", "Release a hold.", {"hold_id": STR}, ["hold_id"]),
         _tool(
+            "get_my_appointments",
+            "The patient's appointments. Only IDs from this tool can be changed or cancelled.",
+            {"status": STR},
+            [],
+        ),
+        _tool(
+            "get_appointment",
+            "One of the patient's appointments.",
+            {"appointment_id": STR},
+            ["appointment_id"],
+        ),
+        _tool("get_policy", "Server-authored policy text for a key.", {"key": STR}, ["key"]),
+        _tool(
+            "get_branch_info",
+            "Hours, address and phone of a branch.",
+            {"branch_id": STR},
+            ["branch_id"],
+        ),
+        _tool(
+            "request_cancel",
+            "Stage the cancellation of a listed appointment. The patient must still press Confirm.",
+            {"appointment_id": STR},
+            ["appointment_id"],
+        ),
+        _tool(
+            "request_reschedule",
+            "Stage moving a listed appointment to an offered time. The patient must press Confirm.",
+            {"appointment_id": STR, "slot_token": STR},
+            ["appointment_id", "slot_token"],
+        ),
+        _tool(
             "present_slots",
             "Show offered times to the patient as cards. Pass slot tokens only.",
             {"slot_tokens": {"type": "array", "items": STR, "maxItems": 6}},
