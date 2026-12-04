@@ -41,16 +41,23 @@ def _drop_empty_deleted_accounts(conn: Connection) -> None:
             "AND NOT EXISTS (SELECT 1 FROM waitlist w WHERE w.profile_id = p.id)"
         )
     )
+    gone = (
+        "SELECT a.id FROM patient_accounts a WHERE a.deleted_at IS NOT NULL "
+        "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.account_id = a.id) "
+        "AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.account_id = a.id) "
+        "AND NOT EXISTS (SELECT 1 FROM patient_profiles p WHERE p.account_id = a.id)"
+    )
+    for table in (
+        "notifications",
+        "chat_messages",
+        "memory_facts",
+        "waitlist",
+        "pending_actions",
+        "patient_sessions",
+    ):
+        conn.execute(text(f"DELETE FROM {table} WHERE account_id IN ({gone})"))
     shells = (
-        conn.execute(
-            text(
-                "DELETE FROM patient_accounts a WHERE a.deleted_at IS NOT NULL "
-                "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.account_id = a.id) "
-                "AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.account_id = a.id) "
-                "AND NOT EXISTS (SELECT 1 FROM patient_profiles p WHERE p.account_id = a.id) "
-                "RETURNING user_id"
-            )
-        )
+        conn.execute(text(f"DELETE FROM patient_accounts WHERE id IN ({gone}) RETURNING user_id"))
         .scalars()
         .all()
     )

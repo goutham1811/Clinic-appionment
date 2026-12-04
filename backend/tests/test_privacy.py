@@ -228,10 +228,19 @@ def test_prv_06_name_and_phone_become_a_token_and_minimal_rows_remain(client, sm
 def test_prv_07_minimal_rows_go_when_their_retention_ends(client, sms, db, clock):
     account_id, _self, child, _spare, appointment_id = _patient_with_everything(db, clock)
     _request_deletion(client, sms)
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO notifications (account_id, type, status, sent_at) "
+                "VALUES (:a, 'handoff', 'sent', :t)"
+            ),
+            {"a": account_id, "t": clock.now()},
+        )
 
     clock.advance(days=10 + 3 * 365 + 1)
     run_retention(db, clock.now())
 
+    assert scalar(db, "SELECT count(*) FROM notifications") == 0
     assert scalar(db, "SELECT count(*) FROM appointments") == 0
     assert scalar(db, "SELECT count(*) FROM patient_profiles") == 0
     assert scalar(db, "SELECT count(*) FROM patient_accounts") == 0
