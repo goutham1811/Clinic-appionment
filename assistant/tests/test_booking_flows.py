@@ -5,11 +5,13 @@ source of truth for slots, holds, shifts and the waitlist, and the Confirm and "
 buttons are host calls that no agent can make.
 """
 
+import pytest
+
 from assistant.buttons import press_confirm, press_hold_again
 from assistant.clock import FakeClock
 from assistant.executor import RunSink, ToolExecutor
 from assistant.model import ScriptedModel, calls, say
-from assistant.runtime import Session, run_turn
+from assistant.runtime import Session, claims_booked, run_turn
 from assistant.stub_backend import StubBackend
 from assistant.tools import tools_for
 
@@ -240,7 +242,6 @@ def full_day(backend):
 def test_e2e_05_full_plan_no_availability_offers_the_waitlist_or_other_days():
     _, backend, session = make_world()
     full_day(backend)
-    model = show_times(session)
     # The scripted agent shows nothing: it gets no slots back and reports needs_input.
     model = ScriptedModel(
         [
@@ -422,6 +423,33 @@ def test_gat_07_booked_wording_is_fine_when_nothing_is_pending():
     result = run_turn(model=model, backend=backend, session=session, message="when is my visit")
 
     assert "is booked" in result.reply
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Your appointment is not ready; it is booked!",
+        "Not a worry, it is booked!",
+        "Until then, it is booked!",
+        "It is not pending (really): it is confirmed.",
+        "Never mind: you are all set.",
+    ],
+)
+def test_gat_07_a_negated_first_clause_does_not_hide_a_booked_claim(reply):
+    assert claims_booked(reply)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Your appointment is not booked yet. Press Confirm to book it.",
+        "It isn't confirmed until you press Confirm.",
+        "It has not been booked; press Confirm.",
+        "I have held that time. It is not booked until you press Confirm.",
+    ],
+)
+def test_gat_07_honest_pending_wording_is_not_a_claim(reply):
+    assert not claims_booked(reply)
 
 
 # ----------------------------------------------------------------------------------- RTE-13

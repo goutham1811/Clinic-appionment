@@ -34,7 +34,7 @@ PENDING_REPLY = (
     "Check the details and press Confirm to book it."
 )
 _NEGATED = re.compile(
-    r"\b(?:not|never|n't|isn't|until)\b[^.!?]{0,20}\b(?:booked|confirmed|scheduled)\b", re.I
+    r"\b(?:not|never|\w+n't)\s+(?:yet\s+)?(?:been\s+)?(?:booked|confirmed|scheduled)\b", re.I
 )
 _CLAIM = re.compile(r"\b(?:booked|confirmed|scheduled)\b|\ball set\b", re.I)
 FALLBACK_REPLY = (
