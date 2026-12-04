@@ -698,7 +698,7 @@ The full list of test cases, with IDs and plan references, is in Appendix A.
 - Confirm with the clinic: staffed hours per branch, policy defaults (A10), retention periods, roles, specialties.
 - Abuse and safety defaults to confirm: OTP ceiling per branch-allow-listed IP (default 50 per hour) and each branch's outbound IP addresses for the allow-list; anonymous per-IP ceiling (default 100 messages per hour); urgent classifier timeout (default 2 s) and circuit breaker (3 consecutive failures, 60 s skip); global daily anonymous budget (default 1,000 anonymous messages per day (configurable; placeholder: replace with the clinic's accepted daily spend divided by the Phase 0 spike's cost per anonymous message)); and the new retention periods (handoff thread and summary 90 days from ticket close, ticket metadata 3 years, OTP request logs 30 days, operational records 3 years, expired pending actions purged within 24 hours).
 - Start SMS provider DLT registration (sender and templates) now; it is on the critical path for OTP.
-- Send the legal-advisor items (cross-border transfer to the Claude API, retention including the new classes from D54, minors, and confirmation that the content-free anonymous-urgent counter and unscreened-message flags hold no personal data).
+- Send the legal-advisor items (cross-border transfer to the Claude API, the chosen model provider's data-transfer and retention terms (D55), retention including the new classes from D54, minors, and confirmation that the content-free anonymous-urgent counter and unscreened-message flags hold no personal data).
 - **Deliverable:** signed-off requirements and this plan, updated.
 
 ### Phase 1: Foundations (1 to 2 weeks)
@@ -857,7 +857,7 @@ A compressed path to a working pilot, treated as an optimistic stretch goal, not
 
 ## 16. Immediate next steps
 
-1. Phase 0: confirm staffed hours, policy defaults (A10) retention periods and the D48 to D50 and D54 defaults with the clinic; start SMS DLT registration; send the legal-advisor items (cross-border transfer, retention including D54, minors).
+1. Phase 0: confirm staffed hours, policy defaults (A10) retention periods and the D48 to D50 and D54 defaults with the clinic; start SMS DLT registration; send the legal-advisor items (cross-border transfer, the chosen provider's data-transfer and retention terms (D55), retention including D54, minors).
 2. Start Phase 1: repo scaffold, schema and seed data.
 3. Begin the backend contract (`ClinicBackend`) and stub implementation, and agree the tool allowlist table (section 7.1) and the delegation brief and result schemas, so the agent work can start in parallel.
 4. Draft the shared rules prefix, the orchestrator routing prompt and the four specialist prompts, with a first set of routing eval cases and the labelled urgent test set (English and Hinglish).
@@ -926,7 +926,7 @@ Each entry lists the decision and the sections it changed.
 | 52 | Urgent with an open handoff: one ticket per patient escalated in place, one alert per escalation to the branch emergency contact regardless of desk hours, no auto-close before acknowledgement, trigger message visible to staff | 8.6 |
 | 53 | Anonymous urgent: all branch contacts if none selected; content-free counter; no OTP offer in the urgent card | 8.6, 13 |
 | 54 | Retention classes added: handoff thread and summary 90 days from close, ticket metadata 3 years, OTP logs 30 days, operational records 3 years, expired pending actions purged within 24 hours | 6 (`retention`), 12 |
-| 55 | The production model must have reliable tool calling, because every flow depends on well-formed tool calls. A tool-call failure rate is one of the checks in the re-run on the production model, next to the section 8.8 spike thresholds. Found in the Groq stand-in spike, where `gpt-oss-120b` produced malformed tool calls (HTTP 400 `tool_use_failed`) in one conversation in both designs | 8.2, 8.8, 14 (Phase 3 spike) |
+| 55 | The model provider is a configuration choice, not hard-coded. Free tiers are for development and the spike only: no free tier may receive real patient text, and no provider that trains on its inputs is acceptable. The production model (a paid API or a self-hosted model in India) is chosen before launch, and reliable tool calling is a requirement for it. The spike (routing, latency, tokens), the urgent-recall gate, the injection tests and the tool-call failure rate are all re-run on the chosen model. Found in the Groq stand-in spike, where `gpt-oss-120b` produced malformed tool calls (HTTP 400 `tool_use_failed`) in one conversation in both designs | 5, 12, 14 |
 
 ---
 
