@@ -139,10 +139,17 @@ def test_closed_handoffs_lose_their_text_first_and_their_metadata_later(seeded_d
     assert count(seeded_db, "handoffs") == 0
 
 
-def test_classes_without_a_table_yet_are_reported_as_skipped_not_failed(seeded_db, clock):
+def test_a_class_with_no_purger_is_reported_as_skipped_not_failed(seeded_db, clock, monkeypatch):
+    from app.jobs import retention
+
+    monkeypatch.delitem(retention.PURGERS, "chat_transcript")
     result = run_retention(seeded_db, clock.now())
-    assert result["chat_transcript"] is None  # no table in this slice; a later slice registers it
-    assert result["memory_fact"] is None
+    assert result["chat_transcript"] is None
+    assert result["memory_fact"] == 0  # keep_days is NULL: kept until the patient deletes them
+    assert set(retention.PURGERS) | {"chat_transcript"} >= {
+        "memory_fact",
+        "operational_record",
+    }
 
 
 def test_the_celery_task_runs_the_job_with_the_system_clock(seeded_db, settings, monkeypatch):

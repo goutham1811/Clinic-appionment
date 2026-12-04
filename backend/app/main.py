@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api import (
+    account_privacy,
     admin,
     appointments,
     auth,
@@ -72,6 +73,7 @@ def create_app(
     app.include_router(changes.router)
     app.include_router(staff_accounts.router)
     app.include_router(privacy.router)
+    app.include_router(account_privacy.router)
     app.include_router(handoffs.router)
     app.include_router(handoffs.staff_router)
     app.include_router(admin.router)
