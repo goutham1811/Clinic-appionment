@@ -189,8 +189,9 @@ python -m assistant.spike --provider groq            # or both in order; repeat 
 - **Stable prefix.** Each request is sent with the tools first, then the system prompt, then the
   conversation, tool keys sorted, so two requests share a byte-identical prefix until the
   conversation differs. Nothing that changes between turns (date, session) goes in the system
-  prompt: the runtime puts it in the user message. Whether Groq discounts a repeated prefix is
-  unconfirmed; `--measure` checks it.
+  prompt: the runtime puts it in the user message. Groq reports `cached_tokens` and counts the
+  repeated prefix (256 to 1,024 cached tokens on paired-turn calls); an earlier version of this
+  text said no discount was seen, and that was wrong. `--measure` prints the numbers.
 - **`--measure`** (live, run by someone with a key). Sends the same small request twice and
   prints each call's prompt tokens, cached tokens and the `x-ratelimit-remaining-tokens` and
   `-requests` values before and after, then measures one routing message and one paired turn and
@@ -230,57 +231,75 @@ task state, and `ui` and `pending_action` are filled in by the server, never by 
 
 ## Recorded result
 
-**Status: PROVISIONAL (Groq free tier, `openai/gpt-oss-120b`, not the production model). Run on
-2026-12-03. NFR-04 is NOT settled.** Re-run on the production model before the FAQ and
-Cancellation slices (#44, #46) start. Run on the Groq free tier because no Anthropic key was
+**Status: PROVISIONAL (Groq free tier, `openai/gpt-oss-120b`, not the production model). Routing
+and 3 paired turns were run on 2026-12-03; the 2 failed conversations were re-run on 2026-12-04
+from the merged connection-retry fix. NFR-04 is NOT settled.** Re-run on the production model before
+the FAQ and Cancellation slices (#44, #46) start; both stay blocked until a non-provisional run on
+the production model is recorded. Run on the Groq free tier because no Anthropic key was
 available; see "Running on Groq". Only the bundled synthetic cases were sent, one request at a
 time, with low reasoning effort for both designs and `--repeats 1`.
 
-| Check | Test | Threshold | Measured (PROVISIONAL) | Result |
-|---|---|---|---|---|
-| Routing accuracy | NFR-01 | >= 95% | 95.0% (95 of 100) | pass, with no margin |
-| Added latency vs single agent, p50 | NFR-02 | <= 1.5 s | 2.00 s | miss |
-| Added latency vs single agent, p95 | NFR-02 | <= 3 s | unbounded (failed turns) | miss |
-| Tokens per turn vs single agent | NFR-03 | <= 1.8x | 1.12x | pass |
+Where each number comes from:
 
-Fold FAQ and Cancellation into the orchestrator: **PROVISIONAL GO.** Latency missed at p50 and
-p95 (NFR-02), which under NFR-04 means folding.
+- **Run 1 (2026-12-03):** the 100 routing calls, and paired turns scenario 2 turns 0 to 2
+  (3 completed turns). It also completed scenario 1 turn 0, which the re-run replaced.
+- **Re-run (2026-12-04):** scenario 0 turns 0 and 1 and scenario 1 turn 0 (3 completed turns).
+  Scenario 1 turn 1 failed and turn 2 did not run.
+- The paired figures below are over 8 turns: 6 completed (3 from run 1, 3 from the re-run) and
+  2 failed (scenario 1 turns 1 and 2). Run 1 alone had 4 completed and 4 failed.
+
+| Check | Test | Threshold | Measured (PROVISIONAL) | Result | From |
+|---|---|---|---|---|---|
+| Routing accuracy | NFR-01 | >= 95.0% | 95.0% (95 of 100) | pass, with no margin | run 1 |
+| Added latency vs single agent, p50 | NFR-02 | <= 1.5 s | 0.04 s | pass on 6 of 8 turns; thin | run 1 and re-run |
+| Added latency vs single agent, p95 | NFR-02 | <= 3 s | unbounded (failed turns) | miss | run 1 and re-run |
+| Tokens per turn vs single agent | NFR-03 | <= 1.8x | 0.75x | pass | run 1 and re-run |
+
+In run 1 the p50 was 2.00 s and a miss, resting on 4 completed turns of 8 and the rest failed, so
+it was unreliable; it is not a plain miss and was not a measurement of the design. The p50 above
+now rests on 6 completed turns of 8 and is still a small sample. The p95 is a miss because 2
+turns failed, and it will stay a miss until every turn completes.
+
+Fold FAQ and Cancellation into the orchestrator: **PROVISIONAL GO**, but weak: the original go
+rested on failed turns, and 2 of 8 turns still fail, so latency is not measured for the whole
+set. The p95 miss (NFR-02) means folding under NFR-04, until a run with no failed turns says
+otherwise.
 
 How far to trust each number:
 
-- **Routing.** 95 of 100 correct. All 5 misses are reschedule messages that the orchestrator
-  answered itself (route `reply`) instead of delegating: r021, r025, r026, r028 and r030 (the
-  sticky-routing case "the one on Tuesday", with Reschedule already active). Booking,
-  Cancellation, FAQ, handoff and reply routed 100% (18, 12, 16, 14, 28). One more miss would
-  have failed the threshold.
-- **Latency.** Only 4 of the 8 paired turns completed and 4 failed: 2 model calls failed (scenario
-  0 turn 0 and scenario 1 turn 1), and the 2 later turns of those conversations could not run.
-  Each failed turn counts as an unbounded delay, so p95 is a miss by construction and p50 rests
-  on 4 samples against 4 unbounded ones. The orchestrator's own model calls were p50 0.80 s and
-  p95 1.20 s (information only). Neither failure was a timeout and neither was retried; the
-  exception text was not recorded, so the cause of those two is inferred, not proven (see below). This latency result is
-  weak evidence, not a measurement of the design.
-- **Tokens.** 1.12x over the 4 completed pairs (11,566 against 10,305 tokens), far under 1.8x.
-  The baseline carries only the booking skill, so the ratio is conservative (see "How the spike
-  measures").
+- **Routing.** 95 of 100 correct (run 1, not repeated). All 5 misses are reschedule messages that
+  the orchestrator answered itself (route `reply`) instead of delegating: r021, r025, r026, r028
+  and r030 (the sticky-routing case "the one on Tuesday", with Reschedule already active).
+  Booking, Cancellation, FAQ, handoff and reply routed 100% (18, 12, 16, 14, 28). One more miss
+  would have failed the threshold.
+- **Latency.** 6 of 8 paired turns completed. The 2 that did not are scenario 1 turn 1, whose
+  model call failed, and scenario 1 turn 2, which could not run after it. A failed turn counts as
+  an unbounded delay. The orchestrator's own model calls were p50 0.97 s and p95 1.74 s over the
+  completed turns (information only). This is weak evidence about the design.
+- **Tokens.** 0.75x over the 6 completed pairs (16,195 against 21,478 tokens), under 1.8x. Run 1's
+  4 completed pairs gave 1.12x. The baseline carries only the booking skill, so the ratio is
+  conservative (see "How the spike measures").
 
-Counts: 130 requests (100 routing, 30 in paired turns), 0 retries, 0 timed-out attempts, 4 failed
-turns, 0 failed routing calls. 136,593 tokens in one day, inside the 160,000 daily budget. Rate-limit
-waits of 514.9 s were recorded separately and excluded from latency. Measured tokens per call:
-1,064 for a routing call and 1,422 for a paired-turn call. The two small identical requests in
-`--measure` showed no cached tokens, but a later diagnostic saw `cached_tokens` of 256 to 1,024 on
-paired-turn calls, so the API does report a repeated-prefix discount; the token counts above are
-what was billed against the limits and already include it.
+Counts, both runs together: 151 requests (100 routing, 51 in paired turns), 0 retries, 0
+timed-out attempts, 2 failed paired turns (1 failed model call and the turn that could not run after it), 0
+failed routing calls. 162,088 tokens over two UTC days (136,593 on 2026-12-03 and 25,495 on 2026-12-04, each
+inside the 160,000 daily budget; diagnostic calls are not in these counts). Rate-limit waits of
+684.9 s were recorded separately and excluded from latency. Measured tokens per call: 1,064 for a
+routing call and 1,422 for a paired-turn call. The two identical small requests in `--measure`
+showed no cached tokens, but paired-turn calls report `cached_tokens` of 256 to 1,024, so Groq
+does count a repeated prefix; the token counts above are what was billed against the limits.
 
-Why the two paired calls failed (diagnostic, 2 turns, about 10,000 tokens, one request at a time).
-The saved results kept only the exception type, so the original error text is gone. The diagnostic
-reproduced the same kind of failure: 1 call in about 19 failed with the SDK's `APIConnectionError`,
-with no HTTP status and no Groq error body. That is a connection failing in transit, not Groq
-rejecting the request (no 400, no `tool_use_failed`), and not a request our code built wrongly:
-the same request succeeded on the next try. It became a failed turn because the adapter treats an
-error with no status that is not a timeout as not retryable, so it made no retry. The two original
-failures fit this (0 retries, not timeouts), but that match is inferred. Re-running only the
-failed conversations after retrying connection errors is the way to find out.
+Why paired calls failed. The saved results keep only the exception type (`ModelCallFailed`), so a
+diagnostic replayed scenario 1 turns 0 and 1, one request at a time (about 8,000 tokens). Scenario
+1 turn 1 fails with **HTTP 400, error type `invalid_request_error`, code `tool_use_failed`**, in
+both designs, after 1 attempt (a 400 is not retried). That is Groq rejecting the model's own
+generated tool call, not a dropped connection and not a request our code built wrongly. It
+failed in the re-run and again in the diagnostic, so it repeats rather than being a one-off. The
+connection-retry fix (#94) did not change it, and the re-run's 0 retries mean no connection error
+occurred. The earlier diagnostic also saw one `APIConnectionError` (no status) in about 19 calls;
+that is what the fix retries. Run 1's scenario 1 turn 1 failure is most likely this same
+`tool_use_failed` error, but that is inferred, because its text was not saved. Scenario 0 turn 0
+failed in run 1 and completed in the re-run.
 
 Reasoning effort: the requests sent `reasoning_effort: low` and `include_reasoning: false`
 (in `extra_body`) with a 1,024-token output cap. The API reports
