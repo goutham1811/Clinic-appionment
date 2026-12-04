@@ -34,6 +34,7 @@ BACKEND_TOOLS = (
     "list_my_profiles",
     "hold_slot",
     "release_hold",
+    "join_waitlist",
     "create_handoff",
     "get_my_appointments",
     "get_appointment",

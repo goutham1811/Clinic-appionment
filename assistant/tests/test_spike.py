@@ -67,7 +67,9 @@ def oracle_model(cases):
                 return say("Hello!", usage=Usage(input_tokens=10), latency_s=0.1)
             if route == "handoff":
                 return calls(("create_handoff", {"reason_code": "x", "summary": "y"}))
-            return calls(("delegate", {"agent": route, "intent": "x"}))
+            return calls(
+                ("delegate", {"agent": route, "intent": "x", "entities": {"branch": "Riverside"}})
+            )
 
     return Oracle()
 
@@ -140,7 +142,12 @@ class ScriptedRoles:
             )
             usage, latency = Usage(input_tokens=700, output_tokens=50), None
             reply = (
-                calls(("delegate", {"agent": "booking", "intent": "book"}))
+                calls(
+                    (
+                        "delegate",
+                        {"agent": "booking", "intent": "book", "entities": {"branch": "Riverside"}},
+                    )
+                )
                 if first
                 else say("Here are your times.")
             )

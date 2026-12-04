@@ -36,7 +36,7 @@ ENTITIES = {
         "profile": {"type": "string", "description": "Profile label or relation, e.g. child"},
         "date_from": {"type": "string", "description": "YYYY-MM-DD"},
         "date_to": {"type": "string", "description": "YYYY-MM-DD"},
-        "time_of_day": {"type": "string", "enum": ["morning", "afternoon", "evening"]},
+        "time_of_day": {"type": "string", "enum": ["morning", "afternoon", "evening", "night"]},
         "slot_choice": {"type": "string", "description": 'Which offered time, e.g. "second"'},
     },
     "additionalProperties": False,
@@ -93,7 +93,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "doctor_id": STR,
                 "date_from": {"type": "string", "description": "YYYY-MM-DD"},
                 "date_to": {"type": "string", "description": "YYYY-MM-DD"},
-                "time_of_day": {"type": "string", "enum": ["morning", "afternoon", "evening"]},
+                "time_of_day": {
+                    "type": "string",
+                    "enum": ["morning", "afternoon", "evening", "night"],
+                },
             },
             ["branch_id", "service_id", "date_from", "date_to"],
         ),
@@ -105,6 +108,18 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             ["slot_token", "profile_id"],
         ),
         _tool("release_hold", "Release a hold.", {"hold_id": STR}, ["hold_id"]),
+        _tool(
+            "join_waitlist",
+            "Add the patient to the waitlist for a window with no open times, when the result "
+            "offers it.",
+            {
+                "branch_id": STR,
+                "service_id": STR,
+                "date_from": {"type": "string", "description": "YYYY-MM-DD"},
+                "date_to": {"type": "string", "description": "YYYY-MM-DD"},
+            },
+            ["branch_id", "service_id", "date_from", "date_to"],
+        ),
         _tool(
             "get_my_appointments",
             "The patient's appointments. Only IDs from this tool can be changed or cancelled.",

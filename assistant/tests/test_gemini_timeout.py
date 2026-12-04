@@ -35,7 +35,13 @@ def stall(seconds=60.0):
 
 
 def routed(agent="booking"):
-    return response([call_part("delegate", {"agent": agent, "intent": "x"})])
+    return response(
+        [
+            call_part(
+                "delegate", {"agent": agent, "intent": "x", "entities": {"branch": "Riverside"}}
+            )
+        ]
+    )
 
 
 def make(script, **kwargs):

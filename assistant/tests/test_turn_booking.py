@@ -16,6 +16,7 @@ BOOK_SATURDAY_MORNING = {
     "entities": {
         "specialty": "Cardiology",
         "profile": "self",
+        "branch": "Riverside",
         "date_from": "2026-12-05",
         "date_to": "2026-12-05",
         "time_of_day": "morning",
