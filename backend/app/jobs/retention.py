@@ -2,8 +2,8 @@
 
 The ``retention`` table (``data_class``, ``keep_days``) drives deletion: change a value there
 and the next run follows it. Each data class has one purger. A class whose table does not
-exist yet (chat transcripts, memory facts, operational records) has no purger and is
-reported as ``None``; the slice that creates its table registers one here.
+exist yet has no purger and is reported as ``None``; the slice that creates its table
+registers one here.
 
 ``keep_days`` NULL means "never delete by age" (memory facts live until the patient deletes
 them). Cutoffs are computed from the ``now`` passed in, never from the database clock, so
@@ -20,9 +20,49 @@ Purger = Callable[[Connection, datetime], int]
 
 def _delete_appointments(conn: Connection, cutoff: datetime) -> int:
     # Records and anonymised rows are kept 3 years from the visit date.
-    return conn.execute(
+    deleted = conn.execute(
         text("DELETE FROM appointments WHERE start_at < :c"), {"c": cutoff}
     ).rowcount
+    _drop_empty_deleted_accounts(conn)
+    return deleted
+
+
+def _drop_empty_deleted_accounts(conn: Connection) -> None:
+    """Remove the anonymised shells of deleted accounts once nothing needs them (PRV-07).
+
+    A deleted account (``deleted_at`` set) is kept only for its appointment rows and its ticket
+    metadata; when both are gone, the profiles, the account and its user row go too.
+    """
+    conn.execute(
+        text(
+            "DELETE FROM patient_profiles p USING patient_accounts a "
+            "WHERE p.account_id = a.id AND a.deleted_at IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.profile_id = p.id) "
+            "AND NOT EXISTS (SELECT 1 FROM waitlist w WHERE w.profile_id = p.id)"
+        )
+    )
+    gone = (
+        "SELECT a.id FROM patient_accounts a WHERE a.deleted_at IS NOT NULL "
+        "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.account_id = a.id) "
+        "AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.account_id = a.id) "
+        "AND NOT EXISTS (SELECT 1 FROM patient_profiles p WHERE p.account_id = a.id)"
+    )
+    for table in (
+        "notifications",
+        "chat_messages",
+        "memory_facts",
+        "waitlist",
+        "pending_actions",
+        "patient_sessions",
+    ):
+        conn.execute(text(f"DELETE FROM {table} WHERE account_id IN ({gone})"))
+    shells = (
+        conn.execute(text(f"DELETE FROM patient_accounts WHERE id IN ({gone}) RETURNING user_id"))
+        .scalars()
+        .all()
+    )
+    if shells:
+        conn.execute(text("DELETE FROM users WHERE id = ANY(:ids)"), {"ids": shells})
 
 
 def _delete_audit_log(conn: Connection, cutoff: datetime) -> int:
@@ -48,9 +88,36 @@ def _clear_handoff_text(conn: Connection, cutoff: datetime) -> int:
 
 
 def _delete_handoff_metadata(conn: Connection, cutoff: datetime) -> int:
-    return conn.execute(
+    deleted = conn.execute(
         text("DELETE FROM handoffs WHERE status = 'closed' AND closed_at < :c"), {"c": cutoff}
     ).rowcount
+    _drop_empty_deleted_accounts(conn)
+    return deleted
+
+
+def _delete_chat_messages(conn: Connection, cutoff: datetime) -> int:
+    return conn.execute(
+        text("DELETE FROM chat_messages WHERE created_at < :c"), {"c": cutoff}
+    ).rowcount
+
+
+def _delete_memory_facts(conn: Connection, cutoff: datetime) -> int:
+    # keep_days is NULL by default (the run skips this purger): facts live until the patient
+    # deletes them. An operator who sets a number gets age-based deletion.
+    return conn.execute(
+        text("DELETE FROM memory_facts WHERE created_at < :c"), {"c": cutoff}
+    ).rowcount
+
+
+def _delete_operational_records(conn: Connection, cutoff: datetime) -> int:
+    # Outage records and the anonymous urgent counters hold no message text or identity.
+    outages = conn.execute(
+        text("DELETE FROM outage_records WHERE started_at < :c"), {"c": cutoff}
+    ).rowcount
+    counters = conn.execute(
+        text("DELETE FROM anonymous_urgent_counts WHERE day < :d"), {"d": cutoff.date()}
+    ).rowcount
+    return outages + counters
 
 
 def _delete_expired_pending_actions(conn: Connection, cutoff: datetime) -> int:
@@ -76,6 +143,9 @@ def _delete_otp_logs(conn: Connection, cutoff: datetime) -> int:
 
 
 PURGERS: dict[str, Purger] = {
+    "chat_transcript": _delete_chat_messages,
+    "memory_fact": _delete_memory_facts,
+    "operational_record": _delete_operational_records,
     "appointment_record": _delete_appointments,
     "audit_log": _delete_audit_log,
     "handoff_text": _clear_handoff_text,

@@ -562,6 +562,7 @@ def close_silent_handoffs(engine: Engine, now: datetime, silent_hours: int = 24)
             conn.execute(
                 text(
                     "SELECT id FROM handoffs WHERE status <> 'closed' "
+                    "AND reason_code <> 'deletion_requested' "
                     "AND (priority <> 'urgent' OR urgent_acknowledged_at IS NOT NULL) "
                     "AND last_patient_activity_at <= :cutoff ORDER BY id FOR UPDATE"
                 ),
@@ -581,7 +582,28 @@ def close_silent_handoffs(engine: Engine, now: datetime, silent_hours: int = 24)
                 at=now,
                 after={"outcome": "auto_closed"},
             )
+        ids += _close_finished_deletion_tickets(conn, now)
     return len(ids)
+
+
+def _close_finished_deletion_tickets(conn: Connection, now: datetime) -> list[int]:
+    """A deletion placeholder stays until its appointment is over or no longer confirmed."""
+    ids = (
+        conn.execute(
+            text(
+                "SELECT h.id FROM handoffs h LEFT JOIN appointments a ON a.id = h.appointment_id "
+                "WHERE h.status <> 'closed' AND h.reason_code = 'deletion_requested' "
+                "AND (a.id IS NULL OR a.status <> 'confirmed' OR a.start_at <= :now) "
+                "ORDER BY h.id FOR UPDATE OF h"
+            ),
+            {"now": now},
+        )
+        .scalars()
+        .all()
+    )
+    for handoff_id in ids:
+        _close(conn, handoff_id, now, "appointment_over")
+    return list(ids)
 
 
 def emergency_card(branch: Any) -> dict[str, Any]:
@@ -711,9 +733,14 @@ def _send_alert(sms: SmsProvider, branch: Any) -> str:
     return "sent"
 
 
+DELETION_PLACEHOLDER = "Deletion requested, handle manually"
+
+
 def _staff_handoff_view(row: Any) -> dict[str, Any]:
     return {
         **_handoff_view(row),
+        "appointment_id": row.appointment_id,
+        "placeholder": DELETION_PLACEHOLDER if row.reason_code == "deletion_requested" else None,
         "urgent_acknowledged": row.urgent_acknowledged_at is not None,
         "urgent_acknowledged_at": (
             None if row.urgent_acknowledged_at is None else utc_iso(row.urgent_acknowledged_at)
