@@ -232,7 +232,7 @@ task state, and `ui` and `pending_action` are filled in by the server, never by 
 ## Recorded result
 
 **Status: PROVISIONAL (Groq free tier, `openai/gpt-oss-120b`, not the production model). Routing
-and 3 paired turns were run on 2026-12-03; the 2 failed conversations were re-run on 2026-12-04
+and 8 paired turns (4 completed, 4 failed) were run on 2026-12-03; the 2 failed conversations were re-run on 2026-12-04
 from the merged connection-retry fix. NFR-04 is NOT settled.** Re-run on the production model before
 the FAQ and Cancellation slices (#44, #46) start; both stay blocked until a non-provisional run on
 the production model is recorded. Run on the Groq free tier because no Anthropic key was
@@ -294,7 +294,7 @@ diagnostic replayed scenario 1 turns 0 and 1, one request at a time (about 8,000
 1 turn 1 fails with **HTTP 400, error type `invalid_request_error`, code `tool_use_failed`**, in
 both designs, after 1 attempt (a 400 is not retried). That is Groq rejecting the model's own
 generated tool call, not a dropped connection and not a request our code built wrongly. It
-failed in the re-run and again in the diagnostic, so it repeats rather than being a one-off. The
+failed in the re-run and again in the diagnostic, so it repeats rather than being a one-off. This is a finding about the stand-in model: `gpt-oss-120b` on Groq produced malformed tool calls in scenario 1 in both designs. It is not a defect in our adapter, and no retry for `tool_use_failed` was added (plan decision D55 makes tool-call reliability a check for the production model). The
 connection-retry fix (#94) did not change it, and the re-run's 0 retries mean no connection error
 occurred. The earlier diagnostic also saw one `APIConnectionError` (no status) in about 19 calls;
 that is what the fix retries. Run 1's scenario 1 turn 1 failure is most likely this same

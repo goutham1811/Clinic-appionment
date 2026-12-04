@@ -454,6 +454,7 @@ Handoff is one backend function (`create_handoff`), one staff inbox and one set 
   - Added latency from the orchestrator hop at most 1.5 s at p50 and 3 s at p95.
   - Tokens per turn at most 1.8 times a single-agent baseline.
   - Missing any threshold means folding FAQ and Cancellation into the orchestrator.
+  - The re-run on the production model also records the tool-call failure rate (D55); the model must have reliable tool calling.
 - The eval sweep tests smaller models for the orchestrator and FAQ Agent.
 
 ---
@@ -865,7 +866,7 @@ A compressed path to a working pilot, treated as an optimistic stretch goal, not
 
 ---
 
-## 17. Decision log (v3 to v5, with amendments 39 to 54)
+## 17. Decision log (v3 to v5, with amendments 39 to 55)
 
 Each entry lists the decision and the sections it changed.
 
@@ -925,12 +926,13 @@ Each entry lists the decision and the sections it changed.
 | 52 | Urgent with an open handoff: one ticket per patient escalated in place, one alert per escalation to the branch emergency contact regardless of desk hours, no auto-close before acknowledgement, trigger message visible to staff | 8.6 |
 | 53 | Anonymous urgent: all branch contacts if none selected; content-free counter; no OTP offer in the urgent card | 8.6, 13 |
 | 54 | Retention classes added: handoff thread and summary 90 days from close, ticket metadata 3 years, OTP logs 30 days, operational records 3 years, expired pending actions purged within 24 hours | 6 (`retention`), 12 |
+| 55 | The production model must have reliable tool calling, because every flow depends on well-formed tool calls. A tool-call failure rate is one of the checks in the re-run on the production model, next to the section 8.8 spike thresholds. Found in the Groq stand-in spike, where `gpt-oss-120b` produced malformed tool calls (HTTP 400 `tool_use_failed`) in one conversation in both designs | 8.2, 8.8, 14 (Phase 3 spike) |
 
 ---
 
 ## Appendix A: Test cases
 
-Source: this plan (draft v5 with amendments 39 to 54). Every test cites the plan section or decision it checks. The same list is also kept as a standalone file, `test-cases.md`; keep only one copy as the source of truth.
+Source: this plan (draft v5 with amendments 39 to 55). Every test cites the plan section or decision it checks. The same list is also kept as a standalone file, `test-cases.md`; keep only one copy as the source of truth.
 
 The gaps found while writing the first version are resolved by decisions D39 to D46, refined by D47 to D54 (section A.9, now recorded in section 17), and the tests are aligned with the plan, including the waitlist and the full reports that the 4-week fast track defers.
 
