@@ -52,10 +52,22 @@ PROFILES = [
 # Local start times offered on every date; the real backend computes them from shifts.
 SLOT_TIMES = [time(9, 0), time(9, 30), time(10, 15), time(11, 0), time(14, 30), time(15, 15),
               time(16, 0), time(18, 30)]  # fmt: skip
+# Only General Medicine has an overnight shift (22:00 to 06:00); every other specialty is day
+# shift. The overnight times that fall after midnight belong to the shift that began the evening
+# before, and their label states the full date (plan section 6, D1).
+OVERNIGHT_SPECIALTIES = {"general-medicine"}
+NIGHT_TIMES = [
+    (time(22, 30), 0),
+    (time(23, 30), 0),
+    (time(0, 30), 1),
+    (time(2, 0), 1),
+    (time(4, 30), 1),
+]  # fmt: skip: (local time, days after the shift's date)
 TIME_OF_DAY = {
-    "morning": lambda t: t.hour < 12,
+    "morning": lambda t: 6 <= t.hour < 12,
     "afternoon": lambda t: 12 <= t.hour < 17,
-    "evening": lambda t: t.hour >= 17,
+    "evening": lambda t: 17 <= t.hour < 22,
+    "night": lambda t: t.hour >= 22 or t.hour < 6,
 }
 
 
@@ -93,6 +105,7 @@ class _Appointment:
     branch_id: str
     start_utc: datetime
     status: str = "confirmed"
+    profile_id: str | None = None
 
 
 @dataclass
@@ -119,8 +132,17 @@ def local_label(start_utc: datetime) -> str:
 
 
 class StubBackend:
-    def __init__(self, clock: Clock):
+    def __init__(self, clock: Clock, *, waitlist_enabled: bool = True):
         self._clock = clock
+        # The full plan has a waitlist; the 4-week fast track defers it (plan 14.1).
+        self.waitlist_enabled = waitlist_enabled
+        self.waitlist: list[dict[str, str]] = []
+        self.sms_consent: set[str] = {"account-a", "account-b"}
+        # The fake SMS provider: a template and IDs only, never a phone number or message text.
+        self.sms_outbox: list[dict[str, str]] = []
+        self._preferences: dict[str, dict[str, str]] = {}
+        self._expired: dict[str, _Hold] = {}  # kept so "Hold again" can recheck the same time
+        self._full: set[tuple[str, str, str]] = set()  # (branch, service, ISO date) fully booked
         self._slots: dict[str, _Slot] = {}
         self._holds: dict[str, _Hold] = {}
         self._requests: dict[str, _Request] = {}
@@ -247,27 +269,88 @@ class StubBackend:
             raise BackendError("invalid_date_range")
         keep = TIME_OF_DAY.get(time_of_day or "", lambda t: True)
         now = self.now()
+        covered = any(keep(at) for at, _ in self._shift_times(slug))
         slots = []
         day = first
-        while day <= last and len(slots) < MAX_SLOTS:
-            for at in SLOT_TIMES:
-                start = datetime.combine(day, at, tzinfo=BRANCH_TZ).astimezone(UTC)
-                if start <= now or not keep(at) or len(slots) >= MAX_SLOTS:
-                    continue
-                token = self._next("slot")
-                self._slots[token] = _Slot(
-                    session.session_id,
-                    branch_id,
-                    service_id,
-                    doctor_id,
-                    start,
-                    now + SLOT_TOKEN_TTL,
-                )
-                slots.append(
-                    {"slot_token": token, "doctor_id": doctor_id, "local_label": local_label(start)}
-                )
+        while day <= last and len(slots) < MAX_SLOTS and covered:
+            if (branch_id, service_id, day.isoformat()) not in self._full:
+                for start in self._starts(slug, day):
+                    local = start.astimezone(BRANCH_TZ).time()
+                    if start <= now or not keep(local) or len(slots) >= MAX_SLOTS:
+                        continue
+                    if self._taken(doctor_id, start):
+                        continue
+                    token = self._next("slot")
+                    self._slots[token] = _Slot(
+                        session.session_id,
+                        branch_id,
+                        service_id,
+                        doctor_id,
+                        start,
+                        now + SLOT_TOKEN_TTL,
+                    )
+                    slots.append(
+                        {
+                            "slot_token": token,
+                            "doctor_id": doctor_id,
+                            "local_label": local_label(start),
+                        }
+                    )
             day += timedelta(days=1)
-        return {"slots": slots}
+        if slots:
+            return {"slots": slots}
+        return self._nothing_found(slug, covered)
+
+    def mark_fully_booked(self, branch_id: str, service_id: str, day: str) -> None:
+        """A test hook: every time that day at that branch and service is taken."""
+        self._full.add((branch_id, service_id, day))
+
+    def set_preference(self, account_id: str, key: str, value: str) -> None:
+        """Host-side memory write (plan 8.7): one server step, never a specialist."""
+        self._preferences.setdefault(account_id, {})[key] = value
+
+    def preferences(self, session: Session) -> dict[str, str]:
+        return dict(self._preferences.get(session.account_id, {})) if session.authenticated else {}
+
+    def _nothing_found(self, slug: str, covered: bool) -> dict[str, Any]:
+        """Server-authored reasons and the next steps on offer (plan 8.3). The agent relays them."""
+        if not covered:
+            name = next(s[1] for s in SPECIALTIES if s[0] == slug)
+            return {
+                "slots": [],
+                "reason": "no_cover_at_hour",
+                "message": f"{name} has no doctors at that hour.",
+                "offers": ["other_times", "handoff"],
+            }
+        offers = ["waitlist", "other_days"] if self.waitlist_enabled else ["other_days", "handoff"]
+        return {
+            "slots": [],
+            "reason": "none_available",
+            "message": "There are no open times in that window.",
+            "offers": offers,
+        }
+
+    @staticmethod
+    def _shift_times(slug: str) -> list[tuple[time, int]]:
+        day = [(at, 0) for at in SLOT_TIMES]
+        return day + NIGHT_TIMES if slug in OVERNIGHT_SPECIALTIES else day
+
+    def _starts(self, slug: str, day: date) -> list[datetime]:
+        starts = [
+            datetime.combine(day + timedelta(days=extra), at, tzinfo=BRANCH_TZ).astimezone(UTC)
+            for at, extra in self._shift_times(slug)
+        ]
+        return sorted(starts)
+
+    def _taken(self, doctor_id: str, start: datetime) -> bool:
+        """A time with a live hold or a confirmed appointment for that doctor."""
+        return any(
+            h.slot.doctor_id == doctor_id and h.slot.start_utc == start
+            for h in self._holds.values()
+        ) or any(
+            a.doctor_id == doctor_id and a.start_utc == start and a.status == "confirmed"
+            for a in self._appointments.values()
+        )
 
     # ----------------------------------------------------------------- writes
 
@@ -279,8 +362,7 @@ class StubBackend:
         self._expire_holds()
         if self._pending_for(session.account_id):
             raise BackendError("pending_action_exists")
-        if any(h.slot.doctor_id == slot.doctor_id and h.slot.start_utc == slot.start_utc
-               for h in self._holds.values()):  # fmt: skip
+        if self._taken(slot.doctor_id, slot.start_utc):
             raise BackendError("slot_taken")
         hold_id = self._next("hold")
         self._holds[hold_id] = _Hold(session.account_id, slot, profile_id, self.now() + HOLD_TTL)
@@ -298,6 +380,25 @@ class StubBackend:
             raise BackendError("unknown_hold")
         del self._holds[hold_id]
         return {"hold_id": hold_id, "status": "released"}
+
+    def join_waitlist(
+        self, session: Session, branch_id: str, service_id: str, date_from: str, date_to: str
+    ):
+        self._require_verified(session)
+        if not self.waitlist_enabled:
+            raise BackendError("waitlist_not_available")
+        if branch_id not in BRANCHES:
+            raise BackendError("unknown_branch")
+        self._service(service_id)
+        entry = {
+            "account_id": session.account_id,
+            "branch_id": branch_id,
+            "service_id": service_id,
+            "date_from": date_from,
+            "date_to": date_to,
+        }
+        self.waitlist.append(entry)
+        return {"waitlist_id": self._next("wait"), "status": "waiting"}
 
     def request_cancel(self, session: Session, appointment_id: str):
         self._require_verified(session)
@@ -323,18 +424,76 @@ class StubBackend:
 
     # ------------------------- host-only: the Confirm button's side, never an agent tool
 
-    def confirm_booking(self, session: Session, hold_id: str) -> dict[str, str]:
+    def confirm_booking(self, session: Session, hold_id: str) -> dict[str, Any]:
+        """Apply the booking. An expired hold never rebooks: the patient gets a message (D11)."""
         self._expire_holds()
         hold = self._holds.get(hold_id)
-        if hold is None or hold.account_id != session.account_id:
+        if hold is None:
+            lapsed = self._expired.get(hold_id)
+            if lapsed is None or lapsed.account_id != session.account_id:
+                raise BackendError("unknown_hold")
+            return {
+                "status": "expired",
+                "message": (
+                    f"Your hold on {self._describe(lapsed.slot)['doctor_name']} for "
+                    f"{local_label(lapsed.slot.start_utc)} has expired, so nothing was booked."
+                ),
+                "actions": ["hold_again"],
+                "hold_id": hold_id,
+            }
+        if hold.account_id != session.account_id:
             raise BackendError("unknown_hold")
         del self._holds[hold_id]
         slot = hold.slot
         appointment_id = self._next("appt")
         self._appointments[appointment_id] = _Appointment(
-            hold.account_id, slot.doctor_id, slot.service_id, slot.branch_id, slot.start_utc
+            hold.account_id,
+            slot.doctor_id,
+            slot.service_id,
+            slot.branch_id,
+            slot.start_utc,
+            profile_id=hold.profile_id,
         )
-        return {"appointment_id": appointment_id, "status": "confirmed"}
+        if hold.account_id in self.sms_consent:
+            self.sms_outbox.append(
+                {
+                    "account_id": hold.account_id,
+                    "template": "booking_confirmed",
+                    "appointment_id": appointment_id,
+                }
+            )
+        return {
+            "appointment_id": appointment_id,
+            "status": "confirmed",
+            "doctor_name": self._doctor(slot.doctor_id)["name"],
+            "local_label": local_label(slot.start_utc),
+        }
+
+    def hold_again(self, session: Session, hold_id: str) -> dict[str, Any]:
+        """The "Hold again" button: the same time if it is still open, never a different one.
+
+        Lock order in the real backend: account, then doctor, then the pending row.
+        """
+        self._expire_holds()
+        lapsed = self._expired.get(hold_id)
+        if lapsed is None or lapsed.account_id != session.account_id:
+            raise BackendError("unknown_hold")
+        if self._pending_for(session.account_id):
+            raise BackendError("pending_action_exists")
+        slot = lapsed.slot
+        if slot.start_utc <= self.now() or self._taken(slot.doctor_id, slot.start_utc):
+            return {
+                "status": "slot_taken",
+                "message": (
+                    f"Sorry, {local_label(slot.start_utc)} with "
+                    f"{self._doctor(slot.doctor_id)['name']} has been taken."
+                ),
+            }
+        del self._expired[hold_id]
+        new_id = self._next("hold")
+        self._holds[new_id] = _Hold(session.account_id, slot, lapsed.profile_id,
+                                    self.now() + HOLD_TTL)  # fmt: skip
+        return {"hold_id": new_id, "status": "held"}
 
     # ------------------------------------------- server-side state the runtime may read
 
@@ -345,6 +504,9 @@ class StubBackend:
 
     def open_handoff(self, session: Session) -> str | None:
         return self._handoffs.get(session.account_id) if session.authenticated else None
+
+    def appointment_profile(self, appointment_id: str) -> str | None:
+        return self._appointments[appointment_id].profile_id
 
     def appointments_of(self, account_id: str) -> dict[str, str]:
         return {i: a.status for i, a in self._appointments.items() if a.account_id == account_id}
@@ -432,7 +594,7 @@ class StubBackend:
     def _expire_holds(self) -> None:
         now = self.now()
         for hold_id in [h for h, hold in self._holds.items() if hold.expires_at <= now]:
-            del self._holds[hold_id]
+            self._expired[hold_id] = self._holds.pop(hold_id)
 
     @staticmethod
     def _service(service_id: str) -> dict[str, Any]:

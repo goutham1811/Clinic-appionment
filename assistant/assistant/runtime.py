@@ -8,6 +8,7 @@ what the executor saw, not from what a model says.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,6 +29,14 @@ from .tools import SUBMIT_RESULT, tools_for
 
 SPECIALISTS = ("booking", "reschedule", "cancellation", "faq")
 WRITE_SPECIALISTS = frozenset({"booking", "reschedule", "cancellation"})
+PENDING_REPLY = (
+    "That time is held for you, but it is not booked yet. "
+    "Check the details and press Confirm to book it."
+)
+_NEGATED = re.compile(
+    r"\b(?:not|never|\w+n't)\s+(?:yet\s+)?(?:been\s+)?(?:booked|confirmed|scheduled)\b", re.I
+)
+_CLAIM = re.compile(r"\b(?:booked|confirmed|scheduled)\b|\ball set\b", re.I)
 FALLBACK_REPLY = (
     "Sorry, I could not finish that. Please try again, or call the branch and we will help."
 )
@@ -126,13 +135,20 @@ def orchestrator_context(session: Session, message: str, now_label: str) -> str:
     )
 
 
-def specialist_context(brief: Brief, state: TaskState, message: str, now_label: str) -> str:
+def specialist_context(
+    brief: Brief,
+    state: TaskState,
+    message: str,
+    now_label: str,
+    preferences: dict[str, str] | None = None,
+) -> str:
     entities = {**state.entities, **brief.entities.model_dump(exclude_none=True)}
     offered = "; ".join(f"{i}. {s['slot_token']} ({s['label']})" for i, s in enumerate(
         state.offered_slots, start=1)) or "none"  # fmt: skip
     return (
         f"<brief agent={brief.agent!r} intent={brief.intent!r}>"
         f"{json.dumps(entities, sort_keys=True)}</brief>\n"
+        f"<saved_preferences>{json.dumps(preferences or {}, sort_keys=True)}</saved_preferences>\n"
         f"<task_state>offered_times: {offered}; hold_id: {state.hold_id or 'none'};"
         f" last_question: {state.last_question or 'none'}</task_state>\n"
         f"<today>{now_label}</today>\n"
@@ -246,7 +262,9 @@ def run_turn(
             blocked = _pending_block(backend, sess, run_sink)
             if blocked:
                 return blocked
-        result = run_specialist(record, executor, sess, brief, message, now_label, run_sink, config)
+        result = run_specialist(
+            record, executor, sess, brief, message, now_label, run_sink, config, backend
+        )
         _update_task_state(sess.task_state, brief, result, run_sink)
         if result.status == "error":
             sess.task_state.consecutive_errors += 1
@@ -270,6 +288,8 @@ def run_turn(
         messages.append({"role": "assistant", "content": reply.raw_content})
         if not reply.tool_uses:
             reply_text = reply.text or FALLBACK_REPLY
+            if _booking_pending(backend, session) and claims_booked(reply_text):
+                reply_text = PENDING_REPLY  # gate: never say booked before the backend confirms
             break
         results = []
         for use in reply.tool_uses:
@@ -288,6 +308,16 @@ def run_turn(
         calls=calls,
         delegations=delegations,
     )
+
+
+def claims_booked(text: str) -> bool:
+    """A reply that says a booking is done. "Not booked yet" and "until you confirm" are fine."""
+    return bool(_CLAIM.search(_NEGATED.sub("", text)))
+
+
+def _booking_pending(backend: Any, session: Session) -> bool:
+    pending = backend.pending_action(session) if session.authenticated else None
+    return bool(pending and pending["type"] == "booking")
 
 
 def _pending_block(backend: Any, session: Session, sink: RunSink) -> dict[str, Any] | None:
@@ -344,20 +374,33 @@ def run_specialist(
     now_label: str,
     sink: RunSink,
     config: Config,
+    backend: Any,
 ) -> AgentResult:
     if brief.agent != BOOKING:
         # Only the Booking Agent exists in the spike; the others return a canned result.
         return AgentResult(status="done", facts=[f"stub: the {brief.agent} agent is not built yet"])
+
+    preferences = backend.preferences(session)
+    asked = _ask_branch(backend, session, brief, preferences)
+    if asked is not None:
+        return asked  # plan 9.2: which branch, when not clear or saved; no model call needed
 
     ui_from = len(sink.ui)
     pending_before = sink.pending_action
     messages: list[dict[str, Any]] = [
         {
             "role": "user",
-            "content": specialist_context(brief, session.task_state, message, now_label),
+            "content": specialist_context(
+                brief, session.task_state, message, now_label, preferences
+            ),
         }
     ]
-    tools = [*tools_for(BOOKING), SUBMIT_RESULT]
+    tools = [
+        tool
+        for tool in tools_for(BOOKING)
+        if tool["name"] != "join_waitlist" or backend.waitlist_enabled
+    ]
+    tools.append(SUBMIT_RESULT)
     nudged = False
     spent = 0.0
     for _ in range(config.max_specialist_rounds):
@@ -399,6 +442,24 @@ def run_specialist(
             results.append(tool_result_block(use.id, outcome))
         messages.append({"role": "user", "content": results})
     return error_result("the agent ran out of tool rounds")
+
+
+def _ask_branch(
+    backend: Any, session: Session, brief: Brief, preferences: dict[str, str]
+) -> AgentResult | None:
+    known = (
+        brief.entities.branch
+        or session.task_state.entities.get("branch")
+        or preferences.get("preferred_branch")
+    )
+    if known:
+        return None
+    names = " or ".join(b["name"] for b in backend.list_branches(session)["branches"])
+    return AgentResult(
+        status="needs_input",
+        facts=["The branch is not stated and not saved."],
+        question=f"Which branch would you like: {names}?",
+    )
 
 
 def _new_pending(sink: RunSink, before: dict[str, str] | None) -> PendingAction | None:

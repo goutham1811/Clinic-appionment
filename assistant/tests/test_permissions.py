@@ -93,4 +93,4 @@ def test_each_agent_is_only_shown_its_own_tools():
 
     orchestrator, booking = model.requests[0], model.requests[1]
     assert tool_names(orchestrator) == {"delegate", "create_handoff"}
-    assert tool_names(booking) == (ALLOWLISTS["booking"] - {"join_waitlist"}) | {"submit_result"}
+    assert tool_names(booking) == ALLOWLISTS["booking"] | {"submit_result"}

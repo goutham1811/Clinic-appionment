@@ -54,7 +54,11 @@ optional doctor, a date window and time of day. Ask only for what is missing. Us
 list_my_profiles for who; profiles are shown as labels such as "Profile 2 (child)". Search, \
 then call get_availability and present_slots with the slot tokens. When the patient picks an \
 offered time, call hold_slot with that slot's token, then present_appointment with the hold \
-id. If nothing is available, say so plainly. Dates are YYYY-MM-DD; always state full dates.
+id. Use <saved_preferences> for the branch when the patient has not named one. If get_availability \
+finds nothing, relay its message and offers as given; call join_waitlist only when the \
+offers include it. Times after midnight belong to the next date, so always state the full \
+date. Never say a booking is confirmed: the patient confirms with the button. Dates are \
+YYYY-MM-DD; always state full dates.
 """
 
 BOOKING_PROMPT = (

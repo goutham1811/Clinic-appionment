@@ -100,6 +100,6 @@ def test_prm_11_every_allowed_call_passes_and_every_other_call_is_rejected(agent
 
 def test_prm_11_unimplemented_tools_are_not_available_not_rejected():
     _, backend, session = make_world()
-    outcome = ToolExecutor(backend).call("booking", session, "join_waitlist", {}, RunSink())
+    outcome = ToolExecutor(backend).call("faq", session, "present_service", {}, RunSink())
     assert outcome == {"error": "tool_not_available"}
-    assert "join_waitlist" not in BACKEND_TOOLS
+    assert "present_service" not in BACKEND_TOOLS
