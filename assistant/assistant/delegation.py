@@ -11,13 +11,31 @@ filled in by the server, never taken from the model.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+)
 
 Agent = Literal["booking", "reschedule", "cancellation", "faq"]
-Short = Annotated[str, StringConstraints(max_length=80)]
-Sentence = Annotated[str, StringConstraints(max_length=240)]
+
+
+def _capped(limit: int):
+    """Free text over its limit is cut to the limit (plan 8.5 gate 15); a non-string still fails."""
+
+    def cap(value: Any) -> Any:
+        return value[:limit] if isinstance(value, str) else value
+
+    return BeforeValidator(cap)
+
+
+Short = Annotated[str, _capped(80), StringConstraints(max_length=80)]
+Sentence = Annotated[str, _capped(240), StringConstraints(max_length=240)]
 
 
 class Entities(BaseModel):

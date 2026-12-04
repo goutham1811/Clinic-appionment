@@ -21,12 +21,13 @@ from .delegation import (
     parse_submitted,
 )
 from .executor import Rejection, RunSink, ToolExecutor
-from .model import Model, ModelReply, ModelRequest, Usage
+from .model import Model, ModelCallFailed, ModelReply, ModelRequest, RunLimitReached, Usage
 from .prompts import BOOKING_PROMPT, ORCHESTRATOR_PROMPT
 from .stub_backend import local_label
 from .tools import SUBMIT_RESULT, tools_for
 
 SPECIALISTS = ("booking", "reschedule", "cancellation", "faq")
+WRITE_SPECIALISTS = frozenset({"booking", "reschedule", "cancellation"})
 FALLBACK_REPLY = (
     "Sorry, I could not finish that. Please try again, or call the branch and we will help."
 )
@@ -38,6 +39,9 @@ class Config:
     max_specialist_rounds: int = 8
     max_delegations: int = 3  # plan 4.4: at most 3 delegations per patient message
     max_tokens: int = 1024
+    specialist_time_budget_s: float = 30.0  # plan 8.5 gate 9: summed model time per specialist run
+    timeouts_are_errors: bool = False  # a timed-out specialist becomes an error result (gate 9)
+    disabled_agents: frozenset[str] = frozenset()  # plan 13: per-agent kill switch
 
 
 @dataclass
@@ -49,6 +53,7 @@ class TaskState:
     offered_slots: list[dict[str, str]] = field(default_factory=list)
     hold_id: str | None = None
     last_question: str | None = None
+    consecutive_errors: int = 0  # specialist failures in a row; two means a handoff (plan 8.6)
 
 
 @dataclass
@@ -228,10 +233,27 @@ def run_turn(
             brief = Brief.model_validate(args)
         except ValueError:
             return {"error": "invalid_brief"}
+        if brief.agent in config.disabled_agents:
+            return {
+                "error": "agent_unavailable",
+                "offer": "handoff_or_clinic_phone",
+            }
         if not executor.may_use_agent(brief.agent, sess):
-            return executor.reject(brief.agent, "delegate", "unauthenticated")
+            return executor.reject(brief.agent, "delegate", "unauthenticated", sess)
+        if sess.authenticated and backend.open_handoff(sess):
+            return {"error": "handoff_open"}  # the message goes to staff (gate 18)
+        if brief.agent in WRITE_SPECIALISTS:
+            blocked = _pending_block(backend, sess, run_sink)
+            if blocked:
+                return blocked
         result = run_specialist(record, executor, sess, brief, message, now_label, run_sink, config)
         _update_task_state(sess.task_state, brief, result, run_sink)
+        if result.status == "error":
+            sess.task_state.consecutive_errors += 1
+            if sess.task_state.consecutive_errors >= 2:
+                return _handoff_after_failures(executor, sess, run_sink)
+        else:
+            sess.task_state.consecutive_errors = 0
         return {"result": specialist_payload(result)}
 
     executor.register("delegate", delegate)
@@ -266,6 +288,36 @@ def run_turn(
         calls=calls,
         delegations=delegations,
     )
+
+
+def _pending_block(backend: Any, session: Session, sink: RunSink) -> dict[str, Any] | None:
+    """Gate 17: one pending action. Show it again and ask to confirm or discard first."""
+    pending = backend.pending_action(session) if session.authenticated else None
+    if pending is None:
+        return None
+    if pending["type"] == "booking":
+        described = backend.describe_hold(session, pending["id"])
+        if described is not None:
+            sink.ui.append({"type": "appointment", "actions": ["confirm", "discard"], **described})
+    return {"error": "pending_action_open", "pending_type": pending["type"]}
+
+
+def _handoff_after_failures(
+    executor: ToolExecutor, session: Session, sink: RunSink
+) -> dict[str, Any]:
+    """Gate/plan 8.6: a specialist that errors twice in a row hands the patient to staff."""
+    outcome = executor.call(
+        ORCHESTRATOR,
+        session,
+        "create_handoff",
+        {
+            "reason_code": "specialist_failed",
+            "summary": "The assistant could not complete the task.",
+        },
+        sink,
+    )
+    session.task_state.consecutive_errors = 0
+    return {"error": "specialist_failed_twice", "handoff": outcome}
 
 
 def specialist_payload(result: AgentResult) -> str:
@@ -307,8 +359,21 @@ def run_specialist(
     ]
     tools = [*tools_for(BOOKING), SUBMIT_RESULT]
     nudged = False
+    spent = 0.0
     for _ in range(config.max_specialist_rounds):
-        reply = record(ModelRequest(BOOKING, BOOKING_PROMPT, tools, messages, config.max_tokens))
+        if spent > config.specialist_time_budget_s:
+            return error_result("the agent ran out of time")
+        try:
+            reply = record(
+                ModelRequest(BOOKING, BOOKING_PROMPT, tools, messages, config.max_tokens)
+            )
+        except RunLimitReached:
+            raise
+        except ModelCallFailed as failure:
+            if failure.timed_out and config.timeouts_are_errors:
+                return error_result("the agent timed out")
+            raise
+        spent += reply.latency_s
         messages.append({"role": "assistant", "content": reply.raw_content})
         if not reply.tool_uses:
             if nudged:

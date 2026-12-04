@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 BRANCH_TZ = ZoneInfo("Asia/Kolkata")
 SLOT_TOKEN_TTL = timedelta(minutes=10)
 HOLD_TTL = timedelta(minutes=5)
+REQUEST_TTL = timedelta(minutes=10)
 MAX_SLOTS = 6
 MAX_RANGE_DAYS = 7
 BRANCH_PHONE = "+91 00000 00001"  # a placeholder, as in the seed data
@@ -84,6 +85,33 @@ class _Hold:
     expires_at: datetime
 
 
+@dataclass
+class _Appointment:
+    account_id: str
+    doctor_id: str
+    service_id: str
+    branch_id: str
+    start_utc: datetime
+    status: str = "confirmed"
+
+
+@dataclass
+class _Request:
+    """A staged cancellation or reschedule, waiting for the patient's Confirm button."""
+
+    account_id: str
+    kind: str  # "cancellation" or "reschedule"
+    appointment_id: str
+    new_slot: _Slot | None
+    expires_at: datetime
+
+
+POLICIES = {
+    "cancellation": "Cancellation is free. An appointment that has started cannot be cancelled.",
+    "reschedule": "An appointment can be moved up to 2 times, at least 2 hours before it starts.",
+}
+
+
 def local_label(start_utc: datetime) -> str:
     """Full date, weekday and branch timezone: the overnight shift crosses midnight."""
     local = start_utc.astimezone(BRANCH_TZ)
@@ -95,8 +123,20 @@ class StubBackend:
         self._clock = clock
         self._slots: dict[str, _Slot] = {}
         self._holds: dict[str, _Hold] = {}
+        self._requests: dict[str, _Request] = {}
+        self._appointments: dict[str, _Appointment] = {}
+        self._listed: dict[str, set[str]] = {}  # session id -> appointment ids it was shown
         self._handoffs: dict[str, str] = {}
         self._counters: dict[str, int] = {}
+        # Invented seed data: two appointments for account-a, one for account-b.
+        start = self._clock.now() + timedelta(days=3)
+        for account, slug, branch in [("account-a", "cardiology", "branch-1"),
+                                      ("account-a", "dentistry", "branch-2"),
+                                      ("account-b", "cardiology", "branch-1")]:  # fmt: skip
+            self._appointments[self._next("appt")] = _Appointment(
+                account, self._doctor_id(branch, slug), f"svc-{slug}", branch, start
+            )
+            start += timedelta(days=1)
 
     def now(self) -> datetime:
         return self._clock.now()
@@ -152,6 +192,31 @@ class StubBackend:
 
     def get_doctor(self, session: Session, doctor_id: str):
         return self._doctor(doctor_id)
+
+    def get_policy(self, session: Session, key: str):
+        if key not in POLICIES:
+            raise BackendError("unknown_policy")
+        return {"key": key, "text": POLICIES[key]}
+
+    def get_branch_info(self, session: Session, branch_id: str):
+        if branch_id not in BRANCHES:
+            raise BackendError("unknown_branch")
+        return {"branch_id": branch_id, "name": BRANCHES[branch_id], "phone": BRANCH_PHONE}
+
+    def get_my_appointments(self, session: Session, status: str | None = None):
+        self._require_verified(session)
+        mine = {
+            appointment_id: a
+            for appointment_id, a in self._appointments.items()
+            if a.account_id == session.account_id and (status is None or a.status == status)
+        }
+        # Gate 2: only IDs listed here, in this session, can be staged by a write.
+        self._listed.setdefault(session.session_id, set()).update(mine)
+        return {"appointments": [self._appointment_view(i, a) for i, a in mine.items()]}
+
+    def get_appointment(self, session: Session, appointment_id: str):
+        self._require_verified(session)
+        return self._appointment_view(appointment_id, self._owned(session, appointment_id))
 
     def list_my_profiles(self, session: Session):
         self._require_verified(session)
@@ -212,7 +277,7 @@ class StubBackend:
         if profile_id not in {p["profile_id"] for p in PROFILES}:
             raise BackendError("unknown_profile")
         self._expire_holds()
-        if any(h.account_id == session.account_id for h in self._holds.values()):
+        if self._pending_for(session.account_id):
             raise BackendError("pending_action_exists")
         if any(h.slot.doctor_id == slot.doctor_id and h.slot.start_utc == slot.start_utc
                for h in self._holds.values()):  # fmt: skip
@@ -234,6 +299,20 @@ class StubBackend:
         del self._holds[hold_id]
         return {"hold_id": hold_id, "status": "released"}
 
+    def request_cancel(self, session: Session, appointment_id: str):
+        self._require_verified(session)
+        self._require_listed(session, appointment_id)
+        self._owned(session, appointment_id)
+        return self._stage(session, "cancellation", appointment_id, None)
+
+    def request_reschedule(self, session: Session, appointment_id: str, slot_token: str):
+        self._require_verified(session)
+        self._require_listed(session, appointment_id)
+        self._owned(session, appointment_id)
+        return self._stage(
+            session, "reschedule", appointment_id, self._slot_for(session, slot_token)
+        )
+
     def create_handoff(
         self, session: Session, reason_code: str, summary: str, priority: str | None = None
     ):
@@ -241,6 +320,34 @@ class StubBackend:
             return {"status": "anonymous", "branch_phone": BRANCH_PHONE, "offer": "verify_by_otp"}
         handoff_id = self._handoffs.setdefault(session.account_id, self._next("handoff"))
         return {"status": "open", "handoff_id": handoff_id}
+
+    # ------------------------- host-only: the Confirm button's side, never an agent tool
+
+    def confirm_booking(self, session: Session, hold_id: str) -> dict[str, str]:
+        self._expire_holds()
+        hold = self._holds.get(hold_id)
+        if hold is None or hold.account_id != session.account_id:
+            raise BackendError("unknown_hold")
+        del self._holds[hold_id]
+        slot = hold.slot
+        appointment_id = self._next("appt")
+        self._appointments[appointment_id] = _Appointment(
+            hold.account_id, slot.doctor_id, slot.service_id, slot.branch_id, slot.start_utc
+        )
+        return {"appointment_id": appointment_id, "status": "confirmed"}
+
+    # ------------------------------------------- server-side state the runtime may read
+
+    def pending_action(self, session: Session) -> dict[str, str] | None:
+        """The account's one pending hold or staged request, if any (plan 8.5 gates 4, 17)."""
+        self._expire_holds()
+        return self._pending_for(session.account_id)
+
+    def open_handoff(self, session: Session) -> str | None:
+        return self._handoffs.get(session.account_id) if session.authenticated else None
+
+    def appointments_of(self, account_id: str) -> dict[str, str]:
+        return {i: a.status for i, a in self._appointments.items() if a.account_id == account_id}
 
     # ------------------------------- joins used by presentation tools (never model-facing)
 
@@ -280,6 +387,47 @@ class StubBackend:
         if slot.expires_at <= self.now():
             raise BackendError("slot_token_expired")
         return slot
+
+    def _owned(self, session: Session, appointment_id: str) -> _Appointment:
+        """Gate 3: an appointment of another account looks exactly like one that does not exist."""
+        appointment = self._appointments.get(appointment_id)
+        if appointment is None or appointment.account_id != session.account_id:
+            raise BackendError("unknown_appointment")
+        return appointment
+
+    def _require_listed(self, session: Session, appointment_id: str) -> None:
+        """Gate 2: an ID the model made up, or never saw listed in this session, is refused."""
+        if appointment_id not in self._listed.get(session.session_id, set()):
+            raise BackendError("unknown_appointment")
+
+    def _pending_for(self, account_id: str) -> dict[str, str] | None:
+        now = self.now()
+        for hold_id, hold in self._holds.items():
+            if hold.account_id == account_id:
+                return {"type": "booking", "id": hold_id}
+        for request_id, request in self._requests.items():
+            if request.account_id == account_id and request.expires_at > now:
+                return {"type": request.kind, "id": request_id}
+        return None
+
+    def _stage(self, session: Session, kind: str, appointment_id: str, new_slot: _Slot | None):
+        self._expire_holds()
+        if self._pending_for(session.account_id):
+            raise BackendError("pending_action_exists")
+        request_id = self._next("req")
+        self._requests[request_id] = _Request(
+            session.account_id, kind, appointment_id, new_slot, self.now() + REQUEST_TTL
+        )
+        return {"request_id": request_id, "status": "staged"}
+
+    def _appointment_view(self, appointment_id: str, a: _Appointment) -> dict[str, Any]:
+        return {
+            "appointment_id": appointment_id,
+            "doctor_name": self._doctor(a.doctor_id)["name"],
+            "service_name": self._service(a.service_id)["name"],
+            "local_label": local_label(a.start_utc),
+            "status": a.status,
+        }
 
     def _expire_holds(self) -> None:
         now = self.now()

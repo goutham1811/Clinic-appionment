@@ -1,5 +1,6 @@
 """Server-issued tokens and the pending-action limit (plan 8.5 gates 1, 4 and 17)."""
 
+from assistant.executor import RunSink, ToolExecutor
 from assistant.model import ScriptedModel, calls, say
 from assistant.runtime import Session, run_turn
 
@@ -92,16 +93,22 @@ def test_holding_an_offered_slot_stages_a_booking_the_patient_must_still_confirm
 
 
 def test_a_second_hold_for_the_same_account_is_refused():
+    """GAT-04 at the backend: the delegation gate (GAT-10) is not the only line of defence."""
     _, backend, session = make_world()
     first, second = (
         backend.get_availability(session, **AVAILABILITY)["slots"][i]["slot_token"] for i in (0, 1)
     )
     backend.hold_slot(session, first, "profile-1")
 
-    model, result = hold_turn(backend, session, hold_with(second))
+    outcome = ToolExecutor(backend).call(
+        "booking",
+        session,
+        "hold_slot",
+        {"slot_token": second, "profile_id": "profile-1"},
+        RunSink(),
+    )
 
-    assert last_tool_result(model.requests[2]) == {"error": "pending_action_exists"}
-    assert result.pending_action is None
+    assert outcome == {"error": "pending_action_exists"}
 
 
 def test_a_model_cannot_name_the_patient_in_a_tool_call():
