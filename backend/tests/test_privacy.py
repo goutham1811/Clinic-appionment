@@ -8,6 +8,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import text
 
+from app.handoffs import close_silent_handoffs
 from app.jobs.retention import run_retention
 from tests.auth_helpers import PHONE_A, PHONE_B, bearer, login
 from tests.factories import (
@@ -238,6 +239,11 @@ def test_prv_07_minimal_rows_go_when_their_retention_ends(client, sms, db, clock
         )
 
     clock.advance(days=10 + 3 * 365 + 1)
+    close_silent_handoffs(db, clock.now())  # the scheduled job closes the finished placeholder
+    run_retention(db, clock.now())
+    # The placeholder is ticket metadata too: it keeps the shell until its own 3 years end.
+    assert scalar(db, "SELECT count(*) FROM patient_accounts") == 1
+    clock.advance(days=3 * 365 + 1)
     run_retention(db, clock.now())
 
     assert scalar(db, "SELECT count(*) FROM notifications") == 0
@@ -289,9 +295,12 @@ def test_prv_13_deletion_clears_ticket_text_for_closed_and_open_tickets(client, 
 
     assert scalar(db, "SELECT count(*) FROM handoff_messages") == 0
     assert scalar(db, "SELECT count(*) FROM handoffs WHERE summary IS NOT NULL") == 0
-    # Metadata stays, and the open ticket is closed so nobody works a deleted account.
-    assert scalar(db, "SELECT count(*) FROM handoffs") == 2
-    assert scalar(db, "SELECT count(*) FROM handoffs WHERE status <> 'closed'") == 0
+    # Metadata stays, and the open ticket is closed so nobody works a deleted account. The only
+    # open ticket left is the front-desk placeholder for the kept future appointment.
+    assert scalar(db, "SELECT count(*) FROM handoffs") == 3
+    open_reasons = "SELECT reason_code FROM handoffs WHERE status <> 'closed'"
+    with db.connect() as conn:
+        assert conn.execute(text(open_reasons)).scalars().all() == ["deletion_requested"]
 
 
 def test_prv_14_otp_log_older_than_30_days_is_purged(seeded_db, clock):
@@ -348,3 +357,122 @@ def test_prv_16_outage_records_and_urgent_counters_go_after_three_years(seeded_d
     assert run_retention(seeded_db, clock.now())["operational_record"] == 2
     assert scalar(seeded_db, "SELECT count(*) FROM outage_records") == 1
     assert scalar(seeded_db, "SELECT count(*) FROM anonymous_urgent_counts") == 1
+
+
+# ---------------------------------------------------------------------------------------------
+# Confirmed future appointments are kept on deletion (captain decision): staff handle them by hand
+# ---------------------------------------------------------------------------------------------
+
+PLACEHOLDER = "Deletion requested, handle manually"
+
+
+def _two_branch_patient(db, clock):
+    """One account with a future appointment at each of two branches and one past visit."""
+    from tests.factories import make_branch
+
+    with db.begin() as conn:
+        account_id, profile_id = make_account(conn, PHONE_B)
+        doctor_id, service_id, first_branch = first_doctor_and_service(conn)
+        other_branch = make_branch(conn, "Second Branch")
+        future_here = make_appointment(
+            conn, account_id=account_id, profile_id=profile_id, start_at=clock.now() + 3 * DAY
+        )
+        future_there = make_appointment(
+            conn,
+            account_id=account_id,
+            profile_id=profile_id,
+            start_at=clock.now() + 4 * DAY,
+            branch_id=other_branch,
+        )
+        make_appointment(
+            conn, account_id=account_id, profile_id=profile_id, start_at=clock.now() - 3 * DAY
+        )
+    return first_branch, other_branch, future_here, future_there
+
+
+def _staff_inbox(client, db, settings, clock, branch_id):
+    from tests.test_handoffs import staff_for
+
+    headers = staff_for(db, settings, client, clock, branch_id)
+    response = client.get("/staff/handoffs", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()["handoffs"], headers
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_kept_future_appointments_show_staff_a_placeholder_at_their_own_branch(
+    client, sms, db, clock, settings
+):
+    first, other, future_here, future_there = _two_branch_patient(db, clock)
+
+    _request_deletion(client, sms)
+
+    here, _ = _staff_inbox(client, db, settings, clock, first)
+    there, _ = _staff_inbox(client, db, settings, clock, other)
+    assert [(h["appointment_id"], h["placeholder"]) for h in here] == [(future_here, PLACEHOLDER)]
+    assert [(h["appointment_id"], h["placeholder"]) for h in there] == [(future_there, PLACEHOLDER)]
+    assert all(h["reason_code"] == "deletion_requested" for h in here + there)
+    # The past visit gets none, and the list carries no name, phone or text.
+    assert PHONE_B not in str(here + there)
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_the_front_desk_notice_leaves_no_phone_or_text_in_the_audit_or_the_ticket(
+    client, sms, db, clock
+):
+    _two_branch_patient(db, clock)
+
+    _request_deletion(client, sms)
+
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE reason_code = 'deletion_requested'") == 2
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE summary IS NOT NULL") == 0
+    dump = scalar(
+        db, "SELECT coalesce(string_agg(coalesce(after::text, ''), ''), '') FROM audit_log"
+    )
+    assert PHONE_B not in dump
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_the_confirmation_says_upcoming_appointments_remain_and_reminders_stop(
+    client, sms, db, clock
+):
+    _two_branch_patient(db, clock)
+
+    body = _request_deletion(client, sms).json()
+
+    assert body["upcoming_appointments_kept"] == 2
+    assert "upcoming appointments remain" in body["message"].lower()
+    assert "reminders" in body["message"].lower() and "stopped" in body["message"].lower()
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_the_confirmation_makes_no_such_claim_when_there_is_nothing_upcoming(
+    client, sms, db, clock
+):
+    with db.begin() as conn:
+        make_account(conn, PHONE_B)
+
+    body = _request_deletion(client, sms).json()
+
+    assert body["upcoming_appointments_kept"] == 0
+    assert "remain" not in body["message"].lower()
+    assert scalar(db, "SELECT count(*) FROM handoffs") == 0
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_the_placeholder_outlives_silence_and_closes_once_the_visit_has_passed(
+    client, sms, db, clock
+):
+    first, _other, future_here, _there = _two_branch_patient(db, clock)
+    _request_deletion(client, sms)
+
+    clock.advance(hours=48)  # long past the 24-hour silence rule; the visits are still ahead
+    close_silent_handoffs(db, clock.now())
+    open_now = scalar(db, "SELECT count(*) FROM handoffs WHERE status <> 'closed'")
+    assert open_now == 2
+
+    clock.advance(days=5)  # both visits are over
+    close_silent_handoffs(db, clock.now())
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE status <> 'closed'") == 0
+    assert future_here  # the appointment rows themselves stay until their own retention ends
+    assert scalar(db, "SELECT count(*) FROM appointments") == 3

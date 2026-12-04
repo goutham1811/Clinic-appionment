@@ -16,21 +16,33 @@ from sqlalchemy import Connection, Engine, text
 from app.audit import write_audit
 
 DELETED_OUTCOME = "patient_deleted"
+DELETION_TICKET = "deletion_requested"
+
+KEPT_MESSAGE = (
+    "Your request is done: your chats and saved memory are deleted and your details are removed. "
+    "Your upcoming appointments remain, and reminders for them are stopped. The clinic front "
+    "desk has been told and will handle them with you directly."
+)
+DONE_MESSAGE = "Your request is done: your chats and saved memory are deleted."
 
 
 class MemoryFactNotFound(Exception):
     pass
 
 
-def request_deletion(engine: Engine, account_id: int, now: datetime) -> None:
-    """Run the whole deletion in one transaction. Asking twice is harmless."""
+def request_deletion(engine: Engine, account_id: int, now: datetime) -> int:
+    """Run the whole deletion in one transaction. Asking twice is harmless.
+
+    Confirmed future appointments are kept, their reminders stop, and the branch front desk gets a
+    placeholder ticket for each to handle by hand. Returns how many appointments were kept.
+    """
     with engine.begin() as conn:
         account = conn.execute(
             text("SELECT user_id, deleted_at FROM patient_accounts WHERE id = :a FOR UPDATE"),
             {"a": account_id},
         ).one()
         if account.deleted_at is not None:
-            return
+            return _count_kept(conn, account_id, now)
         _release_holds(conn, account_id)
         conn.execute(text("DELETE FROM chat_messages WHERE account_id = :a"), {"a": account_id})
         conn.execute(text("DELETE FROM memory_facts WHERE account_id = :a"), {"a": account_id})
@@ -64,6 +76,47 @@ def request_deletion(engine: Engine, account_id: int, now: datetime) -> None:
             entity_id=account_id,
             at=now,
         )
+        return _tell_front_desk(conn, account_id, now)
+
+
+def _count_kept(conn: Connection, account_id: int, now: datetime) -> int:
+    return conn.execute(
+        text(
+            "SELECT count(*) FROM appointments "
+            "WHERE account_id = :a AND status = 'confirmed' AND start_at > :now"
+        ),
+        {"a": account_id, "now": now},
+    ).scalar_one()
+
+
+def _tell_front_desk(conn: Connection, account_id: int, now: datetime) -> int:
+    """One placeholder ticket per kept future appointment, at that appointment's branch.
+
+    The ticket carries no summary, name, phone or text; staff see the appointment it names.
+    """
+    kept = conn.execute(
+        text(
+            "SELECT id, branch_id FROM appointments "
+            "WHERE account_id = :a AND status = 'confirmed' AND start_at > :now ORDER BY id"
+        ),
+        {"a": account_id, "now": now},
+    ).all()
+    for appointment in kept:
+        conn.execute(
+            text(
+                "INSERT INTO handoffs (account_id, branch_id, reason_code, priority, "
+                "source_agent, appointment_id, opened_at, last_patient_activity_at) "
+                "VALUES (:a, :b, :reason, 'normal', 'system', :ap, :now, :now)"
+            ),
+            {
+                "a": account_id,
+                "b": appointment.branch_id,
+                "reason": DELETION_TICKET,
+                "ap": appointment.id,
+                "now": now,
+            },
+        )
+    return len(kept)
 
 
 def _release_holds(conn: Connection, account_id: int) -> None:

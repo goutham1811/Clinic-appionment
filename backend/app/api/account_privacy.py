@@ -9,6 +9,8 @@ from app.api.deps import db_conn
 from app.auth.deps import PatientSession, require_patient
 from app.auth.sessions import utc_iso
 from app.privacy import (
+    DONE_MESSAGE,
+    KEPT_MESSAGE,
     MemoryFactNotFound,
     delete_all_memory,
     delete_memory_fact,
@@ -47,5 +49,9 @@ def forget_all(patient: Patient, request: Request) -> dict:
 def ask_for_deletion(patient: Patient, request: Request) -> dict:
     """Delete the patient's chats and memory at once and anonymise the account (D35)."""
     state = request.app.state
-    request_deletion(state.engine, patient.account_id, state.clock.now())
-    return {"status": "deleted"}
+    kept = request_deletion(state.engine, patient.account_id, state.clock.now())
+    return {
+        "status": "deleted",
+        "upcoming_appointments_kept": kept,
+        "message": KEPT_MESSAGE if kept else DONE_MESSAGE,
+    }

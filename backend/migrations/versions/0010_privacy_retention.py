@@ -53,6 +53,15 @@ CREATE UNIQUE INDEX anonymous_urgent_counts_key
     ON anonymous_urgent_counts (day, COALESCE(branch_id, 0), stage);
 
 ALTER TABLE patient_accounts ADD COLUMN deleted_at timestamptz;
+
+-- A deletion request leaves a placeholder ticket for the branch front desk for each confirmed
+-- future appointment that is kept. There can be several per account, so they sit outside the
+-- one-open-ticket-per-account rule, and each names its appointment.
+ALTER TABLE handoffs ADD COLUMN appointment_id bigint REFERENCES appointments (id)
+    ON DELETE SET NULL;
+DROP INDEX handoffs_one_open_per_account;
+CREATE UNIQUE INDEX handoffs_one_open_per_account ON handoffs (account_id)
+    WHERE status <> 'closed' AND reason_code <> 'deletion_requested';
 """
 
 
@@ -61,6 +70,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        "DELETE FROM handoff_messages WHERE handoff_id IN "
+        "(SELECT id FROM handoffs WHERE reason_code = 'deletion_requested')"
+    )
+    op.execute("DELETE FROM handoffs WHERE reason_code = 'deletion_requested'")
+    op.execute("DROP INDEX handoffs_one_open_per_account")
+    op.execute(
+        "CREATE UNIQUE INDEX handoffs_one_open_per_account ON handoffs (account_id) "
+        "WHERE status <> 'closed'"
+    )
+    op.execute("ALTER TABLE handoffs DROP COLUMN appointment_id")
     op.execute("ALTER TABLE patient_accounts DROP COLUMN deleted_at")
     op.execute("DROP TABLE anonymous_urgent_counts")
     op.execute("DROP TABLE outage_records")

@@ -14,5 +14,9 @@ Plan sections 8.7 and 12 (D35, D54). Rules live in `backend/app/privacy.py` and
   holds and sessions at once; closes open tickets (`patient_deleted`); strips dependent details;
   replaces name and phone with a token and sets `deleted_at`. Appointment rows and ticket metadata
   stay until their retention ends, then the retention job removes the empty account shell.
-  Confirmed future appointments are kept (reminders are cancelled).
+  Confirmed future appointments are kept and their reminders are cancelled (captain decision).
+  For each one, the appointment's branch front desk gets a placeholder ticket in the staff inbox
+  ("Deletion requested, handle manually"), with no name, phone or text. It stays open until the
+  visit is over or the appointment is no longer confirmed. The patient's confirmation says that
+  upcoming appointments remain and reminders are stopped.
 - Audit entry `account.deletion_requested` holds no phone or text.
