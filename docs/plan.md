@@ -2,7 +2,7 @@
 
 An appointment platform for a clinic. Patients use one chatbot that books, reschedules and cancels appointments, answers FAQs, and hands off to a human when unsure. Behind the chatbot, an orchestrator agent delegates to specialist agents. The agent layer reuses the backend contract, gates and presentation patterns of `anthropics/commerce-agents`, and deliberately departs from its single-agent design (see section 4.6).
 
-Status: draft v5 (multi-agent architecture; all six clinic questions closed; 38 design decisions from two plan reviews applied, plus amendments 39 to 46 from the test-case review and 47 to 54 from a follow-up review of those amendments; see the decision log in section 17). v5 changes from v4: profile labels and a host form for dependents so names stay out of the model, one unified pending-actions table that reserves times, verified walk-in phones, session limits, an SMS nudge for staff replies, ticket-scoped staff transcript access, admin as a configuration role with a break-glass privacy officer, deletion handling against retention, one branch per staff account, a defined containment rate and an off-hours handoff message. v4 changes from v3: dependents, computed availability, per-doctor pricing, concrete policy defaults, anonymous FAQ sessions, a new urgent flow, staffed-hours handoff fallback, staff MFA, no Doctor login in v1, SMS-only reminders, retention defaults, spike thresholds, India-region hosting. Salon scope is excluded. Clinic facts: two branches at launch (more can be added later), 10 specialties per branch, three shifts (6 AM to 2 PM, 2 PM to 10 PM, 10 PM to 6 AM), no cancellation fee, English only. Scope and tech stack approved.
+Status: draft v5 (multi-agent architecture; all six clinic questions closed; 38 design decisions from two plan reviews applied, plus amendments 39 to 46 from the test-case review and 47 to 54 from a follow-up review of those amendments, and D55 (model provider); see the decision log in section 17). v5 changes from v4: profile labels and a host form for dependents so names stay out of the model, one unified pending-actions table that reserves times, verified walk-in phones, session limits, an SMS nudge for staff replies, ticket-scoped staff transcript access, admin as a configuration role with a break-glass privacy officer, deletion handling against retention, one branch per staff account, a defined containment rate and an off-hours handoff message. v4 changes from v3: dependents, computed availability, per-doctor pricing, concrete policy defaults, anonymous FAQ sessions, a new urgent flow, staffed-hours handoff fallback, staff MFA, no Doctor login in v1, SMS-only reminders, retention defaults, spike thresholds, India-region hosting. Salon scope is excluded. Clinic facts: two branches at launch (more can be added later), 10 specialties per branch, three shifts (6 AM to 2 PM, 2 PM to 10 PM, 10 PM to 6 AM), no cancellation fee, English only. Scope and tech stack approved.
 
 ---
 
@@ -454,6 +454,7 @@ Handoff is one backend function (`create_handoff`), one staff inbox and one set 
   - Added latency from the orchestrator hop at most 1.5 s at p50 and 3 s at p95.
   - Tokens per turn at most 1.8 times a single-agent baseline.
   - Missing any threshold means folding FAQ and Cancellation into the orchestrator.
+  - The re-run on the production model also records the tool-call failure rate (D55); the model must have reliable tool calling.
 - The eval sweep tests smaller models for the orchestrator and FAQ Agent.
 
 ---
@@ -697,7 +698,7 @@ The full list of test cases, with IDs and plan references, is in Appendix A.
 - Confirm with the clinic: staffed hours per branch, policy defaults (A10), retention periods, roles, specialties.
 - Abuse and safety defaults to confirm: OTP ceiling per branch-allow-listed IP (default 50 per hour) and each branch's outbound IP addresses for the allow-list; anonymous per-IP ceiling (default 100 messages per hour); urgent classifier timeout (default 2 s) and circuit breaker (3 consecutive failures, 60 s skip); global daily anonymous budget (default 1,000 anonymous messages per day (configurable; placeholder: replace with the clinic's accepted daily spend divided by the Phase 0 spike's cost per anonymous message)); and the new retention periods (handoff thread and summary 90 days from ticket close, ticket metadata 3 years, OTP request logs 30 days, operational records 3 years, expired pending actions purged within 24 hours).
 - Start SMS provider DLT registration (sender and templates) now; it is on the critical path for OTP.
-- Send the legal-advisor items (cross-border transfer to the Claude API, retention including the new classes from D54, minors, and confirmation that the content-free anonymous-urgent counter and unscreened-message flags hold no personal data).
+- Send the legal-advisor items (cross-border transfer to the Claude API, the chosen model provider's data-transfer and retention terms (D55), retention including the new classes from D54, minors, and confirmation that the content-free anonymous-urgent counter and unscreened-message flags hold no personal data).
 - **Deliverable:** signed-off requirements and this plan, updated.
 
 ### Phase 1: Foundations (1 to 2 weeks)
@@ -856,7 +857,7 @@ A compressed path to a working pilot, treated as an optimistic stretch goal, not
 
 ## 16. Immediate next steps
 
-1. Phase 0: confirm staffed hours, policy defaults (A10) retention periods and the D48 to D50 and D54 defaults with the clinic; start SMS DLT registration; send the legal-advisor items (cross-border transfer, retention including D54, minors).
+1. Phase 0: confirm staffed hours, policy defaults (A10) retention periods and the D48 to D50 and D54 defaults with the clinic; start SMS DLT registration; send the legal-advisor items (cross-border transfer, the chosen provider's data-transfer and retention terms (D55), retention including D54, minors).
 2. Start Phase 1: repo scaffold, schema and seed data.
 3. Begin the backend contract (`ClinicBackend`) and stub implementation, and agree the tool allowlist table (section 7.1) and the delegation brief and result schemas, so the agent work can start in parallel.
 4. Draft the shared rules prefix, the orchestrator routing prompt and the four specialist prompts, with a first set of routing eval cases and the labelled urgent test set (English and Hinglish).
@@ -865,7 +866,7 @@ A compressed path to a working pilot, treated as an optimistic stretch goal, not
 
 ---
 
-## 17. Decision log (v3 to v5, with amendments 39 to 54)
+## 17. Decision log (v3 to v5, with amendments 39 to 55)
 
 Each entry lists the decision and the sections it changed.
 
@@ -925,12 +926,13 @@ Each entry lists the decision and the sections it changed.
 | 52 | Urgent with an open handoff: one ticket per patient escalated in place, one alert per escalation to the branch emergency contact regardless of desk hours, no auto-close before acknowledgement, trigger message visible to staff | 8.6 |
 | 53 | Anonymous urgent: all branch contacts if none selected; content-free counter; no OTP offer in the urgent card | 8.6, 13 |
 | 54 | Retention classes added: handoff thread and summary 90 days from close, ticket metadata 3 years, OTP logs 30 days, operational records 3 years, expired pending actions purged within 24 hours | 6 (`retention`), 12 |
+| 55 | The model provider is a configuration choice, not hard-coded. Free tiers are for development and the spike only: no free tier may receive real patient text, and no provider that trains on its inputs is acceptable. The production model (a paid API or a self-hosted model in India) is chosen before launch, and reliable tool calling is a requirement for it. The spike (routing, latency, tokens), the urgent-recall gate, the injection tests and the tool-call failure rate are all re-run on the chosen model. Found in the Groq stand-in spike, where `gpt-oss-120b` produced malformed tool calls (HTTP 400 `tool_use_failed`) in one conversation in both designs | 5, 12, 14 |
 
 ---
 
 ## Appendix A: Test cases
 
-Source: this plan (draft v5 with amendments 39 to 54). Every test cites the plan section or decision it checks. The same list is also kept as a standalone file, `test-cases.md`; keep only one copy as the source of truth.
+Source: this plan (draft v5 with amendments 39 to 55). Every test cites the plan section or decision it checks. The same list is also kept as a standalone file, `test-cases.md`; keep only one copy as the source of truth.
 
 The gaps found while writing the first version are resolved by decisions D39 to D46, refined by D47 to D54 (section A.9, now recorded in section 17), and the tests are aligned with the plan, including the waitlist and the full reports that the 4-week fast track defers.
 
