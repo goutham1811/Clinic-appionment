@@ -481,7 +481,7 @@ class StubBackend:
         if self._pending_for(session.account_id):
             raise BackendError("pending_action_exists")
         slot = lapsed.slot
-        if self._taken(slot.doctor_id, slot.start_utc):
+        if slot.start_utc <= self.now() or self._taken(slot.doctor_id, slot.start_utc):
             return {
                 "status": "slot_taken",
                 "message": (

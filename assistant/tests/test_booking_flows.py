@@ -386,6 +386,22 @@ def test_e2e_13_hold_again_never_books_a_different_time_when_the_time_was_taken(
     assert backend.appointments_of("account-a") == before
 
 
+def test_hold_again_refuses_a_slot_whose_start_time_has_passed():
+    clock, backend, session, held = held_world()
+    hold_id = held.pending_action["id"]
+    clock.advance(minutes=6)
+    press_confirm(backend, session, hold_id)
+    slot_start = backend._expired[hold_id].slot.start_utc
+    clock.advance(seconds=(slot_start - clock.now()).total_seconds() + 60)
+    before = dict(backend.appointments_of("account-a"))
+
+    again = press_hold_again(backend, session, hold_id)
+
+    assert again.status == "slot_taken" and again.ui == []
+    assert backend.pending_action(session) is None
+    assert backend.appointments_of("account-a") == before
+
+
 def test_hold_again_is_scoped_to_the_account_that_held():
     clock, backend, session, held = held_world()
     clock.advance(minutes=6)
