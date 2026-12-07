@@ -28,7 +28,9 @@ sends a name once to create the profile and does not show it again.
 Time off, working-hours and shift changes are refused with `409 appointment_conflicts` and a
 `conflicts` list while confirmed appointments would be stranded. Nothing is cancelled by the
 refusal. Staff cancel or move the listed appointments (the patient gets an SMS if they consented)
-and retry. Time off also expires live booking holds that overlap it.
+and retry. Time off and working-hours or shift changes also expire live booking holds that fall
+outside the new availability. Cancelling or moving an appointment expires any staged patient
+reschedule or cancel on it, so a later Confirm cannot overwrite the staff change.
 
 Edits write the rows the availability engine reads, so the next lookup shows them (STF-21).
 Each change is audited with ids only.

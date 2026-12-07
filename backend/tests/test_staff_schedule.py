@@ -279,9 +279,15 @@ def test_a_staff_move_voids_the_patients_staged_change_on_that_appointment(
     assert pending_status(clinic, staged) == "expired"
 
 
-def test_a_working_hours_change_lapses_only_the_holds_it_closes(client, clinic, clock):
-    kept = stage(clinic, clock, "booking", 10)  # 10:30 to 11:00 stays inside the new hours
-    closed = stage(clinic, clock, "booking", 12)  # 12:30 to 13:00 falls outside them
+@pytest.mark.parametrize(
+    ("start_hour", "expected"),
+    [(10, "pending"), (12, "expired")],  # 10:30 stays inside the new hours, 12:30 falls outside
+)
+def test_a_working_hours_change_lapses_only_the_holds_it_closes(
+    client, clinic, clock, start_hour, expected
+):
+    # One pending action per account is the schema rule, so each case stages a single hold.
+    held = stage(clinic, clock, "booking", start_hour)
     hours = [{"weekday": 2, "start_time": "06:00", "end_time": "11:00"}]
 
     response = client.put(
@@ -289,8 +295,7 @@ def test_a_working_hours_change_lapses_only_the_holds_it_closes(client, clinic, 
     )
 
     assert response.status_code == 200, response.text
-    assert pending_status(clinic, kept) == "pending"
-    assert pending_status(clinic, closed) == "expired"
+    assert pending_status(clinic, held) == expected
 
 
 # ---------------------------------------------------------------------------------------------
