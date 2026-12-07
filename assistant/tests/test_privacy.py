@@ -200,3 +200,34 @@ def test_pii_07_a_brief_carries_ids_dates_labels_and_preferences_only():
     assert "insulin" not in text.split("<patient_message>")[0]
     brief_block = text.split("</brief>")[0]
     assert "Cardiology" in brief_block and "2026-12-05" in brief_block and "child" in brief_block
+
+
+def test_pii_01_the_urgent_classifier_never_sees_a_name_or_phone():
+    from datetime import UTC, datetime
+
+    from assistant.clock import FakeClock
+    from assistant.prescreen import BranchContact, ModelClassifier, PreScreen, screened_turn
+
+    _, backend, session = make_world()
+    model = ScriptedModel([calls(("report_urgency", {"urgent": False}))])
+    screen = PreScreen(
+        ModelClassifier(model),
+        FakeClock(datetime(2026, 12, 7, 10, 0, tzinfo=UTC)),
+        [BranchContact("branch-1", "Riverside Branch", "+91 90000 00001")],
+    )
+    typed = "My child Kiran Verma has been dizzy, call me on 9876543210 to talk about timings"
+
+    screened_turn(
+        screen,
+        session=session,
+        message=typed,
+        orchestrate=lambda: run_turn(
+            model=ScriptedModel([say("ok")]), backend=backend, session=session, message="hi"
+        ),
+        backend=backend,
+    )
+
+    assert [r.role for r in model.requests] == ["prescreen"]  # the classifier was asked
+    seen = model_text(model)
+    assert "Kiran" not in seen and "Verma" not in seen and "9876543210" not in seen
+    assert "Profile 2 (child)" in seen and "[phone]" in seen

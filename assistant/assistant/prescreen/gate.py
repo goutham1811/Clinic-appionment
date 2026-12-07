@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..privacy import Redactor
 from ..runtime import Session, TurnResult
 from ..urgent import run_urgent_flow
 from .screen import PreScreen, PrescreenResult
@@ -35,7 +36,11 @@ def screened_turn(
     branch_id: str | None = None,
     backend: Any = None,
 ) -> ScreenedTurn:
-    result = prescreen.screen(message, session_id=session.session_id, branch_id=branch_id)
+    # Stage 2 sends the text to a model, so names and phones go first (plan 8.5 gate 19, D28).
+    terms = backend.private_terms(session) if backend is not None else []
+    result = prescreen.screen(
+        Redactor(terms).text(message), session_id=session.session_id, branch_id=branch_id
+    )
     if result.urgent:
         notice = result.notice or ""
         if backend is None:  # the card alone; the caller runs the urgent flow itself
