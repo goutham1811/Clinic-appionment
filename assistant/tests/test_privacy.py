@@ -30,7 +30,7 @@ def test_pii_01_a_typed_phone_number_is_redacted_before_any_model_sees_it():
 
 def test_pii_01_dates_and_ids_are_not_mistaken_for_phones():
     redactor = Redactor()
-    text = "2026-12-05 slot-1234567890 hold-3 Saturday 5 December 2026, 09:30"
+    text = "2026-12-05 12-12-2026 10.12.2026 slot-1234567890 hold-3 Saturday 5 December 2026, 09:30"
     assert redactor.text(text) == text
 
 
