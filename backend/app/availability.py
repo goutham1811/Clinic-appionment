@@ -157,11 +157,13 @@ def get_availability(
     doctor_id: int | None = None,
     window: TimeWindow | None = None,
     limit: int = DEFAULT_LIMIT,
+    exclude_appointment_id: int | None = None,
 ) -> AvailabilityResult:
     """Open times (as signed slot tokens) for a service at a branch.
 
     ``date_from`` and ``date_to`` are branch-local dates, both inclusive. Raises
-    ``NotFoundError`` for an unknown branch, service or doctor.
+    ``NotFoundError`` for an unknown branch, service or doctor. ``exclude_appointment_id`` leaves
+    one appointment out of the busy times, so that appointment can be moved over its own slot.
     """
     limit = max(1, min(limit, MAX_LIMIT))
     branch = conn.execute(
@@ -249,7 +251,7 @@ def get_availability(
 
     span_start = min(s[1] for s in shifts).astimezone(UTC)
     span_end = max(s[2] for s in shifts).astimezone(UTC)
-    busy = _busy_intervals(conn, scope, now, span_start, span_end)
+    busy = _busy_intervals(conn, scope, now, span_start, span_end, exclude_appointment_id)
     time_off = _time_off(conn, scope, span_start, span_end)
 
     found: list[tuple[datetime, int, datetime]] = []
@@ -304,7 +306,12 @@ def _collides(intervals: list[Interval], start: datetime, end: datetime) -> bool
 
 
 def _busy_intervals(
-    conn: Connection, doctor_ids: list[int], now: datetime, span_start: datetime, span_end: datetime
+    conn: Connection,
+    doctor_ids: list[int],
+    now: datetime,
+    span_start: datetime,
+    span_end: datetime,
+    exclude_appointment_id: int | None = None,
 ) -> dict[int, list[Interval]]:
     """Confirmed appointments and live pending reservations, each followed by its buffer."""
     busy: dict[int, list[Interval]] = defaultdict(list)
@@ -314,9 +321,15 @@ def _busy_intervals(
                 "SELECT a.doctor_id, a.start_at, a.end_at, s.buffer_min FROM appointments a "
                 "JOIN services s ON s.id = a.service_id "
                 "WHERE a.doctor_id = ANY(:ids) AND a.status <> 'cancelled' "
-                "AND a.start_at < :span_end AND a.end_at > :span_start - interval '1 day'"
+                "AND a.start_at < :span_end AND a.end_at > :span_start - interval '1 day' "
+                "AND a.id IS DISTINCT FROM :skip"
             ),
-            {"ids": doctor_ids, "span_start": span_start, "span_end": span_end},
+            {
+                "ids": doctor_ids,
+                "span_start": span_start,
+                "span_end": span_end,
+                "skip": exclude_appointment_id,
+            },
         )
     )
     rows += conn.execute(

@@ -260,6 +260,7 @@ def _find_open_slot(
     doctor_id: int,
     service_id: int,
     start_at: datetime,
+    exclude_appointment_id: int | None = None,
 ) -> availability.OpenSlot | None:
     """Is this exact time still offered? The one availability engine answers, so the rules a
     hold applies are the rules the patient saw."""
@@ -281,6 +282,7 @@ def _find_open_slot(
             date_to=day,
             doctor_id=doctor_id,
             limit=availability.MAX_LIMIT,
+            exclude_appointment_id=exclude_appointment_id,
         )
     except NotFoundError:
         return None
