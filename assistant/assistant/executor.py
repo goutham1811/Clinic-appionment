@@ -176,7 +176,7 @@ class ToolExecutor:
             if name in STAGING_TOOLS:
                 staged_id = result["hold_id"] if name == "hold_slot" else result["request_id"]
                 sink.pending_action = {"type": STAGING_TOOLS[name], "id": staged_id}
-            if name == "create_handoff":
+            if name == "create_handoff" and not (sink.handoff or {}).get("emergency"):
                 sink.handoff = result
             return result
 

@@ -958,6 +958,40 @@ def test_a_model_caught_urgent_for_an_anonymous_patient_gets_the_card_and_no_otp
     ]
 
 
+def test_a_later_non_urgent_handoff_in_the_turn_keeps_the_anonymous_urgent_card():
+    _, backend, session = make_world(authenticated=False)
+    faq_steps = [
+        calls(("create_handoff", {"reason_code": "urgent", "summary": "Faint."})),
+        calls(
+            (
+                "submit_result",
+                {
+                    "status": "handoff_needed",
+                    "handoff": {"reason_code": "not_in_data", "summary": "No answer."},
+                },
+            )
+        ),
+    ]
+
+    class Model(ScriptedModel):
+        def create(self, request):
+            if request.role == "faq":
+                return faq_steps.pop(0)
+            return super().create(request)
+
+    model = Model([calls(("delegate", {"agent": "faq", "intent": "faq"})), say(FREE_TEXT)])
+
+    result = run_turn(
+        model=model, backend=backend, session=session, message="I feel faint", config=ALL
+    )
+
+    assert any(c["type"] == "emergency_card" for c in result.ui)
+    assert "112 or 108" in result.reply and FREE_TEXT not in result.reply
+    assert "verify_by_otp" not in json.dumps(result.handoff)
+    assert "otp" not in json.dumps(result.ui).lower()
+    assert backend.anonymous_urgent_counts()[0]["count"] == 1
+
+
 @pytest.mark.parametrize("kind", ["cancellation", "reschedule"])
 def test_resume_of_a_staged_request_returns_a_confirm_card_with_the_request(kind):
     _, backend, session, token = stage_then_urgent(kind)

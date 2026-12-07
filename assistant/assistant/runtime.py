@@ -287,7 +287,7 @@ def run_turn(
             record, executor, sess, brief, message, now_label, run_sink, config, backend
         )
         _update_task_state(sess.task_state, brief, result, run_sink)
-        if result.status == "handoff_needed":
+        if result.status == "handoff_needed" and not run_sink.urgent:
             return _handoff_from_specialist(executor, sess, brief.agent, result, run_sink)
         if result.status == "error":
             sess.task_state.consecutive_errors += 1
