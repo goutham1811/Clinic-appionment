@@ -55,6 +55,13 @@ Run from `backend/` after `docker compose up -d db redis` (see `README.md`):
 - Run the tests (real PostgreSQL and Redis): `pytest`
 - Lint: `ruff check . && ruff format --check .`
 
+Run from `frontend/` (Node 22+; the staff portal, which proxies to a backend on port 8000):
+
+- Install: `npm ci`
+- Run the dev server: `npm run dev`
+- Build: `npm run build`
+- Browser check (thin Playwright, backend stubbed): `npx playwright install chromium`, then `npm run test:e2e`
+
 ## Agent skills
 
 ### Issue tracker
