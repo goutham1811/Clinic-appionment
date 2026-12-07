@@ -223,8 +223,7 @@ routing; the orchestrator; the Booking Agent; the single-agent baseline.
 
 Left out, for later slices: the Reschedule, Cancellation and FAQ agents (the orchestrator gets a
 canned result from them); the real backend (the stub has canned, invented data and none of the
-real availability, pricing or policy rules); memory; streaming; PII
-redaction; the patient-facing model timeout and error path (the spike only times out its own Gemini requests); alerts on executor rejections
+real availability, pricing or policy rules); streaming; the patient-facing model timeout and error path (the spike only times out its own Gemini requests); alerts on executor rejections
 (they are logged). `submit_result` is the runner's own result channel, not a backend tool, so
 it is not in the allowlist table. The result has no `task_state_update`: the server derives
 task state, and `ui` and `pending_action` are filled in by the server, never by a model.
@@ -355,6 +354,21 @@ sent it (anonymous, handoff open). `screened_turn` is the one door to the orches
 The urgent flow that follows a hit (guidance, priority ticket, hold release with Resume booking,
 anonymous counter) is in `assistant/assistant/urgent.py` (issue #48). Out of scope here: the
 anonymous cap and the clinician-reviewed set with the 99% recall gate (URG-01).
+
+## Names out of the model, memory and injection (issue #47, plan 8.5 gate 19, 8.7, 12)
+
+- **Redaction** (`assistant/assistant/privacy.py`): every string sent to a model (patient message,
+  tool results, specialist output, brief) goes through `Redactor`. Known account and profile names
+  become profile labels; phones and emails are removed by shape. Names typed about someone else
+  are caught only best-effort.
+- **Memory** (`assistant/assistant/memory.py`): one server step writes after a normal turn, from
+  patient text only. Four allowed keys, each with a value shape; health details, identifiers and
+  numbers are refused. Facts are re-checked on read.
+- **Briefs** (`delegation.py`): intents are short snake_case labels and entities are short values;
+  free text is replaced or dropped.
+- **Injection:** tool results are wrapped as data, and the executor allowlist is unchanged, so
+  injected text cannot widen an agent's tools. Tests: `test_privacy.py`, `test_memory.py`,
+  `test_injection.py`.
 
 ### Measuring it
 
