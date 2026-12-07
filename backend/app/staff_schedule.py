@@ -357,6 +357,21 @@ def _replace_pattern(
             ),
             {"d": doctor_id, "w": weekday, "s": start, "e": end},
         )
+    tz = _branch_tz(conn, staff.branch_id)
+    holds = conn.execute(
+        text(
+            "SELECT id, start_at, end_at FROM pending_actions WHERE doctor_id = :d "
+            "AND status = 'pending' AND type IN ('booking', 'reschedule') "
+            "AND start_at IS NOT NULL AND end_at > :now"
+        ),
+        {"d": doctor_id, "now": now},
+    ).all()
+    for hold in holds:
+        if not _covered(pattern, tz, hold.start_at, hold.end_at):
+            conn.execute(
+                text("UPDATE pending_actions SET status = 'expired' WHERE id = :i"),
+                {"i": hold.id},
+            )
 
 
 def _pattern(conn: Connection, doctor_id: int) -> dict[int, tuple[time, time]]:
@@ -588,6 +603,13 @@ def move_appointment(
             raise SlotUnavailable from None
         _drop_reminders(conn, appointment_id)
         _reminder(conn, appointment.account_id, appointment_id, slot.start_at, now)
+        conn.execute(  # a staged change on it is void
+            text(
+                "UPDATE pending_actions SET status = 'expired' "
+                "WHERE appointment_id = :i AND status = 'pending'"
+            ),
+            {"i": appointment_id},
+        )
         write_audit(
             conn,
             actor=f"user:{staff.user_id}",
