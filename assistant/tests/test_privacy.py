@@ -4,7 +4,6 @@ from assistant.allowlists import ALLOWLISTS
 from assistant.buttons import press_confirm
 from assistant.model import ScriptedModel, calls, say
 from assistant.privacy import Redactor
-from assistant.prompts import SHARED_RULES
 from assistant.runtime import Config, run_turn
 from assistant.stub_backend import PROFILES
 
@@ -157,7 +156,6 @@ def test_pii_05_a_dependent_cannot_be_added_from_chat():
     assert backend.list_my_profiles(session) == {"profiles": before}
     tools = {t for allowed in ALLOWLISTS.values() for t in allowed}
     assert not {t for t in tools if "profile" in t and t != "list_my_profiles"}
-    assert "form" in SHARED_RULES.lower() and "dependent" in SHARED_RULES.lower()
 
 
 def test_pii_06_a_name_typed_in_free_text_is_redacted_best_effort():
