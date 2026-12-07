@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from .clock import Clock
+from .stub_handoffs import HandoffDesk
 
 if TYPE_CHECKING:
     from .runtime import Session
@@ -131,8 +132,9 @@ def local_label(start_utc: datetime) -> str:
     return f"{local:%A} {local.day} {local:%B} {local.year}, {local:%H:%M} IST"
 
 
-class StubBackend:
+class StubBackend(HandoffDesk):
     def __init__(self, clock: Clock, *, waitlist_enabled: bool = True):
+        self._init_desk()
         self._clock = clock
         # The full plan has a waitlist; the 4-week fast track defers it (plan 14.1).
         self.waitlist_enabled = waitlist_enabled
@@ -148,7 +150,6 @@ class StubBackend:
         self._requests: dict[str, _Request] = {}
         self._appointments: dict[str, _Appointment] = {}
         self._listed: dict[str, set[str]] = {}  # session id -> appointment ids it was shown
-        self._handoffs: dict[str, str] = {}
         self._counters: dict[str, int] = {}
         # Invented seed data: two appointments for account-a, one for account-b.
         start = self._clock.now() + timedelta(days=3)
@@ -414,14 +415,6 @@ class StubBackend:
             session, "reschedule", appointment_id, self._slot_for(session, slot_token)
         )
 
-    def create_handoff(
-        self, session: Session, reason_code: str, summary: str, priority: str | None = None
-    ):
-        if not session.authenticated:
-            return {"status": "anonymous", "branch_phone": BRANCH_PHONE, "offer": "verify_by_otp"}
-        handoff_id = self._handoffs.setdefault(session.account_id, self._next("handoff"))
-        return {"status": "open", "handoff_id": handoff_id}
-
     # ------------------------- host-only: the Confirm button's side, never an agent tool
 
     def confirm_booking(self, session: Session, hold_id: str) -> dict[str, Any]:
@@ -502,9 +495,6 @@ class StubBackend:
         self._expire_holds()
         return self._pending_for(session.account_id)
 
-    def open_handoff(self, session: Session) -> str | None:
-        return self._handoffs.get(session.account_id) if session.authenticated else None
-
     def appointment_profile(self, appointment_id: str) -> str | None:
         return self._appointments[appointment_id].profile_id
 
@@ -526,6 +516,26 @@ class StubBackend:
         if hold is None or hold.account_id != session.account_id:
             return None
         return self._describe(hold.slot) | {"hold_id": hold_id}
+
+    def describe_request(self, session: Session, request_id: str) -> dict[str, str] | None:
+        """A staged cancel or reschedule for its confirm card: the appointment, and for a
+        reschedule the new time. Doctor, service and times only (plan 8.4)."""
+        request = self._requests.get(request_id)
+        if request is None or request.account_id != session.account_id:
+            return None
+        appointment = self._appointments[request.appointment_id]
+        view = self._appointment_view(request.appointment_id, appointment)
+        card = {
+            "request_id": request_id,
+            "kind": request.kind,
+            "appointment_id": request.appointment_id,
+            "doctor_name": view["doctor_name"],
+            "service_name": view["service_name"],
+            "local_label": view["local_label"],
+        }
+        if request.new_slot is not None:
+            card["new_local_label"] = local_label(request.new_slot.start_utc)
+        return card
 
     # ---------------------------------------------------------------- helpers
 

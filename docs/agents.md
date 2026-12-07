@@ -352,8 +352,9 @@ sent it (anonymous, handoff open). `screened_turn` is the one door to the orches
   card shown, never the text. `OutageLog.summary` gives the count and duration for the dashboard.
   It is held in memory; persisting it and the dashboard belong to the monitoring slice.
 
-Out of scope here: the urgent flow itself (ticket, releasing holds, the anonymous counter),
-the anonymous cap and the clinician-reviewed set with the 99% recall gate (URG-01).
+The urgent flow that follows a hit (guidance, priority ticket, hold release with Resume booking,
+anonymous counter) is in `assistant/assistant/urgent.py` (issue #48). Out of scope here: the
+anonymous cap and the clinician-reviewed set with the 99% recall gate (URG-01).
 
 ### Measuring it
 

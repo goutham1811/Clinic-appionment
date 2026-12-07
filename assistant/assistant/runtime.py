@@ -23,9 +23,17 @@ from .delegation import (
 )
 from .executor import Rejection, RunSink, ToolExecutor
 from .model import Model, ModelCallFailed, ModelReply, ModelRequest, RunLimitReached, Usage
-from .prompts import BOOKING_PROMPT, ORCHESTRATOR_PROMPT
+from .prompts import (
+    BOOKING_PROMPT,
+    CANCELLATION_PROMPT,
+    FAQ_PROMPT,
+    ORCHESTRATOR_PROMPT,
+    RESCHEDULE_PROMPT,
+)
 from .stub_backend import local_label
+from .stub_handoffs import REASON_CODES
 from .tools import SUBMIT_RESULT, tools_for
+from .urgent import release_for_resume
 
 SPECIALISTS = ("booking", "reschedule", "cancellation", "faq")
 WRITE_SPECIALISTS = frozenset({"booking", "reschedule", "cancellation"})
@@ -37,6 +45,14 @@ _NEGATED = re.compile(
     r"\b(?:not|never|\w+n't)\s+(?:yet\s+)?(?:been\s+)?(?:booked|confirmed|scheduled)\b", re.I
 )
 _CLAIM = re.compile(r"\b(?:booked|confirmed|scheduled)\b|\ball set\b", re.I)
+SPECIALIST_PROMPTS = {
+    "booking": BOOKING_PROMPT,
+    "reschedule": RESCHEDULE_PROMPT,
+    "cancellation": CANCELLATION_PROMPT,
+    "faq": FAQ_PROMPT,
+}
+NEVER_MIND = re.compile(r"^\s*never\s*mind[.!\s]*$", re.I)
+HANDOFF_CLOSED_REPLY = "Okay, I have closed your request to the branch team. How can I help?"
 FALLBACK_REPLY = (
     "Sorry, I could not finish that. Please try again, or call the branch and we will help."
 )
@@ -51,6 +67,9 @@ class Config:
     specialist_time_budget_s: float = 30.0  # plan 8.5 gate 9: summed model time per specialist run
     timeouts_are_errors: bool = True  # a timed-out specialist is an error result (gate 9)
     disabled_agents: frozenset[str] = frozenset()  # plan 13: per-agent kill switch
+    # Specialists that call the model. The others still return a canned result until their own
+    # tickets (#44, #46, #47) land; the handoff tests turn all four on.
+    live_agents: frozenset[str] = frozenset({"booking"})
 
 
 @dataclass
@@ -220,6 +239,8 @@ def run_turn(
     message: str,
     config: Config = Config(),  # noqa: B008  (frozen dataclass)
 ) -> TurnResult:
+    if session.authenticated and backend.open_handoff(session):
+        return _handoff_open_turn(backend, session, message)
     executor = ToolExecutor(backend)
     sink = RunSink()
     calls: list[CallRecord] = []
@@ -266,6 +287,8 @@ def run_turn(
             record, executor, sess, brief, message, now_label, run_sink, config, backend
         )
         _update_task_state(sess.task_state, brief, result, run_sink)
+        if result.status == "handoff_needed" and not run_sink.urgent:
+            return _handoff_from_specialist(executor, sess, brief.agent, result, run_sink)
         if result.status == "error":
             sess.task_state.consecutive_errors += 1
             if sess.task_state.consecutive_errors >= 2:
@@ -297,7 +320,12 @@ def run_turn(
             content = outcome["result"] if set(outcome) == {"result"} else outcome
             results.append(tool_result_block(use.id, content))
         messages.append({"role": "user", "content": results})
+        if sink.urgent:
+            break  # no more model turns: the server answers an urgent message itself
 
+    _show_emergency_card(sink)
+    if sink.urgent:
+        reply_text = _urgent_reply(backend, session, sink)
     return TurnResult(
         reply=reply_text,
         route=route or "reply",
@@ -308,6 +336,62 @@ def run_turn(
         calls=calls,
         delegations=delegations,
     )
+
+
+def _handoff_open_turn(backend: Any, session: Session, message: str) -> TurnResult:
+    """Gate 18: a ticket is open, so the assistant stays out. The message goes to the staff
+    inbox, no model is called, and the reply is empty. "Never mind" closes the ticket and the
+    assistant resumes."""
+    ui: list[dict[str, Any]] = []
+    if NEVER_MIND.match(message) and backend.never_mind(session):
+        return TurnResult(HANDOFF_CLOSED_REPLY, "handoff_closed", ui, None, None, [], [], 0)
+    backend.post_patient_message(session, message)
+    status = backend.handoff_status(session)
+    if status and status["fallback"]:  # 15 minutes unanswered: the branch phone (D4)
+        ui.append({"type": "handoff_status", **status["fallback"]})
+    return TurnResult("", "handoff_open", ui, None, status, [], [], 0)
+
+
+def _handoff_from_specialist(
+    executor: ToolExecutor, session: Session, agent: str, result: AgentResult, sink: RunSink
+) -> dict[str, Any]:
+    """A specialist that returns ``handoff_needed`` gets one ticket, with itself as the source.
+    If it already called create_handoff, this updates that ticket in place."""
+    request = result.handoff
+    outcome = executor.call(
+        agent,
+        session,
+        "create_handoff",
+        {
+            "reason_code": request.reason_code
+            if request and request.reason_code in REASON_CODES
+            else "agent_error",  # an unknown code from a model is not trusted as a reason
+            "summary": request.summary if request else "The assistant needs staff help.",
+        },
+        sink,
+    )
+    session.task_state.consecutive_errors = 0
+    return {"result": specialist_payload(result), "handoff": outcome}
+
+
+def _urgent_reply(backend: Any, session: Session, sink: RunSink) -> str:
+    """An urgent message a specialist or the orchestrator caught gets the same server-authored
+    guidance as the pre-screen path, never model text. A verified patient's hold or staged
+    request is released with a Resume button; an anonymous patient gets no ticket and no OTP."""
+    emergency = (sink.handoff or {}).get("emergency") or {}
+    notice = emergency.get("message", "If this is an emergency, call 112 or 108 now.")
+    if not session.authenticated:
+        return notice
+    reply, ui, _ = release_for_resume(backend, session, notice)
+    sink.ui.extend(ui)
+    return reply
+
+
+def _show_emergency_card(sink: RunSink) -> None:
+    """An urgent ticket opened by a tool call still shows the server's emergency guidance."""
+    emergency = (sink.handoff or {}).get("emergency")
+    if emergency and not any(c["type"] == "emergency_card" for c in sink.ui):
+        sink.ui.insert(0, {"type": "emergency_card", **emergency})
 
 
 def claims_booked(text: str) -> bool:
@@ -341,7 +425,7 @@ def _handoff_after_failures(
         session,
         "create_handoff",
         {
-            "reason_code": "specialist_failed",
+            "reason_code": "agent_error",
             "summary": "The assistant could not complete the task.",
         },
         sink,
@@ -376,14 +460,14 @@ def run_specialist(
     config: Config,
     backend: Any,
 ) -> AgentResult:
-    if brief.agent != BOOKING:
-        # Only the Booking Agent exists in the spike; the others return a canned result.
-        return AgentResult(status="done", facts=[f"stub: the {brief.agent} agent is not built yet"])
-
+    agent = brief.agent
+    if agent not in config.live_agents:
+        return AgentResult(status="done", facts=[f"stub: the {agent} agent is not built yet"])
     preferences = backend.preferences(session)
-    asked = _ask_branch(backend, session, brief, preferences)
-    if asked is not None:
-        return asked  # plan 9.2: which branch, when not clear or saved; no model call needed
+    if agent == BOOKING:
+        asked = _ask_branch(backend, session, brief, preferences)
+        if asked is not None:
+            return asked  # plan 9.2: which branch, when not clear or saved; no model call needed
 
     ui_from = len(sink.ui)
     pending_before = sink.pending_action
@@ -397,7 +481,7 @@ def run_specialist(
     ]
     tools = [
         tool
-        for tool in tools_for(BOOKING)
+        for tool in tools_for(agent)
         if tool["name"] != "join_waitlist" or backend.waitlist_enabled
     ]
     tools.append(SUBMIT_RESULT)
@@ -408,7 +492,7 @@ def run_specialist(
             return error_result("the agent ran out of time")
         try:
             reply = record(
-                ModelRequest(BOOKING, BOOKING_PROMPT, tools, messages, config.max_tokens)
+                ModelRequest(agent, SPECIALIST_PROMPTS[agent], tools, messages, config.max_tokens)
             )
         except RunLimitReached:
             raise
@@ -438,7 +522,7 @@ def run_specialist(
                     pending_action=_new_pending(sink, pending_before),
                     ui=sink.ui[ui_from:],
                 )
-            outcome = executor.call(BOOKING, session, use.name, use.input, sink)
+            outcome = executor.call(agent, session, use.name, use.input, sink)
             results.append(tool_result_block(use.id, outcome))
         messages.append({"role": "user", "content": results})
     return error_result("the agent ran out of tool rounds")

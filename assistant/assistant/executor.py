@@ -74,6 +74,7 @@ class RunSink:
     shown_slots: list[dict[str, str]] = field(default_factory=list)
     pending_action: dict[str, str] | None = None
     handoff: dict[str, Any] | None = None
+    urgent: bool = False  # a model raised reason "urgent": the server runs the urgent flow
 
 
 Handler = Callable[["Session", dict[str, Any], RunSink], dict[str, Any]]
@@ -142,8 +143,17 @@ class ToolExecutor:
         handler = self._handlers.get(tool)
         if handler is None:
             return {"error": "tool_not_available"}
+        if tool == "create_handoff":
+            # The server names the source agent: it is the caller, never a model argument.
+            # Priority and branch also stay server-side: only the pre-screen flow sets them.
+            args = {
+                k: v for k, v in args.items() if k not in ("priority", "branch_id", "source_agent")
+            } | {"source_agent": agent}
         try:
-            return handler(session, args, sink)
+            result = handler(session, args, sink)
+            if tool == "create_handoff" and args.get("reason_code") == "urgent":
+                sink.urgent = True
+            return result
         except BackendError as refusal:
             return {"error": refusal.code}
         except InvalidArguments:
@@ -166,7 +176,7 @@ class ToolExecutor:
             if name in STAGING_TOOLS:
                 staged_id = result["hold_id"] if name == "hold_slot" else result["request_id"]
                 sink.pending_action = {"type": STAGING_TOOLS[name], "id": staged_id}
-            if name == "create_handoff":
+            if name == "create_handoff" and not (sink.handoff or {}).get("emergency"):
                 sink.handoff = result
             return result
 
