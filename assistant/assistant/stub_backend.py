@@ -517,6 +517,26 @@ class StubBackend(HandoffDesk):
             return None
         return self._describe(hold.slot) | {"hold_id": hold_id}
 
+    def describe_request(self, session: Session, request_id: str) -> dict[str, str] | None:
+        """A staged cancel or reschedule for its confirm card: the appointment, and for a
+        reschedule the new time. Doctor, service and times only (plan 8.4)."""
+        request = self._requests.get(request_id)
+        if request is None or request.account_id != session.account_id:
+            return None
+        appointment = self._appointments[request.appointment_id]
+        view = self._appointment_view(request.appointment_id, appointment)
+        card = {
+            "request_id": request_id,
+            "kind": request.kind,
+            "appointment_id": request.appointment_id,
+            "doctor_name": view["doctor_name"],
+            "service_name": view["service_name"],
+            "local_label": view["local_label"],
+        }
+        if request.new_slot is not None:
+            card["new_local_label"] = local_label(request.new_slot.start_utc)
+        return card
+
     # ---------------------------------------------------------------- helpers
 
     @staticmethod

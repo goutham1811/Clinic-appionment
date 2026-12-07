@@ -74,6 +74,7 @@ class RunSink:
     shown_slots: list[dict[str, str]] = field(default_factory=list)
     pending_action: dict[str, str] | None = None
     handoff: dict[str, Any] | None = None
+    urgent: bool = False  # a model raised reason "urgent": the server runs the urgent flow
 
 
 Handler = Callable[["Session", dict[str, Any], RunSink], dict[str, Any]]
@@ -149,7 +150,10 @@ class ToolExecutor:
                 k: v for k, v in args.items() if k not in ("priority", "branch_id", "source_agent")
             } | {"source_agent": agent}
         try:
-            return handler(session, args, sink)
+            result = handler(session, args, sink)
+            if tool == "create_handoff" and args.get("reason_code") == "urgent":
+                sink.urgent = True
+            return result
         except BackendError as refusal:
             return {"error": refusal.code}
         except InvalidArguments:

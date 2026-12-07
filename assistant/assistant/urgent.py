@@ -42,6 +42,16 @@ def run_urgent_flow(
         backend.count_anonymous_urgent(branch_id, stage)
         return UrgentOutcome(reply=notice)
     outcome = backend.escalate_urgent(session, message, branch_id)
+    ui: list[dict[str, Any]] = [{"type": "handoff_status", **_status(outcome)}]
+    reply, released_ui, released = release_for_resume(backend, session, notice)
+    return UrgentOutcome(reply, ui + released_ui, outcome, released)
+
+
+def release_for_resume(
+    backend: Any, session: Session, notice: str
+) -> tuple[str, list[dict[str, Any]], dict[str, Any] | None]:
+    """Release the verified patient's hold or staged request and reset the task state. Returns
+    the reply (the notice, plus the released lines) and the Resume button, if any."""
     released = backend.release_for_urgent(session)
     state = session.task_state
     state.hold_id = None
@@ -49,20 +59,17 @@ def run_urgent_flow(
     state.offered_slots = []
     state.last_question = None
     state.consecutive_errors = 0
-    ui: list[dict[str, Any]] = [{"type": "handoff_status", **_status(outcome)}]
-    reply = notice
-    if released:
-        reply += f"\n\n{HOLD_RELEASED_LINE}"
-        reply += RESUME_LINE
-        ui.append(
-            {
-                "type": "resume",
-                "actions": ["resume_booking"],
-                "resume_token": released["resume_token"],
-                "resume_until": released["resume_until"].isoformat(),
-            }
-        )
-    return UrgentOutcome(reply, ui, outcome, released)
+    if not released:
+        return notice, [], None
+    ui = [
+        {
+            "type": "resume",
+            "actions": ["resume_booking"],
+            "resume_token": released["resume_token"],
+            "resume_until": released["resume_until"].isoformat(),
+        }
+    ]
+    return f"{notice}\n\n{HOLD_RELEASED_LINE}{RESUME_LINE}", ui, released
 
 
 def _status(outcome: dict[str, Any]) -> dict[str, Any]:

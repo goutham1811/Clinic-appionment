@@ -126,6 +126,14 @@ class HandoffDesk:
         """One open ticket per account. A repeat call updates it in place, never adds one."""
         from .stub_backend import BRANCH_PHONE, BackendError
 
+        if not session.authenticated and reason_code == "urgent":
+            # The urgent card never offers OTP (D53); the content-free counter notes it.
+            self.count_anonymous_urgent(None, "model")
+            return {
+                "status": "anonymous",
+                "branch_phone": BRANCH_PHONE,
+                "emergency": self._emergency(None),
+            }
         if not session.authenticated:  # no verified phone, no ticket (D13)
             return {"status": "anonymous", "branch_phone": BRANCH_PHONE, "offer": "verify_by_otp"}
         if reason_code not in REASON_CODES:

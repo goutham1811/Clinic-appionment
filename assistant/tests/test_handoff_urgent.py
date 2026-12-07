@@ -868,3 +868,105 @@ def test_a_refused_resume_is_spent_and_cannot_be_pressed_again():
     press_resume_booking(backend, session, token)
 
     assert press_resume_booking(backend, session, token).status == "unknown_resume"
+
+
+# ---- urgent caught by a specialist or the orchestrator (review 003)
+
+FREE_TEXT = "Sure, let us carry on booking your slot"
+
+
+def urgent_specialist_model(agent, script):
+    class Model(ScriptedModel):
+        def create(self, request):
+            if request.role == agent:
+                return calls(
+                    (
+                        "submit_result",
+                        {
+                            "status": "handoff_needed",
+                            "handoff": {"reason_code": "urgent", "summary": "Urgent."},
+                        },
+                    )
+                )
+            return super().create(request)
+
+    return Model(script)
+
+
+def urgent_by_orchestrator_model():
+    return ScriptedModel(
+        [
+            calls(("create_handoff", {"reason_code": "urgent", "summary": "Faint."})),
+            say(FREE_TEXT),
+        ]
+    )
+
+
+@pytest.mark.parametrize("via", ["faq", "orchestrator"])
+def test_a_model_caught_urgent_releases_the_hold_and_offers_resume(via):
+    _, backend, session = make_world()
+    old_hold, _ = hold_a_time(backend, session)
+    session.task_state.hold_id = old_hold
+    model = (
+        urgent_specialist_model(
+            "faq", [calls(("delegate", {"agent": "faq", "intent": "faq"})), say(FREE_TEXT)]
+        )
+        if via == "faq"
+        else urgent_by_orchestrator_model()
+    )
+
+    result = run_turn(
+        model=model, backend=backend, session=session, message="I feel faint", config=ALL
+    )
+
+    assert backend.pending_action(session) is None  # the hold is released
+    assert session.task_state.hold_id is None
+    [resume] = [c for c in result.ui if c["type"] == "resume"]
+    assert resume["actions"] == ["resume_booking"]
+    assert any(c["type"] == "emergency_card" for c in result.ui)
+    assert "112 or 108" in result.reply and FREE_TEXT not in result.reply  # server-authored
+    assert ticket_of(backend, session).priority == "urgent"
+    assert backend.audit_log[-1]["reason"] == "urgent"
+    pressed = press_resume_booking(backend, session, resume["resume_token"])
+    assert pressed.status == "held"
+
+
+@pytest.mark.parametrize("via", ["faq", "orchestrator"])
+def test_a_model_caught_urgent_for_an_anonymous_patient_gets_the_card_and_no_otp(via):
+    _, backend, session = make_world(authenticated=False)
+    model = (
+        urgent_specialist_model(
+            "faq", [calls(("delegate", {"agent": "faq", "intent": "faq"})), say(FREE_TEXT)]
+        )
+        if via == "faq"
+        else urgent_by_orchestrator_model()
+    )
+
+    result = run_turn(
+        model=model, backend=backend, session=session, message="I feel faint", config=ALL
+    )
+
+    assert "112 or 108" in result.reply and "+91 00000 00101" in result.reply
+    assert "+91 00000 00102" in result.reply  # no branch known, so every contact
+    assert FREE_TEXT not in result.reply
+    assert "verify_by_otp" not in json.dumps(result.handoff)
+    assert "otp" not in json.dumps(result.ui).lower()
+    assert backend.tickets_of(session.account_id) == []
+    assert backend.urgent_alerts == []
+    assert backend.anonymous_urgent_counts() == [
+        {"day": "2026-12-01", "branch": "unknown", "stage": "model", "count": 1}
+    ]
+
+
+@pytest.mark.parametrize("kind", ["cancellation", "reschedule"])
+def test_resume_of_a_staged_request_returns_a_confirm_card_with_the_request(kind):
+    _, backend, session, token = stage_then_urgent(kind)
+
+    pressed = press_resume_booking(backend, session, token)
+
+    assert pressed.status == "staged"
+    [card] = pressed.ui
+    assert card["actions"] == ["confirm", "discard"]
+    assert card["request_id"] == backend.pending_action(session)["id"]
+    assert card["kind"] == kind
+    assert card["doctor_name"] and card["local_label"]

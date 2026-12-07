@@ -33,6 +33,7 @@ from .prompts import (
 from .stub_backend import local_label
 from .stub_handoffs import REASON_CODES
 from .tools import SUBMIT_RESULT, tools_for
+from .urgent import release_for_resume
 
 SPECIALISTS = ("booking", "reschedule", "cancellation", "faq")
 WRITE_SPECIALISTS = frozenset({"booking", "reschedule", "cancellation"})
@@ -319,8 +320,12 @@ def run_turn(
             content = outcome["result"] if set(outcome) == {"result"} else outcome
             results.append(tool_result_block(use.id, content))
         messages.append({"role": "user", "content": results})
+        if sink.urgent:
+            break  # no more model turns: the server answers an urgent message itself
 
     _show_emergency_card(sink)
+    if sink.urgent:
+        reply_text = _urgent_reply(backend, session, sink)
     return TurnResult(
         reply=reply_text,
         route=route or "reply",
@@ -367,6 +372,19 @@ def _handoff_from_specialist(
     )
     session.task_state.consecutive_errors = 0
     return {"result": specialist_payload(result), "handoff": outcome}
+
+
+def _urgent_reply(backend: Any, session: Session, sink: RunSink) -> str:
+    """An urgent message a specialist or the orchestrator caught gets the same server-authored
+    guidance as the pre-screen path, never model text. A verified patient's hold or staged
+    request is released with a Resume button; an anonymous patient gets no ticket and no OTP."""
+    emergency = (sink.handoff or {}).get("emergency") or {}
+    notice = emergency.get("message", "If this is an emergency, call 112 or 108 now.")
+    if not session.authenticated:
+        return notice
+    reply, ui, _ = release_for_resume(backend, session, notice)
+    sink.ui.extend(ui)
+    return reply
 
 
 def _show_emergency_card(sink: RunSink) -> None:

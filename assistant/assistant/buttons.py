@@ -74,7 +74,11 @@ def press_resume_booking(backend: Any, session: Session, resume_token: str) -> B
         return ButtonResult(
             "held", "I have held that time again. Press Confirm to book it.", ui=[card]
         )
-    return ButtonResult("staged", "Your request is ready again. Press Confirm to apply it.")
+    described = backend.describe_request(session, outcome["request_id"])
+    card = {"type": "appointment", "actions": ["confirm", "discard"], **(described or {})}
+    return ButtonResult(
+        "staged", "Your request is ready again. Press Confirm to apply it.", ui=[card]
+    )
 
 
 def press_never_mind(backend: Any, session: Session) -> ButtonResult:
