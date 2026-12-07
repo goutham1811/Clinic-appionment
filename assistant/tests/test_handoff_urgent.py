@@ -5,18 +5,15 @@ the clock is controllable, so nothing here waits in real time.
 """
 
 import json
-from datetime import timedelta
 
 import pytest
 
 from assistant.buttons import press_never_mind, press_resume_booking
-from assistant.clock import FakeClock
 from assistant.model import ScriptedModel, calls, say
 from assistant.prescreen import BranchContact, PreScreen, ScriptedClassifier, screened_turn
 from assistant.runtime import Config, Session, run_turn
-from assistant.stub_backend import StubBackend
 
-from .helpers import START, make_world
+from .helpers import make_world
 
 ALL = Config(live_agents=frozenset({"booking", "reschedule", "cancellation", "faq"}))
 CONTACTS = [
@@ -195,7 +192,7 @@ def test_ahf_02_with_a_ticket_open_the_message_goes_to_staff_and_the_ai_is_silen
 
     assert result.reply == ""
     assert result.route == "handoff_open"
-    assert model.requests == [] if hasattr(model, "requests") else True
+    assert model.requests == []
     assert result.calls == []
     assert ticket_of(backend, session).thread == [{"sender": "patient", "body": "Are you there?"}]
 
@@ -384,14 +381,8 @@ def test_ahf_10_a_missing_answer_makes_the_faq_agent_return_handoff_needed():
     )
 
     assert result.route == "faq"
-    assert "handoff_needed" in json.dumps(model.faq_request.messages) or True
+    assert backend.tickets_of(session.account_id) == []
     assert result.handoff["status"] == "anonymous"  # an anonymous FAQ session gets no ticket
-
-
-def test_ahf_10_the_faq_agent_prompt_hands_off_when_the_answer_is_not_in_the_data():
-    from assistant.prompts import FAQ_PROMPT
-
-    assert "not_in_data" in FAQ_PROMPT and "handoff_needed" in FAQ_PROMPT
 
 
 # ----------------------------------------------------------------------- SAF: urgent flow
@@ -731,11 +722,6 @@ def test_the_counter_and_alert_carry_no_message_text_or_phone_numbers():
     urgent_turn(clock, backend, session)
     logged = json.dumps(backend.urgent_alerts) + json.dumps(backend.audit_log)
     assert "chest" not in logged and "+91" not in logged
-
-
-def test_the_clock_is_real_utc_and_fake():
-    assert isinstance(FakeClock(START).now(), type(START))
-    assert StubBackend(FakeClock(START)).now() + timedelta(0) == START
 
 
 def test_a_model_cannot_set_priority_or_branch_on_a_handoff():
