@@ -33,7 +33,7 @@ DESK_CLOSES = time(20, 0)
 FALLBACK_AFTER = timedelta(minutes=15)  # D4
 EMERGENCY_LINE = "112 or 108"
 EMERGENCY_CONTACTS = {"branch-1": "+91 00000 00101", "branch-2": "+91 00000 00102"}
-DEFAULT_BRANCH = "branch-1"
+ALL_BRANCHES = "all"  # an unknown branch alerts every branch, never a guessed one (D53)
 URGENT_SUMMARY = "Urgent message from the patient. See the thread."
 CLOSED_BY = ("staff", "patient", "system")
 
@@ -42,7 +42,7 @@ CLOSED_BY = ("staff", "patient", "system")
 class _Ticket:
     id: str
     account_id: str
-    branch_id: str
+    branch_id: str | None  # None when the patient's branch is not known
     reason_code: str
     source_agent: str
     summary: str
@@ -155,7 +155,7 @@ class HandoffDesk:
             ticket = _Ticket(
                 self._next("handoff"),
                 session.account_id,
-                branch_id or DEFAULT_BRANCH,
+                branch_id if branch_id in EMERGENCY_CONTACTS else None,
                 reason_code,
                 source_agent,
                 summary,
@@ -185,12 +185,13 @@ class HandoffDesk:
         if ticket.urgent_escalated:
             return False
         ticket.urgent_escalated = True
-        self.urgent_alerts.append({"ticket_id": ticket.id, "branch_id": ticket.branch_id})
+        branch = ticket.branch_id or ALL_BRANCHES
+        self.urgent_alerts.append({"ticket_id": ticket.id, "branch_id": branch})
         self.audit_log.append(
             {
                 "action": "handoff.urgent_escalate",
                 "entity_id": ticket.id,
-                "branch": ticket.branch_id,
+                "branch": branch,
             }
         )
         return True
@@ -210,14 +211,19 @@ class HandoffDesk:
         return result
 
     @staticmethod
-    def _emergency(branch_id: str) -> dict[str, str]:
-        contact = EMERGENCY_CONTACTS.get(branch_id, EMERGENCY_CONTACTS[DEFAULT_BRANCH])
+    def _emergency(branch_id: str | None) -> dict[str, str]:
+        """The selected branch's contact; with no known branch, every branch's (D53)."""
+        if branch_id in EMERGENCY_CONTACTS:
+            contact = EMERGENCY_CONTACTS[branch_id]
+            tail = f"the branch emergency contact on {contact}"
+        else:
+            contact = ", ".join(EMERGENCY_CONTACTS.values())
+            tail = f"a branch emergency contact on {' or '.join(EMERGENCY_CONTACTS.values())}"
         return {
             "emergency_line": EMERGENCY_LINE,
             "branch_emergency_contact": contact,
             "message": (
-                f"If this is an emergency, call {EMERGENCY_LINE} now. You can also call the "
-                f"branch emergency contact on {contact}."
+                f"If this is an emergency, call {EMERGENCY_LINE} now. You can also call {tail}."
             ),
         }
 
@@ -361,6 +367,15 @@ class HandoffDesk:
             }
         if self._pending_for(session.account_id):
             raise BackendError("pending_action_exists")
+        if released.kind != "booking" and not self._target_still_valid(session, released, now):
+            del self._released[token]
+            return {
+                "status": "appointment_changed",
+                "message": (
+                    "That appointment has changed or is no longer available, so I did not "
+                    f"restart the {released.kind}. Please check your appointments."
+                ),
+            }
         slot = released.slot
         if slot is not None and (
             slot.start_utc <= now or self._taken(slot.doctor_id, slot.start_utc)
@@ -390,6 +405,17 @@ class HandoffDesk:
             now + REQUEST_TTL,
         )
         return {"status": "staged", "kind": released.kind, "request_id": request_id}
+
+    def _target_still_valid(self, session: Session, released: _Released, now: datetime) -> bool:
+        """The released cancel or reschedule's appointment must still exist, still be this
+        patient's, still be confirmed and not have started."""
+        appointment = self._appointments.get(released.appointment_id or "")
+        return (
+            appointment is not None
+            and appointment.account_id == session.account_id
+            and appointment.status == "confirmed"
+            and appointment.start_utc > now
+        )
 
     def count_anonymous_urgent(self, branch_id: str | None, stage: str) -> None:
         """Content-free: day, branch or "unknown", and stage. No text, IP or session id."""

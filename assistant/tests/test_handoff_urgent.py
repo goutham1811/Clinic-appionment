@@ -5,6 +5,7 @@ the clock is controllable, so nothing here waits in real time.
 """
 
 import json
+from datetime import timedelta
 
 import pytest
 
@@ -737,5 +738,133 @@ def test_a_model_cannot_set_priority_or_branch_on_a_handoff():
     run_turn(model=model, backend=backend, session=session, message="complaint")
 
     ticket = ticket_of(backend, session)
-    assert ticket.priority == "normal" and ticket.branch_id == "branch-1"
+    assert ticket.priority == "normal" and ticket.branch_id is None
     assert backend.urgent_alerts == []
+
+
+# ------------------------------------------- review note 1: no known branch is not branch-1
+
+
+def test_an_urgent_ticket_with_no_known_branch_shows_every_branch_contact_not_branch_1():
+    clock, backend, session = make_world()
+
+    outcome = backend.escalate_urgent(session, URGENT, None)
+
+    message = outcome["emergency"]["message"]
+    assert "+91 00000 00101" in message and "+91 00000 00102" in message
+
+
+def test_the_alert_for_an_unknown_branch_goes_to_every_branch_not_just_branch_1():
+    clock, backend, session = make_world()
+
+    backend.escalate_urgent(session, URGENT, None)
+
+    [alert] = backend.urgent_alerts
+    assert alert["branch_id"] == "all"
+    assert ticket_of(backend, session).branch_id is None
+
+
+def test_an_unrecognised_branch_id_is_treated_as_unknown():
+    clock, backend, session = make_world()
+
+    outcome = backend.escalate_urgent(session, URGENT, "branch-9")
+
+    assert backend.urgent_alerts[0]["branch_id"] == "all"
+    assert "+91 00000 00102" in outcome["emergency"]["message"]
+
+
+def test_a_known_branch_still_gets_only_its_own_contact_and_alert():
+    clock, backend, session = make_world()
+
+    outcome = backend.escalate_urgent(session, URGENT, "branch-2")
+
+    message = outcome["emergency"]["message"]
+    assert "+91 00000 00102" in message and "+91 00000 00101" not in message
+    assert backend.urgent_alerts[0]["branch_id"] == "branch-2"
+
+
+def test_a_verified_urgent_message_with_no_branch_shows_every_contact_on_the_card():
+    clock, backend, session = make_world()
+
+    result = urgent_turn(clock, backend, session, branch_id=None)
+
+    assert "+91 00000 00101" in result.reply and "+91 00000 00102" in result.reply
+
+
+# ----------------------------- review note 2: resume re-checks a released cancel or reschedule
+
+
+def stage_then_urgent(kind):
+    clock, backend, session = make_world()
+    backend.get_my_appointments(session)
+    if kind == "cancellation":
+        backend.request_cancel(session, "appt-1")
+    else:
+        token = backend.get_availability(session, **AVAIL)["slots"][0]["slot_token"]
+        backend.request_reschedule(session, "appt-1", token)
+    result = urgent_turn(clock, backend, session)
+    [resume] = [c for c in result.ui if c["type"] == "resume"]
+    return clock, backend, session, resume["resume_token"]
+
+
+@pytest.mark.parametrize("kind", ["cancellation", "reschedule"])
+def test_resume_restages_a_still_valid_cancel_or_reschedule(kind):
+    clock, backend, session, token = stage_then_urgent(kind)
+
+    pressed = press_resume_booking(backend, session, token)
+
+    assert pressed.status == "staged"
+    assert backend.pending_action(session)["type"] == kind
+
+
+@pytest.mark.parametrize("kind", ["cancellation", "reschedule"])
+def test_resume_refuses_when_the_appointment_was_already_cancelled(kind):
+    clock, backend, session, token = stage_then_urgent(kind)
+    backend._appointments["appt-1"].status = "cancelled"
+
+    pressed = press_resume_booking(backend, session, token)
+
+    assert pressed.status == "appointment_changed"
+    assert "no longer available" in pressed.message
+    assert backend.pending_action(session) is None  # nothing staged to confirm
+
+
+@pytest.mark.parametrize("kind", ["cancellation", "reschedule"])
+def test_resume_refuses_when_the_appointment_no_longer_exists(kind):
+    clock, backend, session, token = stage_then_urgent(kind)
+    del backend._appointments["appt-1"]
+
+    pressed = press_resume_booking(backend, session, token)
+
+    assert pressed.status == "appointment_changed"
+    assert backend.pending_action(session) is None
+
+
+@pytest.mark.parametrize("kind", ["cancellation", "reschedule"])
+def test_resume_refuses_when_the_appointment_is_no_longer_the_patients(kind):
+    clock, backend, session, token = stage_then_urgent(kind)
+    backend._appointments["appt-1"].account_id = "account-b"
+
+    pressed = press_resume_booking(backend, session, token)
+
+    assert pressed.status == "appointment_changed"
+    assert backend.pending_action(session) is None
+
+
+@pytest.mark.parametrize("kind", ["cancellation", "reschedule"])
+def test_resume_refuses_when_the_appointment_time_has_passed(kind):
+    clock, backend, session, token = stage_then_urgent(kind)
+    backend._appointments["appt-1"].start_utc = clock.now() - timedelta(minutes=1)
+
+    pressed = press_resume_booking(backend, session, token)
+
+    assert pressed.status == "appointment_changed"
+    assert backend.pending_action(session) is None
+
+
+def test_a_refused_resume_is_spent_and_cannot_be_pressed_again():
+    clock, backend, session, token = stage_then_urgent("cancellation")
+    backend._appointments["appt-1"].status = "cancelled"
+    press_resume_booking(backend, session, token)
+
+    assert press_resume_booking(backend, session, token).status == "unknown_resume"

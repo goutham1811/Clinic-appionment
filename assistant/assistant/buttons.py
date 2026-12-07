@@ -65,7 +65,7 @@ def press_resume_booking(backend: Any, session: Session, resume_token: str) -> B
         outcome = backend.resume_after_urgent(session, resume_token)
     except BackendError as refusal:
         return ButtonResult(refusal.code, "I could not resume that.")
-    if outcome["status"] in ("expired", "slot_taken"):
+    if outcome["status"] in ("expired", "slot_taken", "appointment_changed"):
         return ButtonResult(outcome["status"], outcome["message"], outcome.get("actions", []))
     if outcome["status"] == "held":
         described = backend.describe_hold(session, outcome["hold_id"])
