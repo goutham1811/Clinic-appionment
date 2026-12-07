@@ -161,7 +161,7 @@ def test_a_stalled_turn_fails_and_is_counted_and_the_next_turns_still_run():
     assert not stats.limit_hit
 
 
-def test_a_paired_turn_that_times_out_is_a_failure_and_the_run_moves_to_the_next_conversation():
+def test_a_specialist_timeout_is_an_error_result_so_the_paired_turn_still_completes():
     from .test_spike import ScriptedRoles
 
     class StallsOnBooking:
@@ -182,10 +182,11 @@ def test_a_paired_turn_that_times_out_is_a_failure_and_the_run_moves_to_the_next
 
     pairs, errors = run_paired(model, scenarios=[("a", "b"), ("c",)], repeats=1, stats=stats)
 
-    assert len(pairs) == 1 and len(errors) == 2  # conversation 1 failed (turn 0 and turn 1)
-    assert pairs[0].scenario == 1  # conversation 2 ran
-    assert stats.timed_out_turns == 1 and stats.timeouts == 5
-    assert stats.failed == 2  # the turn that failed and the turn that could not run
+    # Production counts a specialist timeout as an error result (plan 8.6), so it no longer aborts
+    # the turn: every turn completes and the timeouts stay in the stats.
+    assert len(pairs) == 3 and errors == []
+    assert stats.timed_out_turns == 0 and stats.timeouts == 5
+    assert stats.failed == 0
 
 
 # --------------------------------------------------------------- the run: overall limit

@@ -49,7 +49,7 @@ class Config:
     max_delegations: int = 3  # plan 4.4: at most 3 delegations per patient message
     max_tokens: int = 1024
     specialist_time_budget_s: float = 30.0  # plan 8.5 gate 9: summed model time per specialist run
-    timeouts_are_errors: bool = False  # a timed-out specialist becomes an error result (gate 9)
+    timeouts_are_errors: bool = True  # a timed-out specialist is an error result (gate 9)
     disabled_agents: frozenset[str] = frozenset()  # plan 13: per-agent kill switch
 
 

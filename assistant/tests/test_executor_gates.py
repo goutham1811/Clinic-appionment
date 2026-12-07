@@ -482,11 +482,41 @@ def test_gat_18_a_specialist_that_times_out_is_an_error_not_a_crashed_turn():
         backend=backend,
         session=session,
         message="book cardiology",
-        config=Config(timeouts_are_errors=True),
     )
 
     assert result.reply == "Let me try again later."
     assert session.task_state.consecutive_errors == 1
+
+
+def test_production_config_counts_specialist_timeouts_as_errors():
+    assert Config().timeouts_are_errors is True
+
+
+def test_gat_18_a_specialist_that_times_out_twice_opens_exactly_one_handoff():
+    _, backend, session = make_world()
+
+    class Stalls(Flaky):
+        def create(self, request):
+            self.requests.append(request)
+            if request.role == "booking":
+                raise ModelCallFailed("timed out", timed_out=True, timeouts=5)
+            return self.steps.pop(0)
+
+    model = Stalls(
+        [
+            calls(("delegate", BOOK_SATURDAY_MORNING)),
+            calls(("delegate", BOOK_SATURDAY_MORNING)),
+            say("I have asked the front desk to help you."),
+        ]
+    )
+
+    result = run_turn(model=model, backend=backend, session=session, message="book cardiology")
+
+    assert result.handoff is not None and result.handoff["status"] == "open"
+    assert backend.open_handoff(session) == result.handoff["handoff_id"]
+    assert last_tool_result(model.requests[-1])["error"] == "specialist_failed_twice"
+    assert session.task_state.consecutive_errors == 0
+    assert len(backend._handoffs) == 1
 
 
 def test_gat_19_a_disabled_agent_is_unavailable_and_the_others_still_work():
