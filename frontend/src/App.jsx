@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, setToken } from "./api.js";
+import Inbox from "./Inbox.jsx";
 import Schedule from "./Schedule.jsx";
 
 function Login({ onLoggedIn }) {
@@ -49,5 +50,16 @@ function Login({ onLoggedIn }) {
 
 export default function App() {
   const [session, setSession] = useState(null);
-  return session ? <Schedule session={session} onSignOut={() => { setToken(null); setSession(null); }} /> : <Login onLoggedIn={setSession} />;
+  const [view, setView] = useState("schedule");
+  if (!session) return <Login onLoggedIn={setSession} />;
+  const signOut = () => { setToken(null); setSession(null); setView("schedule"); };
+  return (
+    <>
+      <nav aria-label="Portal" className="mx-auto flex max-w-5xl gap-4 px-4 pt-4 text-sm">
+        <button onClick={() => setView("schedule")} aria-current={view === "schedule"} className="underline">Schedule</button>
+        <button onClick={() => setView("inbox")} aria-current={view === "inbox"} className="underline">Inbox</button>
+      </nav>
+      {view === "inbox" ? <Inbox /> : <Schedule session={session} onSignOut={signOut} />}
+    </>
+  );
 }
