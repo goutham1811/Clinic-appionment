@@ -578,7 +578,7 @@ def move_appointment(
         _doctor(conn, staff, doctor_id, lock=True)
         if appointment.status != "confirmed":
             raise WrongState("not_confirmed", "Only a confirmed appointment can be moved.")
-        # A time cannot clash with itself: step the appointment aside while the engine looks.
+        # A time cannot clash with itself: the engine looks past the appointment being moved.
         slot = _find_open_slot(
             conn,
             secret=secret,
@@ -587,6 +587,7 @@ def move_appointment(
             doctor_id=doctor_id,
             service_id=appointment.service_id,
             start_at=start_at,
+            exclude_appointment_id=appointment_id,
         )
         if slot is None:
             raise SlotUnavailable

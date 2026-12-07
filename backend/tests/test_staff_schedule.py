@@ -173,6 +173,42 @@ def test_stf02_staff_move_the_listed_appointment_then_retry_succeeds(client, cli
     assert block(client, clinic, window(WED, 9, 12)).status_code == 201
 
 
+def move(client, clinic, start: datetime, headers=None):
+    return client.post(
+        f"/staff/appointments/{clinic.appointment}/move",
+        json={"doctor_id": clinic.doctor_a, "start_at": start.isoformat()},
+        headers=headers or clinic.a,
+    )
+
+
+def test_a_30_minute_appointment_can_move_15_minutes_on_the_same_doctor(client, clinic):
+    """The appointment's own 10:00-10:30 slot must not block a move that overlaps it."""
+    moved = move(client, clinic, ist(WED, 10, 15))
+
+    assert moved.status_code == 200, moved.text
+    with clinic.db.connect() as conn:
+        start_at = conn.execute(
+            text("SELECT start_at FROM appointments WHERE id = :i"), {"i": clinic.appointment}
+        ).scalar_one()
+    assert start_at == ist(WED, 10, 15)
+    assert status_of(clinic.db, clinic.appointment) == "confirmed"
+
+
+def test_a_move_onto_another_patients_overlapping_appointment_is_still_refused(client, clinic):
+    other = walk_in(client, clinic)
+    assert book(client, clinic, other, ist(WED, 10, 30)).status_code == 201
+
+    moved = move(client, clinic, ist(WED, 10, 15))  # 10:15-10:45 overlaps the 10:30 booking
+
+    assert moved.status_code == 409
+    assert moved.json()["detail"]["code"] == "slot_unavailable"
+    with clinic.db.connect() as conn:
+        start_at = conn.execute(
+            text("SELECT start_at FROM appointments WHERE id = :i"), {"i": clinic.appointment}
+        ).scalar_one()
+    assert start_at == ist(WED, 10)  # untouched
+
+
 def test_stf02_staff_cancel_without_sms_consent_still_cancels_and_records_the_notice(
     client, clinic, sms
 ):
