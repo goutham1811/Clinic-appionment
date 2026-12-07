@@ -58,8 +58,9 @@ export default function App() {
       <nav aria-label="Portal" className="mx-auto flex max-w-5xl gap-4 px-4 pt-4 text-sm">
         <button onClick={() => setView("schedule")} aria-current={view === "schedule"} className="underline">Schedule</button>
         <button onClick={() => setView("inbox")} aria-current={view === "inbox"} className="underline">Inbox</button>
+        <button onClick={signOut} className="ml-auto underline">Sign out</button>
       </nav>
-      {view === "inbox" ? <Inbox /> : <Schedule session={session} onSignOut={signOut} />}
+      {view === "inbox" ? <Inbox /> : <Schedule />}
     </>
   );
 }

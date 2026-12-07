@@ -136,7 +136,7 @@ function WalkInBooking({ doctors, onBooked }) {
   );
 }
 
-export default function Schedule({ onSignOut }) {
+export default function Schedule() {
   const [doctors, setDoctors] = useState([]);
   const [appointments, setAppointments] = useState([]);
   const [error, setError] = useState("");
@@ -171,9 +171,8 @@ export default function Schedule({ onSignOut }) {
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-4">
-      <header className="flex items-center justify-between">
+      <header>
         <h1 className="text-xl font-semibold">Branch schedule</h1>
-        <button onClick={onSignOut} className="text-sm underline">Sign out</button>
       </header>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
 
