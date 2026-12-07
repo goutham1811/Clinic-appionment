@@ -240,6 +240,59 @@ def test_time_off_lapses_a_live_hold_inside_the_window(client, clinic, clock):
         assert conn.execute(text("SELECT status FROM pending_actions")).scalar_one() == "expired"
 
 
+def stage(clinic, clock, kind, start_hour, appointment_id=None):
+    with clinic.db.begin() as conn:
+        return conn.execute(
+            text(
+                "INSERT INTO pending_actions (account_id, profile_id, type, appointment_id, "
+                "doctor_id, service_id, start_at, end_at, status, expires_at, created_at) "
+                "VALUES (:a, :p, :k, :ap, :d, :s, :st, :en, 'pending', :exp, :now) RETURNING id"
+            ),
+            {
+                "a": clinic.account, "p": clinic.profile, "k": kind, "ap": appointment_id,
+                "d": clinic.doctor_a, "s": clinic.service, "st": ist(WED, start_hour, 30),
+                "en": ist(WED, start_hour + 1), "exp": clock.now() + timedelta(minutes=5),
+                "now": clock.now(),
+            },
+        ).scalar_one()  # fmt: skip
+
+
+def pending_status(clinic, pending_id):
+    with clinic.db.connect() as conn:
+        return conn.execute(
+            text("SELECT status FROM pending_actions WHERE id = :i"), {"i": pending_id}
+        ).scalar_one()
+
+
+def test_a_staff_move_voids_the_patients_staged_change_on_that_appointment(
+    client, clinic, clock, sms
+):
+    staged = stage(clinic, clock, "reschedule", 15, appointment_id=clinic.appointment)
+
+    moved = client.post(
+        f"/staff/appointments/{clinic.appointment}/move",
+        json={"doctor_id": clinic.doctor_a, "start_at": ist(WED, 13).isoformat()},
+        headers=clinic.a,
+    )
+
+    assert moved.status_code == 200, moved.text
+    assert pending_status(clinic, staged) == "expired"
+
+
+def test_a_working_hours_change_lapses_only_the_holds_it_closes(client, clinic, clock):
+    kept = stage(clinic, clock, "booking", 10)  # 10:30 to 11:00 stays inside the new hours
+    closed = stage(clinic, clock, "booking", 12)  # 12:30 to 13:00 falls outside them
+    hours = [{"weekday": 2, "start_time": "06:00", "end_time": "11:00"}]
+
+    response = client.put(
+        f"/staff/doctors/{clinic.doctor_a}/working-hours", json={"hours": hours}, headers=clinic.a
+    )
+
+    assert response.status_code == 200, response.text
+    assert pending_status(clinic, kept) == "pending"
+    assert pending_status(clinic, closed) == "expired"
+
+
 # ---------------------------------------------------------------------------------------------
 # STF-04: shift and working-hours changes (D9)
 # ---------------------------------------------------------------------------------------------
