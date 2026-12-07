@@ -343,7 +343,7 @@ def test_gat_16_a_brief_drops_unknown_fields_and_caps_free_text():
     )
     dumped = json.dumps(brief.model_dump())
     assert "Asha" not in dumped and "p-1" not in dumped
-    assert len(brief.entities.specialty) == 80
+    assert brief.entities.specialty is None  # free text is dropped, not carried (plan 8.5)
 
 
 def test_gat_16_a_specialist_result_with_a_wrong_type_is_an_error():
@@ -392,7 +392,9 @@ def test_gat_16_a_delegation_to_a_fourth_specialist_is_refused():
     model = ScriptedModel([calls(*[("delegate", faq)] * 4), say("ok")])
     result = run_turn(model=model, backend=backend, session=session, message="hours?")
     assert result.delegations == 3
-    assert json.loads(raw_results(model.requests[1])[-1]) == {"error": "delegation_limit_reached"}
+    fenced = raw_results(model.requests[1])[-1]
+    payload = fenced.removeprefix("<tool_result>").removesuffix("</tool_result>")
+    assert json.loads(payload) == {"error": "delegation_limit_reached"}
 
 
 # -------------------------------------------------- UI forwarding, errors, kill switch, alerts

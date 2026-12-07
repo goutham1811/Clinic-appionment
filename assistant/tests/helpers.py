@@ -27,7 +27,9 @@ def last_tool_result(request) -> dict:
             continue
         for block in message["content"]:
             if block.get("type") == "tool_result":
-                return json.loads(block["content"])
+                return json.loads(
+                    block["content"].removeprefix("<tool_result>").removesuffix("</tool_result>")
+                )
     raise AssertionError("no tool_result in request")
 
 

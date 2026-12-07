@@ -11,6 +11,7 @@ filled in by the server, never taken from the model.
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -38,27 +39,51 @@ Short = Annotated[str, _capped(80), StringConstraints(max_length=80)]
 Sentence = Annotated[str, _capped(240), StringConstraints(max_length=240)]
 
 
+_INTENT = re.compile(r"[a-z][a-z_]{0,39}")
+_ENTITY = re.compile(r"[A-Za-z0-9 .,'_:()-]{1,40}")
+
+
+def _label(value: Any) -> Any:
+    """An intent is a short snake_case label. A sentence is not a label and is replaced, so a
+    patient's words cannot ride in it (plan 12: briefs carry no health details)."""
+    if isinstance(value, str):
+        return value if _INTENT.fullmatch(value) else "unspecified"
+    return value
+
+
+def _entity_value(value: Any) -> Any:
+    """An entity is a short value (a label, an ID, a date). Free text is dropped."""
+    if isinstance(value, str):
+        value = value.strip()
+        return value if _ENTITY.fullmatch(value) else None
+    return value
+
+
+Label = Annotated[str, BeforeValidator(_label)]
+Entity = Annotated[str | None, BeforeValidator(_entity_value)]
+
+
 class Entities(BaseModel):
     """What the orchestrator extracted from the latest message. No patient names or phones."""
 
     model_config = ConfigDict(extra="ignore")
 
-    branch: Short | None = None
-    specialty: Short | None = None
-    service: Short | None = None
-    doctor: Short | None = None
-    profile: Short | None = None  # a profile label or relation such as "child"
-    date_from: Short | None = None
-    date_to: Short | None = None
-    time_of_day: Short | None = None
-    slot_choice: Short | None = None  # "the second one": resolved against task state
+    branch: Entity = None
+    specialty: Entity = None
+    service: Entity = None
+    doctor: Entity = None
+    profile: Entity = None  # a profile label or relation such as "child"
+    date_from: Entity = None
+    date_to: Entity = None
+    time_of_day: Entity = None
+    slot_choice: Entity = None  # "the second one": resolved against task state
 
 
 class Brief(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     agent: Agent
-    intent: Short
+    intent: Label
     entities: Entities = Field(default_factory=Entities)
 
 
