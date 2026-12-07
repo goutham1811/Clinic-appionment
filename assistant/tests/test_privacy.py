@@ -34,6 +34,12 @@ def test_pii_01_dates_and_ids_are_not_mistaken_for_phones():
     assert redactor.text(text) == text
 
 
+def test_pii_01_a_dash_or_dot_grouped_phone_is_redacted_despite_date_shapes():
+    redactor = Redactor()
+    for phone in ("+91 98-76-543210", "91.98.7654.3210", "98-76-5432-10"):
+        assert redactor.text(f"call {phone} now") == "call [phone] now"
+
+
 def test_pii_01_the_anonymous_urgent_and_routing_paths_redact_too():
     from assistant.runtime import route_message
 

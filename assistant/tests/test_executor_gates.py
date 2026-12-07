@@ -346,6 +346,18 @@ def test_gat_16_a_brief_drops_unknown_fields_and_caps_free_text():
     assert brief.entities.specialty is None  # free text is dropped, not carried (plan 8.5)
 
 
+def test_gat_16_a_slashed_date_entity_is_kept():
+    brief = Brief.model_validate(
+        {
+            "agent": "booking",
+            "intent": "book_appointment",
+            "entities": {"date_from": "07/12/2026", "date_to": "9am/10am"},
+        }
+    )
+    assert brief.entities.date_from == "07/12/2026"
+    assert brief.entities.date_to == "9am/10am"
+
+
 def test_gat_16_a_specialist_result_with_a_wrong_type_is_an_error():
     _, backend, session = make_world()
     model = ScriptedModel(

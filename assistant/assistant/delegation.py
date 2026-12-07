@@ -40,7 +40,7 @@ Sentence = Annotated[str, _capped(240), StringConstraints(max_length=240)]
 
 
 _INTENT = re.compile(r"[a-z][a-z_]{0,39}")
-_ENTITY = re.compile(r"[A-Za-z0-9 .,'_:()-]{1,40}")
+_ENTITY = re.compile(r"[A-Za-z0-9 .,'_:()/-]{1,40}")
 
 
 def _label(value: Any) -> Any:

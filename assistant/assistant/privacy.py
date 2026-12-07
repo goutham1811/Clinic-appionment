@@ -23,7 +23,7 @@ PHONE_PLACEHOLDER = "[phone]"
 EMAIL_PLACEHOLDER = "[email]"
 
 _PHONE = re.compile(r"(?<![\w-])\+?\d[\d ()\-.]{5,}\d(?![\w-])")
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}[-.]\d{1,2}[-.]\d{4}")
+_DATE = re.compile(r"(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[-.]\d{1,2}[-.]\d{4})(?![-.]?\d)")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _INTRO = re.compile(
     r"(?i:my name is|my name's|name is|call me|myself)\s+"
