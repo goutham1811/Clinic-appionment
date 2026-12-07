@@ -50,6 +50,21 @@ PROFILES = [
     {"profile_id": "profile-2", "label": "Profile 2 (child)"},
 ]
 
+# Invented names and phones, kept host-side. The UI cards may show them; a model never does
+# (plan 8.5 gate 19, D28). ``private_terms`` hands them to the redactor, nothing else reads them.
+PRIVATE = {
+    "account-a": {
+        "account_name": "Asha Verma",
+        "phone": "+91 90000 11111",
+        "profiles": {"profile-1": "Asha Verma", "profile-2": "Kiran Verma"},
+    },
+    "account-b": {
+        "account_name": "Tara Bhatt",
+        "phone": "+91 90000 22222",
+        "profiles": {"profile-1": "Tara Bhatt", "profile-2": "Ishan Bhatt"},
+    },
+}
+
 # Local start times offered on every date; the real backend computes them from shifts.
 SLOT_TIMES = [time(9, 0), time(9, 30), time(10, 15), time(11, 0), time(14, 30), time(15, 15),
               time(16, 0), time(18, 30)]  # fmt: skip
@@ -313,6 +328,26 @@ class StubBackend(HandoffDesk):
     def preferences(self, session: Session) -> dict[str, str]:
         return dict(self._preferences.get(session.account_id, {})) if session.authenticated else {}
 
+    def forget_preference(self, session: Session, key: str) -> None:
+        """The patient deletes one saved fact (plan 8.7)."""
+        self._require_verified(session)
+        self._preferences.get(session.account_id, {}).pop(key, None)
+
+    def forget_all_preferences(self, session: Session) -> None:
+        self._require_verified(session)
+        self._preferences.pop(session.account_id, None)
+
+    def private_terms(self, session: Session) -> list[tuple[str, str]]:
+        """Real names and the phone of the signed-in account, each with the neutral text that
+        replaces it in anything a model reads. Profile names become their labels."""
+        record = PRIVATE.get(session.account_id) if session.authenticated else None
+        if record is None:
+            return []
+        labels = {p["profile_id"]: p["label"] for p in PROFILES}
+        terms = [(record["account_name"], "[name]"), (record["phone"], "[phone]")]
+        terms += [(name, labels[pid]) for pid, name in record["profiles"].items()]
+        return terms
+
     def _nothing_found(self, slug: str, covered: bool) -> dict[str, Any]:
         """Server-authored reasons and the next steps on offer (plan 8.3). The agent relays them."""
         if not covered:
@@ -515,7 +550,9 @@ class StubBackend(HandoffDesk):
         hold = self._holds.get(hold_id)
         if hold is None or hold.account_id != session.account_id:
             return None
-        return self._describe(hold.slot) | {"hold_id": hold_id}
+        name = PRIVATE.get(hold.account_id, {}).get("profiles", {}).get(hold.profile_id)
+        card = self._describe(hold.slot) | {"hold_id": hold_id}
+        return card | {"profile_name": name} if name else card  # the UI shows the real name
 
     def describe_request(self, session: Session, request_id: str) -> dict[str, str] | None:
         """A staged cancel or reschedule for its confirm card: the appointment, and for a

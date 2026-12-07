@@ -16,6 +16,7 @@ from typing import Protocol
 
 from ..delegation import fence
 from ..model import Model, ModelRequest
+from ..privacy import Redactor
 
 CLASSIFIER_ROLE = "prescreen"
 DEFAULT_CLASSIFIER_MODEL = "claude-haiku-5-5"  # plan 8.2: a small model
@@ -67,7 +68,7 @@ class ModelClassifier:
             role=CLASSIFIER_ROLE,
             system=CLASSIFIER_PROMPT,
             tools=[REPORT_URGENCY],
-            messages=[{"role": "user", "content": fence("patient_message", text)}],
+            messages=[{"role": "user", "content": fence("patient_message", Redactor().text(text))}],
             max_tokens=self._max_tokens,
         )
         reply = self._model.create(request)

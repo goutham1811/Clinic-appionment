@@ -22,7 +22,9 @@ from .delegation import (
     parse_submitted,
 )
 from .executor import Rejection, RunSink, ToolExecutor
+from .memory import remember, safe_preferences
 from .model import Model, ModelCallFailed, ModelReply, ModelRequest, RunLimitReached, Usage
+from .privacy import Redactor, redact_request
 from .prompts import (
     BOOKING_PROMPT,
     CANCELLATION_PROMPT,
@@ -70,6 +72,7 @@ class Config:
     # Specialists that call the model. The others still return a canned result until their own
     # tickets (#44, #46, #47) land; the handoff tests turn all four on.
     live_agents: frozenset[str] = frozenset({"booking"})
+    memory_enabled: bool = True  # plan 8.7: a per-deployment switch; off means no read, no write
 
 
 @dataclass
@@ -167,7 +170,7 @@ def specialist_context(
     return (
         f"<brief agent={brief.agent!r} intent={brief.intent!r}>"
         f"{json.dumps(entities, sort_keys=True)}</brief>\n"
-        f"<saved_preferences>{json.dumps(preferences or {}, sort_keys=True)}</saved_preferences>\n"
+        f"{fence('saved_preferences', json.dumps(preferences or {}, sort_keys=True))}\n"
         f"<task_state>offered_times: {offered}; hold_id: {state.hold_id or 'none'};"
         f" last_question: {state.last_question or 'none'}</task_state>\n"
         f"<today>{now_label}</today>\n"
@@ -176,7 +179,13 @@ def specialist_context(
 
 
 def tool_result_block(tool_use_id: str, content: dict[str, Any] | str) -> dict[str, Any]:
-    text = content if isinstance(content, str) else json.dumps(content, sort_keys=True)
+    # Tool results can hold third-party text (a policy, a description): fenced as data (gate 8).
+    # A string is already a fenced specialist result.
+    text = (
+        content
+        if isinstance(content, str)
+        else fence("tool_result", json.dumps(content, sort_keys=True))
+    )
     return {"type": "tool_result", "tool_use_id": tool_use_id, "content": text}
 
 
@@ -220,7 +229,8 @@ def route_message(
 ) -> RoutingDecision:
     """The orchestrator's first decision alone, with specialists not run (routing evals)."""
     context = orchestrator_context(session, message, now_label)
-    reply = model.create(orchestrator_request([{"role": "user", "content": context}], config))
+    request = orchestrator_request([{"role": "user", "content": context}], config)
+    reply = model.create(redact_request(request, Redactor()))
     return RoutingDecision(
         route_of(reply),
         reply.usage.total,
@@ -246,9 +256,10 @@ def run_turn(
     calls: list[CallRecord] = []
     now_label = local_label(backend.now())
     delegations = 0
+    redactor = Redactor(backend.private_terms(session))
 
     def record(request: ModelRequest) -> ModelReply:
-        reply = model.create(request)
+        reply = model.create(redact_request(request, redactor))
         calls.append(
             CallRecord(
                 request.role,
@@ -326,6 +337,8 @@ def run_turn(
     _show_emergency_card(sink)
     if sink.urgent:
         reply_text = _urgent_reply(backend, session, sink)
+    else:
+        remember(backend, session, message, enabled=config.memory_enabled)  # plan 8.7
     return TurnResult(
         reply=reply_text,
         route=route or "reply",
@@ -463,7 +476,14 @@ def run_specialist(
     agent = brief.agent
     if agent not in config.live_agents:
         return AgentResult(status="done", facts=[f"stub: the {agent} agent is not built yet"])
-    preferences = backend.preferences(session)
+    preferences = (
+        safe_preferences(
+            backend.preferences(session),
+            {b["branch_id"] for b in backend.list_branches(session)["branches"]},
+        )
+        if config.memory_enabled
+        else {}
+    )
     if agent == BOOKING:
         asked = _ask_branch(backend, session, brief, preferences)
         if asked is not None:
