@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from .clock import Clock
+from .stub_handoffs import HandoffDesk
 
 if TYPE_CHECKING:
     from .runtime import Session
@@ -131,8 +132,9 @@ def local_label(start_utc: datetime) -> str:
     return f"{local:%A} {local.day} {local:%B} {local.year}, {local:%H:%M} IST"
 
 
-class StubBackend:
+class StubBackend(HandoffDesk):
     def __init__(self, clock: Clock, *, waitlist_enabled: bool = True):
+        self._init_desk()
         self._clock = clock
         # The full plan has a waitlist; the 4-week fast track defers it (plan 14.1).
         self.waitlist_enabled = waitlist_enabled
@@ -148,7 +150,6 @@ class StubBackend:
         self._requests: dict[str, _Request] = {}
         self._appointments: dict[str, _Appointment] = {}
         self._listed: dict[str, set[str]] = {}  # session id -> appointment ids it was shown
-        self._handoffs: dict[str, str] = {}
         self._counters: dict[str, int] = {}
         # Invented seed data: two appointments for account-a, one for account-b.
         start = self._clock.now() + timedelta(days=3)
@@ -414,14 +415,6 @@ class StubBackend:
             session, "reschedule", appointment_id, self._slot_for(session, slot_token)
         )
 
-    def create_handoff(
-        self, session: Session, reason_code: str, summary: str, priority: str | None = None
-    ):
-        if not session.authenticated:
-            return {"status": "anonymous", "branch_phone": BRANCH_PHONE, "offer": "verify_by_otp"}
-        handoff_id = self._handoffs.setdefault(session.account_id, self._next("handoff"))
-        return {"status": "open", "handoff_id": handoff_id}
-
     # ------------------------- host-only: the Confirm button's side, never an agent tool
 
     def confirm_booking(self, session: Session, hold_id: str) -> dict[str, Any]:
@@ -501,9 +494,6 @@ class StubBackend:
         """The account's one pending hold or staged request, if any (plan 8.5 gates 4, 17)."""
         self._expire_holds()
         return self._pending_for(session.account_id)
-
-    def open_handoff(self, session: Session) -> str | None:
-        return self._handoffs.get(session.account_id) if session.authenticated else None
 
     def appointment_profile(self, appointment_id: str) -> str | None:
         return self._appointments[appointment_id].profile_id

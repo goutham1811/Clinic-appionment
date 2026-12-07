@@ -55,3 +55,30 @@ def press_hold_again(backend: Any, session: Session, hold_id: str) -> ButtonResu
     session.task_state.hold_id = outcome["hold_id"]
     card = {"type": "appointment", "actions": ["confirm", "discard"], **described}
     return ButtonResult("held", "I have held that time again. Press Confirm to book it.", ui=[card])
+
+
+def press_resume_booking(backend: Any, session: Session, resume_token: str) -> ButtonResult:
+    """The urgent flow's "Resume booking" (D51): a fresh hold if the same time is still free.
+    Never automatic, and chat text cannot reach it. A staged reschedule or cancellation comes
+    back as a fresh staged request for the patient to confirm."""
+    try:
+        outcome = backend.resume_after_urgent(session, resume_token)
+    except BackendError as refusal:
+        return ButtonResult(refusal.code, "I could not resume that.")
+    if outcome["status"] in ("expired", "slot_taken"):
+        return ButtonResult(outcome["status"], outcome["message"], outcome.get("actions", []))
+    if outcome["status"] == "held":
+        described = backend.describe_hold(session, outcome["hold_id"])
+        session.task_state.hold_id = outcome["hold_id"]
+        card = {"type": "appointment", "actions": ["confirm", "discard"], **described}
+        return ButtonResult(
+            "held", "I have held that time again. Press Confirm to book it.", ui=[card]
+        )
+    return ButtonResult("staged", "Your request is ready again. Press Confirm to apply it.")
+
+
+def press_never_mind(backend: Any, session: Session) -> ButtonResult:
+    """The patient closes their own ticket and the assistant resumes (plan 8.6)."""
+    if not backend.never_mind(session):
+        return ButtonResult("no_open_handoff", "There is no open request to close.")
+    return ButtonResult("closed", "Okay, I have closed your request to the branch team.")

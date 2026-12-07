@@ -147,7 +147,7 @@ def test_a_handoff_request_makes_one_ticket_and_delegates_nothing():
     result = run_turn(model=model, backend=backend, session=session, message="I want to complain")
 
     assert result.route == "handoff" and result.delegations == 0
-    assert result.handoff == {"status": "open", "handoff_id": "handoff-1"}
+    assert result.handoff["status"] == "open" and result.handoff["handoff_id"] == "handoff-1"
 
 
 def test_an_anonymous_handoff_gets_the_branch_phone_and_no_ticket():

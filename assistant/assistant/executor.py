@@ -142,6 +142,12 @@ class ToolExecutor:
         handler = self._handlers.get(tool)
         if handler is None:
             return {"error": "tool_not_available"}
+        if tool == "create_handoff":
+            # The server names the source agent: it is the caller, never a model argument.
+            # Priority and branch also stay server-side: only the pre-screen flow sets them.
+            args = {
+                k: v for k, v in args.items() if k not in ("priority", "branch_id", "source_agent")
+            } | {"source_agent": agent}
         try:
             return handler(session, args, sink)
         except BackendError as refusal:

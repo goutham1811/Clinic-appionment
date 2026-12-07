@@ -321,17 +321,12 @@ def test_gat_10_the_faq_agent_still_answers_with_a_hold_pending():
 def test_gat_11_with_a_handoff_open_nothing_is_delegated():
     _, backend, session = make_world()
     backend.create_handoff(session, "patient_request", "wants staff")
-    model = ScriptedModel(
-        [
-            calls(("delegate", BOOK_SATURDAY_MORNING)),
-            say("Our staff have your request and will reply here."),
-        ]
-    )
+    model = ScriptedModel([])  # the assistant stays out: no model call at all (gate 18)
 
     result = run_turn(model=model, backend=backend, session=session, message="book cardiology")
 
-    assert last_tool_result(model.requests[1]) == {"error": "handoff_open"}
-    assert len(model.requests) == 2 and result.pending_action is None
+    assert model.requests == [] and result.reply == "" and result.delegations == 0
+    assert result.pending_action is None
 
 
 # ------------------------------------------------------------ brief and result (gates 15, 16)
