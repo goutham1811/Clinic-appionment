@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, setToken } from "../api.js";
 
 // The host's own verification step. The phone and the code go straight to the auth API, never to
@@ -8,6 +8,13 @@ export default function OtpStep({ onVerified }) {
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
   const [error, setError] = useState(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const run = (fn) => async (event) => {
     event.preventDefault();
@@ -29,6 +36,7 @@ export default function OtpStep({ onVerified }) {
           setSent(true);
         } else {
           const session = await api("/auth/otp/verify", { method: "POST", body: { phone, code } });
+          if (!mounted.current) return;
           setToken(session.session_token);
           onVerified();
         }

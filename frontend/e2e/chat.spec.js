@@ -153,6 +153,65 @@ test("a late card from a turn started before New chat never appears in the next 
   await expect(page.getByRole("button", { name: "Confirm" })).toHaveCount(0);
 });
 
+test("a slow OTP verify finishing after New chat sends nothing in the next session", async ({ page }) => {
+  const calls = await stubBackend(page, { turns: [stream({ type: "otp_required" }, { type: "done" })] });
+  await page.route("**/auth/otp/request", (route) => route.fulfill({ status: 202, json: { status: "sent", expires_in_seconds: 300 } }));
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let started;
+  const verifyStarted = new Promise((resolve) => (started = resolve));
+  await page.route("**/auth/otp/verify", async (route) => {
+    started();
+    await gate;
+    await route.fulfill({ json: { session_token: "old-token", session_id: 1, expires_at: "2026-03-03T18:00:00Z" } });
+  });
+  await openChat(page);
+  await say(page, "Book me a dentist");
+  const step = page.getByRole("form", { name: "Verify your phone" });
+  await step.getByLabel("Phone number").fill("+910000000009");
+  await step.getByRole("button", { name: "Send code" }).click();
+  await step.getByLabel("Code").fill("000000");
+  await step.getByRole("button", { name: "Verify" }).click();
+  await verifyStarted;
+
+  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("button", { name: "I understand, start chat" }).click();
+  release();
+  await page.waitForTimeout(300);
+
+  expect(calls.filter((c) => c.path === "/assistant/turn")).toHaveLength(1);
+  await say(page, "Hello");
+  await expect(page.getByText("Okay.")).toBeVisible();
+  expect(calls.filter((c) => c.path === "/assistant/turn")[1].auth).toBeUndefined();
+});
+
+test("a late 401 from an old card after New chat does not wipe the new session", async ({ page }) => {
+  await stubBackend(page, { turns: [stream({ type: "ui", component: HOLD_CARD }, { type: "done" })] });
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let started;
+  const confirmStarted = new Promise((resolve) => (started = resolve));
+  await page.route("**/holds/11/confirm", async (route) => {
+    started();
+    await gate;
+    await route.fulfill({ status: 401, json: { detail: { code: "session_expired", message: "Your session has ended. Please verify again." } } });
+  });
+  await openChat(page);
+  await say(page, "Book me a doctor");
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await confirmStarted;
+
+  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("button", { name: "I understand, start chat" }).click();
+  await say(page, "Hello");
+  await expect(page.getByText("Okay.")).toBeVisible();
+  release();
+  await page.waitForTimeout(300);
+
+  await expect(page.getByText("Okay.")).toBeVisible();
+  await expect(page.getByText("Your session has ended. Please verify again.")).toHaveCount(0);
+});
+
 // Typed words never confirm: the only path to Confirm is the button.
 test("typing 'yes, confirm it' sends a chat message and never calls a confirm endpoint", async ({ page }) => {
   const calls = await stubBackend(page, { turns: [stream({ type: "ui", component: HOLD_CARD }, { type: "done" }), stream({ type: "text", delta: "Please press the Confirm button." }, { type: "done" })] });

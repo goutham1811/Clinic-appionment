@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 
 // A held or staged appointment. Confirm and Discard are buttons that call the backend directly;
@@ -6,6 +6,13 @@ import { api } from "../api.js";
 // server for this card only and never appears in the chat text.
 export default function AppointmentCard({ card, onSessionEnded }) {
   const [state, setState] = useState({ ...card, result: null, error: null, busy: false });
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const base = card.kind === "change" ? "/pending-actions" : "/holds";
 
   const call = async (action, apply) => {
@@ -14,6 +21,7 @@ export default function AppointmentCard({ card, onSessionEnded }) {
       const data = await api(`${base}/${state.id}/${action}`, { method: "POST" });
       setState((s) => ({ ...s, busy: false, ...apply(data) }));
     } catch (err) {
+      if (!mounted.current) return;
       if (err.status === 401) return onSessionEnded(err.message);
       const detail = err.detail ?? {};
       const gone = err.status === 409;
@@ -27,6 +35,7 @@ export default function AppointmentCard({ card, onSessionEnded }) {
       const data = await api(`/holds/${state.id}/hold-again`, { method: "POST" });
       setState((s) => ({ ...s, busy: false, id: data.id, label: data.label, doctor_name: data.doctor_name, error: null, canHoldAgain: false }));
     } catch (err) {
+      if (!mounted.current) return;
       if (err.status === 401) return onSessionEnded(err.message);
       setState((s) => ({ ...s, busy: false, error: err.message, canHoldAgain: false, dead: true }));
     }
