@@ -69,10 +69,10 @@ backend/migrations/ Alembic migrations (0001 base schema, plan section 6; 0002 p
 backend/seed/       invented demo clinic data and its loader
 backend/app/defaults.py  default policies and retention periods (installed by migration 0001)
 backend/tests/      pytest suite
-frontend/           Vite and React staff portal (calendar, time off, hours, handoff inbox) with a thin Playwright check
+frontend/           Vite and React: the staff portal (calendar, time off, hours, handoff inbox) and the patient chat (chat.html, see docs/chat.md), with a thin Playwright check
 assistant/          orchestrator, Booking Agent, stub backend, the spike harness and the urgent pre-screen (tests alongside)
 evals/cases/        labelled eval cases (routing/spike-100.jsonl is the 100-message spike set)
-docs/               plan, deployment and data protection, staff sign-in and break-glass, accounts and walk-ins, admin configuration, staff inbox, staff scheduling
+docs/               plan, deployment and data protection, staff sign-in and break-glass, accounts and walk-ins, admin configuration, staff inbox, staff scheduling, patient chat
 ```
 
 Urgent alerts to the branch emergency contact are delivered at-least-once: the escalation commits with the alert marked pending, and a failed or long-pending alert is retried by the next urgent message. A rare duplicate alert is accepted; a silent loss is not.
