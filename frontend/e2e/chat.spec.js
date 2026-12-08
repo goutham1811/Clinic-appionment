@@ -126,6 +126,33 @@ test("UI-01: Confirm books and shows the server-authored confirmation", async ({
   await expect(page.getByRole("button", { name: "Confirm" })).toHaveCount(0);
 });
 
+// A turn still streaming when the patient presses New chat must not leak into the next person's screen.
+test("a late card from a turn started before New chat never appears in the next session", async ({ page }) => {
+  await stubBackend(page);
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let started;
+  const turnStarted = new Promise((resolve) => (started = resolve));
+  await page.route("**/assistant/turn", async (route) => {
+    started();
+    await gate;
+    await route.fulfill(stream({ type: "text", delta: "Late text." }, { type: "ui", component: HOLD_CARD }, { type: "done" }));
+  });
+  await openChat(page);
+  await say(page, "Book me a doctor");
+  await turnStarted;
+
+  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("button", { name: "I understand, start chat" }).click();
+  release();
+
+  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  await page.waitForTimeout(300);
+  await expect(page.getByText("Test Child")).toHaveCount(0);
+  await expect(page.getByText("Late text.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Confirm" })).toHaveCount(0);
+});
+
 // Typed words never confirm: the only path to Confirm is the button.
 test("typing 'yes, confirm it' sends a chat message and never calls a confirm endpoint", async ({ page }) => {
   const calls = await stubBackend(page, { turns: [stream({ type: "ui", component: HOLD_CARD }, { type: "done" }), stream({ type: "text", delta: "Please press the Confirm button." }, { type: "done" })] });

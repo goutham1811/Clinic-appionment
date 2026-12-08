@@ -33,6 +33,7 @@ export default function Chat() {
   const [notice, setNotice] = useState(null);
   const bottom = useRef(null);
   const nextId = useRef(0);
+  const generation = useRef(0);
 
   useEffect(() => {
     api("/branches")
@@ -51,6 +52,8 @@ export default function Chat() {
 
   // Ends the session and clears everything on screen, so the next person sees none of it.
   const endSession = (message) => {
+    generation.current += 1;
+    setBusy(false);
     setToken(null);
     setItems([]);
     setNeedOtp(null);
@@ -59,6 +62,8 @@ export default function Chat() {
   };
 
   const run = async (text) => {
+    const mine = generation.current;
+    const live = () => generation.current === mine;
     setBusy(true);
     setNotice(null);
     let reply = null;
@@ -72,6 +77,7 @@ export default function Chat() {
     };
     try {
       await sendTurn(text, branchId, (event) => {
+        if (!live()) return;
         if (event.type === "progress") setProgress(event.text);
         else if (event.type === "text") {
           setProgress(null);
@@ -85,11 +91,14 @@ export default function Chat() {
         else if (event.type === "otp_required") setNeedOtp(text);
       });
     } catch (err) {
+      if (!live()) return;
       if (err.status === 401 && err.detail?.code === "session_expired") endSession(err.message);
       else add({ role: "emergency", text: `Something went wrong, please try again. ${EMERGENCY}` });
     } finally {
-      setProgress(null);
-      setBusy(false);
+      if (live()) {
+        setProgress(null);
+        setBusy(false);
+      }
     }
   };
 
