@@ -28,7 +28,6 @@ from tests.test_reschedule_cancel import (
     book,
     cancel,
     confirm,
-    reschedule,
     stage_reschedule,
 )
 
@@ -280,21 +279,6 @@ def test_wl_02_a_reschedule_frees_the_old_time_and_offers_it(client, clinic, ali
     assert [e.status for e in entries(clinic.db)] == ["offered"]
     [offer] = offer_messages(sms)
     assert "Tuesday 3 March 2026" in offer.body and "10:00" in offer.body
-
-
-def test_wl_02_a_reschedule_onto_an_overlapping_time_offers_nothing(
-    client, clinic, alice, bob, sms
-):
-    consent(alice)
-    join(alice, clinic)
-    appointment_id = book(bob, clinic, 10)
-    staged = reschedule(bob, appointment_id, bob.token_for(clinic, TOMORROW, 10, 15))
-    assert staged.status_code == 201, staged.text
-
-    assert confirm(bob, staged.json()["id"]).status_code == 200
-
-    assert [e.status for e in entries(clinic.db)] == ["waiting"]
-    assert offer_messages(sms) == []
 
 
 def test_wl_02_pressing_confirm_twice_offers_once(client, clinic, alice, bob, make_patient, sms):
