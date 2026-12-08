@@ -5,6 +5,10 @@ export function setToken(value) {
   token = value;
 }
 
+export function getToken() {
+  return token;
+}
+
 export class ApiError extends Error {
   constructor(status, detail) {
     super(detail?.message ?? "Request failed");
