@@ -37,6 +37,7 @@ from app.bookings import (
 )
 from app.catalog import policy_value
 from app.slot_tokens import verify_slot_token
+from app.waitlist import FreedTime
 
 __all__ = [
     "AppointmentNotFound",
@@ -262,8 +263,8 @@ def confirm_change(
 
         appointment = conn.execute(
             text(
-                "SELECT id, status, start_at, reschedule_count FROM appointments "
-                "WHERE id = :id FOR UPDATE"
+                "SELECT id, status, start_at, end_at, doctor_id, service_id, branch_id, "
+                "reschedule_count FROM appointments WHERE id = :id FOR UPDATE"
             ),
             {"id": appointment_id},
         ).one_or_none()
@@ -286,8 +287,31 @@ def confirm_change(
             text("UPDATE pending_actions SET status = 'confirmed' WHERE id = :id"),
             {"id": pending_id},
         )
+        still_taken = (
+            kind == "reschedule"
+            and row.doctor_id == appointment.doctor_id
+            and row.start_at < appointment.end_at
+            and appointment.start_at < row.end_at
+        )
+        freed = None
+        if not still_taken:
+            freed = FreedTime(
+                branch_id=appointment.branch_id,
+                doctor_id=appointment.doctor_id,
+                service_id=appointment.service_id,
+                start_at=appointment.start_at,
+                end_at=appointment.end_at,
+                except_account_id=account_id,
+            )
         return _result(
-            conn, "confirmed", kind, pending_id, account_id, now, appointment_id=appointment_id
+            conn,
+            "confirmed",
+            kind,
+            pending_id,
+            account_id,
+            now,
+            appointment_id=appointment_id,
+            freed=freed,
         )
 
 

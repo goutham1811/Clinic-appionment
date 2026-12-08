@@ -112,6 +112,7 @@ class Confirmation:
     pending_action: PendingAction
     appointment_id: int | None = None
     already_confirmed: bool = False
+    freed: Any = None  # a ``waitlist.FreedTime`` when a cancel or reschedule opened a time
 
     @property
     def hold_again_available(self) -> bool:
