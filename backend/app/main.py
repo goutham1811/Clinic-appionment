@@ -19,6 +19,7 @@ from app.api import (
     staff_accounts,
     staff_auth,
     staff_schedule,
+    waitlist,
 )
 from app.auth.otp import OtpService
 from app.auth.staff import StaffAuthService
@@ -72,6 +73,7 @@ def create_app(
     app.include_router(appointments.router)
     app.include_router(bookings.router)
     app.include_router(changes.router)
+    app.include_router(waitlist.router)
     app.include_router(staff_accounts.router)
     app.include_router(staff_schedule.router)
     app.include_router(staff_schedule.admin_router)

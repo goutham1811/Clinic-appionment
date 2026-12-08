@@ -64,8 +64,8 @@ recorded result and decision, are in `docs/agents.md`.
 ## Layout
 
 ```
-backend/app/        API, config, clock, database, patient and staff login (app/auth), handoff tickets, urgent escalation and the staff inbox (handoffs.py, staffed_hours.py), booking holds and confirm (bookings.py), staff scheduling (staff_schedule.py), SMS and email provider interfaces, SMS confirmations and durable reminders (reminders.py, consent.py), Celery jobs
-backend/migrations/ Alembic migrations (0001 base schema, plan section 6; 0002 patient login, 0003 staff login, 0004 accounts, 0005 handoffs, 0006 admin configuration, 0007 booking reminders, 0008 urgent escalation)
+backend/app/        API, config, clock, database, patient and staff login (app/auth), handoff tickets, urgent escalation and the staff inbox (handoffs.py, staffed_hours.py), booking holds and confirm (bookings.py), the waitlist and its SMS offers (waitlist.py), staff scheduling (staff_schedule.py), SMS and email provider interfaces, SMS confirmations and durable reminders (reminders.py, consent.py), Celery jobs
+backend/migrations/ Alembic migrations (0001 base schema, plan section 6; 0002 patient login, 0003 staff login, 0004 accounts, 0005 handoffs, 0006 admin configuration, 0007 booking reminders, 0008 urgent escalation, 0011 waitlist branch)
 backend/seed/       invented demo clinic data and its loader
 backend/app/defaults.py  default policies and retention periods (installed by migration 0001)
 backend/tests/      pytest suite

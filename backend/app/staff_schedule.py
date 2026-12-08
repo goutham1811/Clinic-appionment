@@ -31,6 +31,7 @@ from app.changes import _drop_reminders
 from app.consent import consents_to_sms
 from app.notifications.sms import SmsProvider
 from app.timeutil import to_branch_time
+from app.waitlist import FreedTime, offer_freed_time
 
 log = logging.getLogger(__name__)
 
@@ -557,6 +558,19 @@ def cancel_appointment(
         "staff_cancelled",
         f"Your appointment with {appointment.doctor_name} on {label} was cancelled by the clinic. "
         "Please contact the clinic or use the chat to book another time.",
+        now,
+    )
+    offer_freed_time(
+        engine,
+        sms,
+        FreedTime(
+            branch_id=staff.branch_id,
+            doctor_id=appointment.doctor_id,
+            service_id=appointment.service_id,
+            start_at=appointment.start_at,
+            end_at=appointment.end_at,
+            except_account_id=appointment.account_id,
+        ),
         now,
     )
     return Done(appointment_id, "cancelled", appointment.start_at, label, notified)

@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import bookings, changes
+from app import bookings, changes, waitlist
 from app.api.bookings import Patient, PendingActionOut, _hold_errors, _out, _refuse
 from app.auth.sessions import utc_iso
 
@@ -116,6 +116,8 @@ def confirm_change(pending_id: int, request: Request, patient: Patient) -> Chang
     except Exception as error:
         _errors(error)
     pending = result.pending_action
+    if result.outcome == "confirmed" and result.freed is not None and not result.already_confirmed:
+        waitlist.offer_freed_time(state.engine, state.sms, result.freed, state.clock.now())
     if result.outcome != "confirmed":
         _refuse(
             409,
