@@ -1,10 +1,17 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 
 // Adding a dependent is a host form that calls the profiles API. The name never goes through chat.
 export default function DependentForm({ onAdded, onSessionEnded }) {
   const [form, setForm] = useState({ name: "", relationship: "child", date_of_birth: "", guardian_consent: false });
   const [error, setError] = useState(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const set = (key) => (event) => setForm({ ...form, [key]: event.target.type === "checkbox" ? event.target.checked : event.target.value });
 
   const submit = async (event) => {
@@ -12,8 +19,10 @@ export default function DependentForm({ onAdded, onSessionEnded }) {
     setError(null);
     try {
       const profile = await api("/profiles", { method: "POST", body: form });
+      if (!mounted.current) return;
       onAdded(profile);
     } catch (err) {
+      if (!mounted.current) return;
       if (err.status === 401) return onSessionEnded(err.message);
       setError(err);
     }

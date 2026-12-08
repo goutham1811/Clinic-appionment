@@ -212,6 +212,42 @@ test("a late 401 from an old card after New chat does not wipe the new session",
   await expect(page.getByText("Your session has ended. Please verify again.")).toHaveCount(0);
 });
 
+for (const [label, response, absent] of [
+  ["success", { status: 201, json: { id: 3, label: "Profile 3 (child)", relationship: "child", is_minor: true, guardian_consent_at: "2026-03-03T10:00:00Z", preferred_branch_id: null } }, "Profile 3 (child) was added."],
+  ["401", { status: 401, json: { detail: { code: "session_expired", message: "Your session has ended. Please verify again." } } }, "Your session has ended. Please verify again."],
+]) {
+  test(`a slow dependent form (${label}) finishing after New chat does not touch the new session`, async ({ page }) => {
+    await stubBackend(page, { turns: [stream({ type: "ui", component: { type: "dependent_form" } }, { type: "done" })] });
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    let started;
+    const postStarted = new Promise((resolve) => (started = resolve));
+    await page.route("**/profiles", async (route) => {
+      started();
+      await gate;
+      await route.fulfill(response);
+    });
+    await openChat(page);
+    await say(page, "Add a dependent");
+    const form = page.getByRole("form", { name: "Add a dependent" });
+    await form.getByLabel("Name").fill("Test Child");
+    await form.getByLabel("Date of birth").fill("2018-05-06");
+    await form.getByLabel(/guardian/i).check();
+    await form.getByRole("button", { name: "Add dependent" }).click();
+    await postStarted;
+
+    await page.getByRole("button", { name: "New chat" }).click();
+    await page.getByRole("button", { name: "I understand, start chat" }).click();
+    await say(page, "Hello");
+    await expect(page.getByText("Okay.")).toBeVisible();
+    release();
+    await page.waitForTimeout(300);
+
+    await expect(page.getByText("Okay.")).toBeVisible();
+    await expect(page.getByText(absent)).toHaveCount(0);
+  });
+}
+
 // Typed words never confirm: the only path to Confirm is the button.
 test("typing 'yes, confirm it' sends a chat message and never calls a confirm endpoint", async ({ page }) => {
   const calls = await stubBackend(page, { turns: [stream({ type: "ui", component: HOLD_CARD }, { type: "done" }), stream({ type: "text", delta: "Please press the Confirm button." }, { type: "done" })] });
