@@ -56,6 +56,7 @@ export default function Chat() {
     setBusy(false);
     setToken(null);
     setItems([]);
+    setDraft("");
     setNeedOtp(null);
     setProgress(null);
     setNotice(message);
@@ -180,7 +181,7 @@ function Item({ item, onChip, onSessionEnded, onDependentAdded }) {
     );
   if (item.role === "ui") {
     if (item.component.type === "appointment") return <AppointmentCard card={item.component} onSessionEnded={onSessionEnded} />;
-    if (item.component.type === "dependent_form") return <DependentForm onAdded={onDependentAdded} />;
+    if (item.component.type === "dependent_form") return <DependentForm onAdded={onDependentAdded} onSessionEnded={onSessionEnded} />;
     return null;
   }
   return (

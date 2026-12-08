@@ -433,9 +433,11 @@ test("an expired session clears the chat and keeps nothing in browser storage", 
   );
   await openChat(page);
   await say(page, "Book me a doctor");
+  await page.getByLabel("Message").fill("my unsent private note");
   await page.getByRole("button", { name: "Confirm" }).click();
 
   await expect(page.getByText("Your session has ended. Please verify again.")).toBeVisible();
+  await expect(page.getByLabel("Message")).toHaveValue("");
   await expect(page.getByText("Test Child")).toHaveCount(0);
   await expect(page.getByText("Book me a doctor")).toHaveCount(0);
   const stored = await page.evaluate(() => localStorage.length + sessionStorage.length);
@@ -447,12 +449,33 @@ test("starting a new chat clears the transcript and the session", async ({ page 
   await openChat(page);
   await say(page, "Hello");
   await expect(page.getByText("Hi there.")).toBeVisible();
+  await page.getByLabel("Message").fill("my unsent private note");
 
   await page.getByRole("button", { name: "New chat" }).click();
 
   await expect(page.getByText("Hi there.")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Privacy notice" })).toBeVisible();
   expect(calls).toHaveLength(1);
+  // The next visitor must not find the previous one's unsent text.
+  await page.getByRole("button", { name: "I understand, start chat" }).click();
+  await expect(page.getByLabel("Message")).toHaveValue("");
+});
+
+test("a 401 on the dependent form ends the session and clears the chat", async ({ page }) => {
+  await stubBackend(page, { turns: [stream({ type: "text", delta: "Use the form." }, { type: "ui", component: { type: "dependent_form" } }, { type: "done" })] });
+  await page.route("**/profiles", (route) =>
+    route.fulfill({ status: 401, json: { detail: { code: "session_expired", message: "Your session has ended. Please verify again." } } }),
+  );
+  await openChat(page);
+  await say(page, "Add a dependent");
+  const form = page.getByRole("form", { name: "Add a dependent" });
+  await form.getByLabel("Name").fill("Test Child");
+  await form.getByLabel("Date of birth").fill("2018-05-06");
+  await form.getByRole("button", { name: "Add dependent" }).click();
+
+  await expect(page.getByText("Your session has ended. Please verify again.")).toBeVisible();
+  await expect(page.getByRole("form", { name: "Add a dependent" })).toHaveCount(0);
+  await expect(page.getByText("Add a dependent", { exact: true })).toHaveCount(0);
 });
 
 // UI-09: a narrow phone width. No sideways scroll, and the input and the card buttons are reachable.
