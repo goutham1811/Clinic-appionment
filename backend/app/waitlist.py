@@ -13,6 +13,7 @@ could not be sent stays ``waiting`` and is tried again on the next freed time.
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Engine, text
 
@@ -217,25 +218,41 @@ def offer_freed_time(engine: Engine, sms: SmsProvider, freed: FreedTime, now: da
     for entry in waiting:
         if not consents_to_sms(entry.notification_channel, entry.consent_flags):
             continue  # no consent, no message: it keeps waiting
+        if not _claim(engine, entry):
+            continue  # another cancellation took this patient first: try the next one
         if not _try_send(sms, entry.phone, body):
+            _release(engine, entry.id)
             _record(engine, entry.account_id, "failed", None)
             continue
-        with engine.begin() as conn:
-            _lock_account(conn, entry.account_id)
-            taken = conn.execute(
-                text("UPDATE waitlist SET status = 'offered' WHERE id = :i AND status = 'waiting'"),
-                {"i": entry.id},
-            ).rowcount
-            if taken:
-                conn.execute(
-                    text(
-                        "INSERT INTO notifications (account_id, type, channel, status, sent_at) "
-                        "VALUES (:a, 'waitlist_offer', 'sms', 'sent', :at)"
-                    ),
-                    {"a": entry.account_id, "at": now},
-                )
+        _record(engine, entry.account_id, "sent", now)
         return True
     return False
+
+
+def _claim(engine: Engine, entry: Any) -> bool:
+    """Take a waiting entry for this offer before anything is sent, so two freed times at once
+    cannot both text the same patient. Account lock first, as everywhere else."""
+    with engine.begin() as conn:
+        _lock_account(conn, entry.account_id)
+        return (
+            conn.execute(
+                text(
+                    "UPDATE waitlist SET status = 'offered' "
+                    "WHERE id = :i AND status = 'waiting' RETURNING id"
+                ),
+                {"i": entry.id},
+            ).one_or_none()
+            is not None
+        )
+
+
+def _release(engine: Engine, entry_id: int) -> None:
+    """The message could not be sent: the patient is still waiting."""
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE waitlist SET status = 'waiting' WHERE id = :i AND status = 'offered'"),
+            {"i": entry_id},
+        )
 
 
 def _record(engine: Engine, account_id: int, status: str, sent_at: datetime | None) -> None:

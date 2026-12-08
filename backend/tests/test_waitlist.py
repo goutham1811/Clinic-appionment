@@ -7,6 +7,8 @@ track) live in the assistant suite. Same clinic and clock as ``test_bookings``: 
 the fake SMS provider captures every message.
 """
 
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import text
 
@@ -415,3 +417,108 @@ def test_wl_03_a_provider_outage_leaves_the_entry_waiting_and_the_cancel_done(
         rows(clinic.db, "SELECT status FROM appointments WHERE id = :i", i=appointment_id)[0].status
         == "cancelled"
     )
+
+
+# ---- an offer is claimed before it is sent, and a staff move offers the freed time ----
+
+
+def freed_at(clinic, hour, minute=0):
+    from app.waitlist import FreedTime
+
+    start = ist(TOMORROW, hour, minute)
+    return FreedTime(
+        branch_id=clinic.branch,
+        doctor_id=clinic.doctor,
+        service_id=clinic.service,
+        start_at=start,
+        end_at=start + timedelta(minutes=30),
+    )
+
+
+def test_wl_02_a_second_cancellation_during_a_send_goes_to_the_next_patient(
+    client, clinic, alice, make_patient, sms
+):
+    """Two cancellations racing: the second runs while the first is still sending."""
+    from app.waitlist import offer_freed_time
+
+    carol = make_patient()
+    consent(alice)
+    consent(carol)
+    join(alice, clinic)
+    join(carol, clinic)
+    now = ist(TOMORROW, 0)
+    real_send = sms.send
+    nested = []
+    racing = []
+
+    def send_then_race(to, body):
+        if not racing:
+            racing.append(True)  # only the first send is raced
+            nested.append(offer_freed_time(clinic.db, sms, freed_at(clinic, 11), now))
+        real_send(to, body)
+
+    sms.send = send_then_race
+
+    assert offer_freed_time(clinic.db, sms, freed_at(clinic, 10), now) is True
+
+    assert nested == [True]  # the other worker found the next patient, not the claimed one
+    assert sorted(m.to for m in offer_messages(sms)) == sorted(
+        [phone_of(clinic.db, alice.account_id), phone_of(clinic.db, carol.account_id)]
+    )
+    assert [e.status for e in entries(clinic.db)] == ["offered", "offered"]
+    assert len(offers(clinic.db)) == 2
+
+
+def test_wl_02_a_failed_send_returns_the_claimed_entry_to_waiting(client, clinic, alice, sms):
+    from app.waitlist import offer_freed_time
+
+    consent(alice)
+    join(alice, clinic)
+
+    def down(to, body):
+        raise RuntimeError("provider down")
+
+    sms.send = down
+
+    assert offer_freed_time(clinic.db, sms, freed_at(clinic, 10), ist(TOMORROW, 0)) is False
+
+    assert [e.status for e in entries(clinic.db)] == ["waiting"]
+
+
+def staff_move(client, clinic, clock, settings, appointment_id, start):
+    staff = staff_bearer(
+        staff_login(client, clock, make_staff(clinic.db, settings, branch_id=clinic.branch))
+    )
+    return client.post(
+        f"/staff/appointments/{appointment_id}/move",
+        json={"doctor_id": clinic.doctor, "start_at": start.isoformat()},
+        headers=staff,
+    )
+
+
+def test_wl_02_a_staff_move_offers_the_time_it_frees(
+    client, clinic, alice, bob, clock, settings, sms
+):
+    consent(alice)
+    join(alice, clinic, start=ist(TOMORROW, 9, 30), end=ist(TOMORROW, 10, 30))
+    appointment_id = book(bob, clinic, 10)
+
+    moved = staff_move(client, clinic, clock, settings, appointment_id, ist(TOMORROW, 12))
+
+    assert moved.status_code == 200, moved.text
+    assert [e.status for e in entries(clinic.db)] == ["offered"]
+    assert len(offer_messages(sms)) == 1
+
+
+def test_wl_02_a_staff_move_onto_an_overlapping_time_offers_nothing(
+    client, clinic, alice, bob, clock, settings, sms
+):
+    consent(alice)
+    join(alice, clinic, start=ist(TOMORROW, 9, 30), end=ist(TOMORROW, 10, 30))
+    appointment_id = book(bob, clinic, 10)
+
+    moved = staff_move(client, clinic, clock, settings, appointment_id, ist(TOMORROW, 10, 15))
+
+    assert moved.status_code == 200, moved.text
+    assert [e.status for e in entries(clinic.db)] == ["waiting"]
+    assert offer_messages(sms) == []

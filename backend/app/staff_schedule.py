@@ -652,6 +652,25 @@ def move_appointment(
         f"The clinic moved your appointment. It is now with {new_doctor} on {label}.",
         now,
     )
+    still_taken = (
+        doctor_id == appointment.doctor_id
+        and slot.start_at < appointment.end_at
+        and appointment.start_at < slot.end_at
+    )
+    if not still_taken:  # the old time is open again
+        offer_freed_time(
+            engine,
+            sms,
+            FreedTime(
+                branch_id=staff.branch_id,
+                doctor_id=appointment.doctor_id,
+                service_id=appointment.service_id,
+                start_at=appointment.start_at,
+                end_at=appointment.end_at,
+                except_account_id=appointment.account_id,
+            ),
+            now,
+        )
     return Done(appointment_id, "confirmed", slot.start_at, label, notified)
 
 
