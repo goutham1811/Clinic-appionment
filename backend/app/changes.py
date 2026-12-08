@@ -287,6 +287,22 @@ def confirm_change(
             text("UPDATE pending_actions SET status = 'confirmed' WHERE id = :id"),
             {"id": pending_id},
         )
+        still_taken = (
+            kind == "reschedule"
+            and row.doctor_id == appointment.doctor_id
+            and row.start_at < appointment.end_at
+            and appointment.start_at < row.end_at
+        )
+        freed = None
+        if not still_taken:
+            freed = FreedTime(
+                branch_id=appointment.branch_id,
+                doctor_id=appointment.doctor_id,
+                service_id=appointment.service_id,
+                start_at=appointment.start_at,
+                end_at=appointment.end_at,
+                except_account_id=account_id,
+            )
         return _result(
             conn,
             "confirmed",
@@ -295,14 +311,7 @@ def confirm_change(
             account_id,
             now,
             appointment_id=appointment_id,
-            freed=FreedTime(
-                branch_id=appointment.branch_id,
-                doctor_id=appointment.doctor_id,
-                service_id=appointment.service_id,
-                start_at=appointment.start_at,
-                end_at=appointment.end_at,
-                except_account_id=account_id,
-            ),
+            freed=freed,
         )
 
 
