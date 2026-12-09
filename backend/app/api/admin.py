@@ -416,3 +416,27 @@ def create_user(body: UserCreate, admin: Admin, request: Request) -> dict:
         "totp_secret": created.totp_secret,
         "provisioning_uri": created.provisioning_uri,
     }
+
+
+def rollout_agents():
+    from assistant.rollout import AGENT_PROMPTS
+
+    return AGENT_PROMPTS
+
+
+@router.get("/monitoring")
+def monitoring(request: Request, staff: Admin) -> dict[str, Any]:
+    """Counts, timings and recent alert codes (plan section 13). Content-free: no message text,
+    names or phone numbers exist in any of it."""
+    state = request.app.state
+    data = state.monitor.snapshot()
+    rollout = state.rollout
+    data["agents"] = (
+        {
+            "stable": {a: rollout.stable(a).version for a in rollout_agents()},
+            "disabled": sorted(rollout.disabled),
+        }
+        if rollout is not None
+        else None
+    )
+    return data

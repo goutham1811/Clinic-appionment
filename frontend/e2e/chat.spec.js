@@ -460,6 +460,19 @@ test("emergency guidance shows on every message, including when the turn fails",
   await expect(page.getByRole("note", { name: "Emergency" })).toContainText("112 or 108");
 });
 
+// NFR-11: with the assistant down, the chat shows the clinic phone and the emergency guidance.
+test("NFR-11: when the assistant is unavailable the chat shows the clinic phone number", async ({ page }) => {
+  await stubBackend(page);
+  await page.route("**/assistant/turn", (route) =>
+    route.fulfill({ status: 503, json: { detail: { code: "assistant_unavailable", message: "The assistant is not available right now. Please call the clinic on +910000000011." } } }),
+  );
+  await openChat(page);
+  await say(page, "hello");
+
+  const card = page.getByRole("alert").filter({ hasText: "112 or 108" });
+  await expect(card).toContainText("Please call the clinic on +910000000011.");
+});
+
 // A visitor never sees another patient's data: nothing is kept in the browser, and an ended session
 // clears the chat before anyone else can read it.
 test("an expired session clears the chat and keeps nothing in browser storage", async ({ page }) => {

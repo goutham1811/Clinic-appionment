@@ -52,6 +52,8 @@ jobs:
         working-directory: assistant
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the scope report reads the base branch's agent manifest
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -60,6 +62,11 @@ jobs:
       - run: pip install -e '.[dev]'
       - run: ruff check .
       - run: ruff format --check .
+      # NFR-09, NFR-10: the core set and every safety, permission and routing case always run (the
+      # full suite below); this prints which agents changed and so which evals and e2e must run.
+      - name: Report the test scope
+        if: github.event_name == 'pull_request'
+        run: python -m assistant.ci_scope --base "origin/${{ github.base_ref }}"
       - run: pytest
 
   frontend:
