@@ -137,14 +137,17 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
         )
         return holder["turn"]
 
-    result = screened_turn(
-        prescreen,
-        session=session,
-        message=body.message,
-        orchestrate=orchestrate,
-        branch_id=str(body.branch_id),
-        backend=backend,
-    )
+    try:
+        result = screened_turn(
+            prescreen,
+            session=session,
+            message=body.message,
+            orchestrate=orchestrate,
+            branch_id=str(body.branch_id),
+            backend=backend,
+        )
+    finally:
+        backend.end_turn(session)
     turn = holder.get("turn")
     # Metadata only: never the message, a name or a phone.
     log.info(

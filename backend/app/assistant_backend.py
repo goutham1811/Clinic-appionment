@@ -80,6 +80,9 @@ class RealBackend:
         """The branch the patient picked in the chat; a handoff the model opens defaults to it."""
         self._turn_branch[str(session.session_id)] = str(branch_id)
 
+    def end_turn(self, session: Any) -> None:
+        self._turn_branch.pop(str(session.session_id), None)
+
     def now(self) -> datetime:
         return self._clock.now()
 
@@ -228,7 +231,7 @@ class RealBackend:
         except catalog.NotFoundError:
             raise BackendError("not_found") from None
         if result.slots:
-            for slot in result.slots:
+            for slot in result.slots if session.authenticated else ():
                 self._offered[(str(session.session_id), slot.slot_token)] = (slot, bid, sid)
             return {
                 "slots": [

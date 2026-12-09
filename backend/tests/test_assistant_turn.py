@@ -451,3 +451,13 @@ def test_nothing_private_reaches_logs_audit_rows_or_urls(rig_for, clinic, db, ca
         )
     for private in (CHILD_NAME, PHONE, "quokka"):
         assert private not in audit
+
+
+def test_anonymous_turns_leave_no_per_session_state_behind(rig_for, clinic):
+    rig = rig_for([say("Hello.")] * 5)
+    for _ in range(5):
+        assert rig.turn("hi").status_code == 200
+    backend = rig.app.state.assistant_backend
+    assert backend._turn_branch == {}
+    assert backend._offered == {}
+    assert rig.app.state.assistant_sessions == {}
