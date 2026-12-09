@@ -462,3 +462,59 @@ def test_anonymous_turns_leave_no_per_session_state_behind(rig_for, clinic):
     assert backend._turn_branch == {}
     assert backend._offered == {}
     assert rig.app.state.assistant_sessions == {}
+
+
+def test_signed_in_turns_keep_per_session_state_bounded(rig_for, clinic, monkeypatch):
+    monkeypatch.setattr("app.api.assistant.MAX_SESSION_STATES", 3)
+    rig = rig_for([say("Hello.")] * 6)
+    for n in range(6):
+        patient = rig.patient(f"+91000000780{n}")
+        rig.events("hi", patient.headers)
+    assert len(rig.app.state.assistant_sessions) == 3
+
+
+def test_offered_slots_are_capped_so_a_long_session_cannot_grow_memory(
+    rig_for, clinic, monkeypatch
+):
+    monkeypatch.setattr("app.assistant_backend.MAX_OFFERED_SLOTS", 5)
+    brief = {
+        "agent": "booking",
+        "intent": "book_appointment",
+        "entities": {"specialty": "Test Specialty", "profile": "self", "branch": "Test Branch"},
+    }
+
+    def look(day):
+        return calls(
+            (
+                "get_availability",
+                {
+                    "branch_id": str(clinic.branch),
+                    "service_id": str(clinic.service),
+                    "date_from": day,
+                    "date_to": day,
+                },
+            )
+        )
+
+    rig = rig_for(
+        [
+            calls(("delegate", brief)),
+            look("2026-03-03"),
+            look("2026-03-04"),
+            look("2026-03-05"),
+            calls(("submit_result", {"status": "done", "facts": ["Looked."]})),
+            say("Here are some times."),
+        ]
+    )
+    rig.events("show times", rig.patient().headers)
+    assert 0 < len(rig.app.state.assistant_backend._offered) <= 5
+
+
+def test_other_agents_are_unavailable_not_stubbed(rig_for, clinic):
+    brief = {"agent": "cancellation", "intent": "cancel_appointment", "entities": {}}
+    rig = rig_for([calls(("delegate", brief)), say("Please call the clinic.")])
+    rig.events("cancel my visit", rig.patient().headers)
+    seen = json.dumps(rig.model.requests[-1].messages, default=str)
+    assert "agent_unavailable" in seen
+    assert "handoff_or_clinic_phone" in seen
+    assert "not built yet" not in seen

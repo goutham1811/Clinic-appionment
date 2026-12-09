@@ -1,3 +1,4 @@
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -70,7 +71,7 @@ def create_app(
     app.state.staff_accounts = StaffAccountService(app.state.engine, settings, app.state.sms)
     app.state.assistant_model = assistant_model
     app.state.assistant_classifier = assistant_classifier
-    app.state.assistant_sessions = {}
+    app.state.assistant_sessions = OrderedDict()
     if assistant_model is not None:
         from app.assistant_backend import RealBackend
 

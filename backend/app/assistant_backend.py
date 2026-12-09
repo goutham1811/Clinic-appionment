@@ -14,6 +14,7 @@ urgent message are not wired; see the follow-ups in the pull request.
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -29,6 +30,8 @@ from app.config import Settings
 from app.metrics import Metrics
 from app.notifications.sms import SmsProvider
 from app.slot_tokens import InvalidSlotToken
+
+MAX_OFFERED_SLOTS = 5000  # offered-slot memory across sessions; oldest offers are forgotten first
 
 MAX_RANGE_DAYS = 7  # the assistant asks for a few days at a time
 
@@ -73,7 +76,7 @@ class RealBackend:
     ):
         self._engine, self._settings, self._clock = engine, settings, clock
         self._sms, self._metrics = sms, metrics
-        self._offered: dict[tuple[str, str], tuple[OpenSlot, int, int]] = {}
+        self._offered: OrderedDict[tuple[str, str], tuple[OpenSlot, int, int]] = OrderedDict()
         self._turn_branch: dict[str, str] = {}
 
     def set_turn_branch(self, session: Any, branch_id: int) -> None:
@@ -233,6 +236,8 @@ class RealBackend:
         if result.slots:
             for slot in result.slots:
                 self._offered[(str(session.session_id), slot.slot_token)] = (slot, bid, sid)
+            while len(self._offered) > MAX_OFFERED_SLOTS:
+                self._offered.popitem(last=False)
             return {
                 "slots": [
                     {

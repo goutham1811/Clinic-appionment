@@ -35,6 +35,9 @@ def _line(event: dict[str, Any]) -> str:
     return json.dumps(event, ensure_ascii=False) + "\n"
 
 
+MAX_SESSION_STATES = 1000  # signed-in sessions kept in memory; the least recently used go first
+
+
 def _session_for(request: Request):
     """An anonymous session when no token is sent; 401 ``session_expired`` for a dead one."""
     from assistant.runtime import Session
@@ -57,11 +60,15 @@ def _session_for(request: Request):
         ) from None
     states = request.app.state.assistant_sessions
     session = states.get(found.session_id)
-    if session is None:
+    if session is not None:
+        states.move_to_end(found.session_id)
+    else:
         session = Session(
             session_id=str(found.session_id), authenticated=True, account_id=str(found.account_id)
         )
         states[found.session_id] = session
+        while len(states) > MAX_SESSION_STATES:
+            states.popitem(last=False)
     return session
 
 
@@ -123,7 +130,7 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
             detail={"code": "assistant_unavailable", "message": "The assistant is not available."},
         )
     from assistant.prescreen import PreScreen, screened_turn
-    from assistant.runtime import run_turn
+    from assistant.runtime import Config, run_turn
 
     session = _session_for(request)
     prescreen = PreScreen(classifier, state.clock, _branch_contacts(state.engine))
@@ -133,7 +140,11 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
 
     def orchestrate():
         holder["turn"] = run_turn(
-            model=model, backend=backend, session=session, message=body.message
+            model=model,
+            backend=backend,
+            session=session,
+            message=body.message,
+            config=Config(disabled_agents=frozenset({"reschedule", "cancellation", "faq"})),
         )
         return holder["turn"]
 
