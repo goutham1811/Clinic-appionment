@@ -266,8 +266,13 @@ def test_nfr22_a_disabled_agent_gives_the_unavailable_offer_not_a_booking(
     patient = rig.patient()
     _, h = operator(rig, settings)
     assert post(rig, h, "/booking/disable").status_code == 200
-    rig.events("I want to book an appointment", patient.headers)
-    assert all("hold_slot" not in json.dumps(r.messages) for r in rig.model.requests[1:])
+    events = rig.events("I want to book an appointment", patient.headers)
+    assert len(rig.model.requests) == 2  # orchestrator only: the Booking Agent never ran
+    assert "agent_unavailable" in json.dumps(rig.model.requests[1].messages)
+    reply = "".join(e["delta"] for e in events if e["type"] == "text")
+    assert "Booking is unavailable" in reply
+    assert not any(e["type"] == "ui" for e in events)  # no booking card
+    assert events[-1]["type"] == "done"
     with rig.db.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM pending_actions")).scalar_one() == 0
 
