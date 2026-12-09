@@ -13,18 +13,30 @@ The patient chat is a second page of the front-end app: `frontend/chat.html`, co
 
 ## Turn stream contract
 
-`POST /assistant/turn` with `{"message": "...", "branch_id": 1}` and an optional `Authorization: Bearer <session token>`. The reply is `application/x-ndjson`, one JSON event per line:
+`POST /assistant/turn` with `{"message": "...", "branch_id": 1}` (`branch_id` is required; the message is 1 to 2000 characters) and an optional `Authorization: Bearer <session token>`. The reply is `application/x-ndjson`, one JSON event per line:
 
 | type | fields | shown as |
 | --- | --- | --- |
-| `progress` | `text` | a short status line until text arrives |
-| `text` | `delta` | the assistant's reply, appended as it streams |
-| `chips` | `items` | quick-reply buttons that send their text |
-| `ui` | `component` | `appointment` card (`kind` `hold` or `change`, `id`, `doctor_name`, `label`, `profile_label`, `patient_name`) or `dependent_form` |
-| `emergency` | `text` | the emergency card, server text |
+| `emergency` | `text` | the emergency card, server text. Sent first, on every urgent message |
+| `text` | `delta` | the assistant's reply (one event per turn today) |
+| `chips` | `items` | quick-reply buttons that send their text. Offered times become chips |
+| `ui` | `component` | `appointment` card (`kind` `hold`, `id` the hold id as a string, `doctor_name`, `label`, `profile_label`, `patient_name`, `actions`) |
 | `otp_required` | none | the verification step; after it, the same message is sent again with the new session |
 | `done` | none | end of the turn |
 
+The page also understands `progress` and a `dependent_form` component. The endpoint does not send them yet.
+
 `patient_name` is joined by the server for the card only (plan 8.4); the model never sees it and chat text carries none.
 
-The assistant library does not yet have this HTTP endpoint. The browser tests stub it.
+Rules the endpoint keeps:
+
+- The urgent pre-screen runs on every message before the orchestrator. An urgent turn sends the `emergency` event and no booking action.
+- A booking or change is confirmed only by the Confirm button (`/holds/{id}/confirm`). Typed words never confirm. No confirm or discard tool is in any agent's list.
+- No token means an anonymous session, which reaches only the orchestrator and the FAQ Agent. A booking request from it gets `otp_required`.
+- A token that is dead or unknown gets `401` with code `session_expired`.
+- `503` with code `assistant_unavailable` when the server has no model or classifier configured.
+- Logs hold metadata only (route, urgent, authenticated). No message text, name or phone.
+
+## Browser tests
+
+`frontend/e2e/chat.spec.js` stubs the endpoint. `frontend/e2e/chat-live.spec.js` does not: Playwright starts `backend/e2e_server.py`, the real app on real PostgreSQL with a scripted model, a scripted urgency classifier, a fake clock and the fake SMS provider, so no model key is needed. It exposes `GET /__e2e/last-sms` for the test only. Install the backend (`pip install -e '../backend[dev]' -e ../assistant`) and start PostgreSQL and Redis first. `E2E_DATABASE_URL` and `E2E_REDIS_URL` override the defaults.
