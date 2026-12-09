@@ -214,6 +214,8 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
                     rollout=state.rollout,
                 ),
             )
+            if holder["turn"].unavailable_agent:
+                return unavailable("agent_disabled")
         except RolloutUnavailable as exc:
             _note_rollout_unreadable(state, str(exc))
             return unavailable("rollout_unavailable")

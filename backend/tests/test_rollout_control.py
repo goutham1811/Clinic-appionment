@@ -260,9 +260,7 @@ def test_nfr22_a_disabled_agent_is_never_served_after_the_state_becomes_unreadab
 def test_nfr22_a_disabled_agent_gives_the_unavailable_offer_not_a_booking(
     rig_for, clinic, settings
 ):
-    rig = rig_for(
-        booking_script(clinic)[:1] + [say("Booking is unavailable, please call the clinic.")]
-    )
+    rig = rig_for(booking_script(clinic)[:1] + [say("Sure, one moment.")])
     patient = rig.patient()
     _, h = operator(rig, settings)
     assert post(rig, h, "/booking/disable").status_code == 200
@@ -270,8 +268,10 @@ def test_nfr22_a_disabled_agent_gives_the_unavailable_offer_not_a_booking(
     assert len(rig.model.requests) == 2  # orchestrator only: the Booking Agent never ran
     assert "agent_unavailable" in json.dumps(rig.model.requests[1].messages)
     reply = "".join(e["delta"] for e in events if e["type"] == "text")
-    assert "Booking is unavailable" in reply
-    assert not any(e["type"] == "ui" for e in events)  # no booking card
+    assert "+91 00000 00009" in reply  # the seeded branch phone, not model wording
+    assert "Sure, one moment" not in reply
+    offers = [e["component"] for e in events if e["type"] == "ui"]
+    assert [o["type"] for o in offers] == ["handoff_offer"]
     assert events[-1]["type"] == "done"
     with rig.db.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM pending_actions")).scalar_one() == 0

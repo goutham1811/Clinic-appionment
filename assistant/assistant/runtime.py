@@ -124,6 +124,7 @@ class TurnResult:
     tool_errors: list[tuple[str, str, str]] = field(default_factory=list)  # agent, tool, code
     outcomes: list[tuple[str, str]] = field(default_factory=list)  # specialist, result status
     tool_calls: dict[str, int] = field(default_factory=dict)  # agent -> tool calls attempted
+    unavailable_agent: str | None = None  # a delegation reached a disabled specialist
 
     @property
     def total_tokens(self) -> int:
@@ -272,6 +273,7 @@ def run_turn(
     calls: list[CallRecord] = []
     now_label = local_label(backend.now())
     delegations = 0
+    unavailable_agent: str | None = None
     outcomes: list[tuple[str, str]] = []
     redactor = Redactor(backend.private_terms(session))
 
@@ -290,7 +292,7 @@ def run_turn(
         return reply
 
     def delegate(sess: Session, args: dict[str, Any], run_sink: RunSink) -> dict[str, Any]:
-        nonlocal delegations
+        nonlocal delegations, unavailable_agent
         if delegations >= config.max_delegations:
             return {"error": "delegation_limit_reached"}
         delegations += 1
@@ -299,6 +301,7 @@ def run_turn(
         except ValueError:
             return {"error": "invalid_brief"}
         if brief.agent in disabled:
+            unavailable_agent = brief.agent
             return {
                 "error": "agent_unavailable",
                 "offer": "handoff_or_clinic_phone",
@@ -379,6 +382,7 @@ def run_turn(
         tool_errors=executor.tool_errors,
         tool_calls=executor.tool_calls,
         outcomes=outcomes,
+        unavailable_agent=None if sink.urgent else unavailable_agent,
     )
 
 
