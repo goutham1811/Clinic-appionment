@@ -8,6 +8,7 @@ STF-11, STF-12).
 | Role | Patient-level data (profiles, appointments, transcripts) |
 |---|---|
 | Admin | Never. Configuration and aggregate reports only. |
+| Agent operator | Never. Only the per-agent canary, rollback, disable and enable controls. |
 | Front desk | Their own branch, through the staff routes for that work. |
 | Privacy officer | Only through break-glass, with a reason. |
 | Patients and visitors | Not on any staff or privacy route. |
@@ -15,6 +16,20 @@ STF-11, STF-12).
 There is no admin route that returns patient-level data, so an admin has nothing to ask for.
 Every route under `/privacy/` is limited to `privacy_officer` by the role check, so an admin who
 calls one gets `403` before anything is read.
+
+## Agent operator (issue #113)
+
+`agent_operator` is a narrow role for the rollout controls in `docs/runbook.md`:
+`/admin/agent-rollout` (view, canary, promote, rollback, disable, enable). Chosen over a permission
+on `admin` because an admin can change configuration, and this role must not. It is the smallest
+change: one new role value and one router that accepts only that role.
+
+- No configuration routes (`/admin/*` config), no patient-level data, no break-glass. Those routes
+  refuse it with `403`.
+- It is provisioned apart from the admin API, like the privacy officer (`create_staff_user`);
+  the admin user-creation route still accepts only `staff` and `admin`.
+- It signs in through the normal staff login and has the same lockout and session rules.
+- Every change is audited with the user id, the agent, the action and the versions before and after.
 
 ## Break-glass: open a patient record
 

@@ -15,8 +15,10 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
+from app.audit import write_audit
 from app.auth.deps import _bearer_token
 from app.auth.sessions import SessionExpired, Unauthenticated, resolve_session
+from app.monitoring import ROLLOUT_STATE_UNREADABLE
 
 log = logging.getLogger("app.assistant")
 router = APIRouter(tags=["assistant"])
@@ -95,6 +97,25 @@ def _unavailable_message(engine, branch_id: int) -> str:
     )
 
 
+def _note_rollout_unreadable(state, reason: str) -> None:
+    """Alert and audit that the shared rollout state could not be read. Never fails the turn:
+    a failure here is logged with the exception type only (issue #113, NFR-24)."""
+    try:
+        if state.monitor.alert(ROLLOUT_STATE_UNREADABLE):  # the cooldown keeps this to one row
+            with state.engine.begin() as conn:
+                write_audit(
+                    conn,
+                    actor="system",
+                    action="rollout.state_unreadable",
+                    entity="agent_rollout",
+                    entity_id=None,
+                    at=state.clock.now(),
+                    after={"reason": reason},
+                )
+    except Exception as exc:
+        log.error("rollout_unreadable_note_failed error=%s", type(exc).__name__)
+
+
 def _card(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": "appointment",
@@ -124,7 +145,7 @@ def _events(result, turn) -> list[dict[str, Any]]:
             events.append({"type": "chips", "items": chips})
         elif kind == "appointment":
             events.append({"type": "ui", "component": _card(item)})
-        elif kind in ("handoff_status", "resume"):
+        elif kind in ("handoff_status", "resume", "handoff_offer"):
             events.append({"type": "ui", "component": item})
     if turn is not None and not result.urgent:
         if any(r.reason == "unauthenticated" for r in turn.rejections):
@@ -145,9 +166,11 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
                 "message": _unavailable_message(state.engine, body.branch_id),
             },
         )
+    from assistant.allowlists import ORCHESTRATOR
     from assistant.executor import session_hash
     from assistant.model import ModelCallFailed
     from assistant.prescreen import PreScreen, screened_turn
+    from assistant.rollout import RolloutUnavailable
     from assistant.runtime import Config, TurnResult, run_turn
 
     session = _session_for(request)
@@ -157,8 +180,30 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
     backend.set_turn_branch(session, body.branch_id)
     holder: dict[str, Any] = {}
 
+    def unavailable(reason: str):
+        """The assistant cannot answer: the clinic phone and an offer of a handoff (NFR-22)."""
+        holder["failed"] = (
+            reason == "rollout_unavailable"
+        )  # a switch set on purpose is not a failure
+        holder["status"] = reason
+        offer = {"type": "handoff_offer", "branch_id": body.branch_id, "reason_code": "agent_error"}
+        holder["turn"] = TurnResult(
+            reply=_unavailable_message(state.engine, body.branch_id),
+            route="reply",
+            ui=[offer],
+            pending_action=None,
+            handoff=None,
+            rejections=[],
+            calls=[],
+            delegations=0,
+        )
+        return holder["turn"]
+
     def orchestrate():
         try:
+            # Read the shared state first: unreadable means unavailable, never a guess.
+            if ORCHESTRATOR in state.rollout.disabled:
+                return unavailable("agent_disabled")
             holder["turn"] = run_turn(
                 model=model,
                 backend=backend,
@@ -169,6 +214,9 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
                     rollout=state.rollout,
                 ),
             )
+        except RolloutUnavailable as exc:
+            _note_rollout_unreadable(state, str(exc))
+            return unavailable("rollout_unavailable")
         except ModelCallFailed:
             # The model is down (NFR-11): the chat shows the clinic phone, and the staged hold's
             # Confirm button still works because it never goes through the model.
@@ -200,7 +248,7 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
     monitor.record_turn(
         session_hash=session_hash(session.session_id),
         result=turn,
-        status="model_failed" if holder.get("failed") else "ok",
+        status=holder.get("status", "model_failed") if holder.get("failed") else "ok",
         urgent=result.urgent,
         authenticated=session.authenticated,
     )

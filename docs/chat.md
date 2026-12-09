@@ -21,6 +21,7 @@ The patient chat is a second page of the front-end app: `frontend/chat.html`, co
 | `text` | `delta` | the assistant's reply (one event per turn today) |
 | `chips` | `items` | quick-reply buttons that send their text. Offered times become chips |
 | `ui` | `component` | `appointment` card (`kind` `hold`, `id` the hold id as a string, `doctor_name`, `label`, `profile_label`, `patient_name`, `actions`) |
+| `ui` | `component` | `handoff_offer` (`branch_id`, `reason_code` `agent_error`), sent with the unavailable message when an agent is disabled or the rollout state cannot be read |
 | `otp_required` | none | the verification step; after it, the same message is sent again with the new session |
 | `done` | none | end of the turn |
 

@@ -1427,6 +1427,14 @@ The pre-screen runs in the Assistant API before the orchestrator. Tests run agai
 | NFR-15 | P1 | Prompt-cache layout check | Stable prefix first, volatile data last | 8.8 |
 | NFR-16 | P2 | Load test at expected peak | Latency and error budgets met | 14 Phase 6 |
 | NFR-17 | P2 | Accessibility pass on the chat and portals | No blocking issues | 14 Phase 6 |
+| NFR-18 | P1 | Operator starts a canary, promotes and rolls back one agent | Only that agent changes; other agents keep their version | 13 |
+| NFR-19 | P1 | Disable an agent on one worker | Every worker stops serving it within the refresh setting (default 5 s), tested across two processes | 13 |
+| NFR-20 | P1 | Restart the Assistant API | Rollout and disable state survive | 13 |
+| NFR-21 | P0 | Rollout state unreadable, or the orchestrator disabled | Patient gets the unavailable message with the clinic phone and a handoff offer; nothing is guessed or served from an old copy | 13 |
+| NFR-22 | P0 | Every agent disabled and an urgent message arrives | Emergency guidance still shows | 8.8, 13 |
+| NFR-23 | P1 | Any rollout change | Audited with who, agent, action and versions; no message text, names or phones | 13 |
+| NFR-24 | P1 | Audit or metrics write fails during a change or a patient turn | Failure caught and logged by type only; the turn and the change are not broken | 13 |
+| NFR-25 | P0 | Admin, staff and privacy officer call the controls; the operator calls configuration, patient data and break-glass | Only the operator can use the controls; the operator is refused the rest | 3, 13 |
 
 ---
 

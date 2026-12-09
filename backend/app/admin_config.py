@@ -738,7 +738,7 @@ def list_users(conn: Connection, now: datetime) -> list[dict[str, Any]]:
         text(
             "SELECT id, role, branch_id, name, email, last_login_at, "
             "(locked_until IS NOT NULL AND locked_until > :now) AS locked FROM users "
-            "WHERE role IN ('staff', 'admin', 'privacy_officer') ORDER BY id"
+            "WHERE role IN ('staff', 'admin', 'privacy_officer', 'agent_operator') ORDER BY id"
         ),
         {"now": now},
     ).mappings()

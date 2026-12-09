@@ -12,7 +12,9 @@ Rules kept here, in the backend, and nowhere else:
 - An admin can unlock another admin but never their own account. The last admin is unlocked by
   a break-glass step run by the privacy officer or operations, with a logged reason.
 - Every login attempt is audited. Audit entries never hold passwords, codes or addresses.
-- There is no doctor login: only the roles in ``STAFF_ROLES`` can hold credentials.
+- There is no doctor login: only the roles in ``STAFF_ROLES`` can hold credentials. The
+  ``agent_operator`` role runs the agent canary, rollback, disable and enable controls and nothing
+  else (issue #113).
 """
 
 import logging
@@ -34,7 +36,7 @@ from app.notifications.email import EmailProvider
 
 log = logging.getLogger(__name__)
 
-STAFF_ROLES = ("staff", "admin", "privacy_officer")
+STAFF_ROLES = ("staff", "admin", "privacy_officer", "agent_operator")
 MAX_FAILED_LOGINS = 5
 LOCK_FOR = timedelta(minutes=15)  # a fixed window, never extended (D47)
 MIN_PASSWORD_LENGTH = 12

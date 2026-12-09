@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from app.api import (
     account_privacy,
     admin,
+    agent_rollout,
     appointments,
     assistant,
     auth,
@@ -34,6 +35,7 @@ from app.metrics import Metrics
 from app.monitoring import Monitor, Thresholds
 from app.notifications.email import EmailProvider, get_email_provider
 from app.notifications.sms import SmsProvider, get_sms_provider
+from app.rollout_store import PgRolloutStore, RolloutControl
 from app.staff_accounts import StaffAccountService
 
 
@@ -68,6 +70,13 @@ def create_app(
         app.state.engine, app.state.metrics, clock.now, thresholds=monitor_thresholds
     )
     app.state.rollout = None  # per-agent versions and the kill switch; set with the model
+    # The control surface works whether or not a model is wired: its state is in PostgreSQL.
+    app.state.rollout_control = RolloutControl(
+        app.state.engine,
+        clock.now,
+        app.state.metrics,
+        on_change=lambda: getattr(app.state.rollout, "invalidate", lambda: None)(),
+    )
     app.state.otp = OtpService(
         app.state.engine, settings, app.state.sms, app.state.email, app.state.metrics
     )
@@ -79,11 +88,15 @@ def create_app(
     app.state.assistant_classifier = assistant_classifier
     app.state.assistant_sessions = OrderedDict()
     if assistant_model is not None:
-        from assistant.rollout import Rollout
+        from assistant.rollout import SharedRollout
 
         from app.assistant_backend import RealBackend
 
-        app.state.rollout = Rollout()
+        app.state.rollout = SharedRollout(
+            PgRolloutStore(app.state.engine),
+            refresh_seconds=settings.rollout_refresh_seconds,
+            now=lambda: clock.now().timestamp(),
+        )
 
         app.state.assistant_backend = RealBackend(
             app.state.engine, settings, clock, app.state.sms, app.state.metrics
@@ -106,6 +119,7 @@ def create_app(
     app.include_router(handoffs.router)
     app.include_router(handoffs.staff_router)
     app.include_router(admin.router)
+    app.include_router(agent_rollout.router)
     app.include_router(assistant.router)
     return app
 

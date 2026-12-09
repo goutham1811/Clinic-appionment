@@ -44,3 +44,4 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.ruff.lint.per-file-ignores]
 # Reuses the assistant-turn fixtures by import; a fixture used as an argument looks redefined.
 "tests/test_monitoring.py" = ["F811"]
+"tests/test_rollout_control.py" = ["F811"]

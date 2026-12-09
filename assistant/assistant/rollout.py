@@ -13,8 +13,11 @@ first. Nothing here holds patient data: only agent names, version labels and per
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from threading import Lock
+from typing import Protocol
 
 from .allowlists import ALLOWLISTS, CANCELLATION, FAQ, ORCHESTRATOR, RESCHEDULE
 from .allowlists import BOOKING as BOOKING_AGENT
@@ -109,3 +112,136 @@ class Rollout:
                 if int.from_bytes(digest[:4], "big") % 100 < percent:
                     return version
             return self._stable[agent]
+
+
+# ------------------------------------------------------------------ shared state (issue #113)
+#
+# Several API workers must agree on one rollout state, and it must survive a restart. The state
+# lives in a store (PostgreSQL in the backend); each worker keeps a copy for at most
+# ``refresh_seconds`` and then reads it again. If the store cannot be read the worker raises
+# ``RolloutUnavailable``: it never serves the last copy it happened to hold, and never guesses.
+# Only agent names, version labels and a percentage are ever stored.
+
+# The versions an operator may roll out. A new one is added here, in code, and goes through
+# review and CI like any prompt change; the control surface only chooses among them.
+CANDIDATES: dict[str, dict[str, AgentVersion]] = {
+    agent: {"v1": AgentVersion("v1", prompt, ALLOWLISTS[agent])}
+    for agent, prompt in AGENT_PROMPTS.items()
+}
+DEFAULT_VERSION = "v1"
+
+
+class RolloutUnavailable(Exception):
+    """The shared rollout state could not be read, so no agent may be served."""
+
+
+class RolloutRefused(Exception):
+    """A control change that cannot be applied. ``code`` is a short machine-readable reason."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class AgentState:
+    disabled: bool = False
+    stable: str = DEFAULT_VERSION
+    previous: str | None = None
+    canary: str | None = None
+    percent: int = 0
+
+
+class RolloutStore(Protocol):
+    def load(self) -> dict[str, AgentState]:
+        """Every agent that differs from the default. Raises if the state cannot be read."""
+
+
+def apply_change(
+    state: AgentState, action: str, *, version: str | None = None, percent: int | None = None
+) -> AgentState:
+    """The one place the transition rules live. Used by the backend inside a transaction."""
+    if action == "canary":
+        if version is None or percent is None or not 0 <= percent <= 100:
+            raise RolloutRefused("invalid_canary")
+        return replace(state, canary=version, percent=percent)
+    if action == "promote":
+        if state.canary is None:
+            raise RolloutRefused("no_canary")
+        return replace(state, previous=state.stable, stable=state.canary, canary=None, percent=0)
+    if action == "rollback":
+        if state.canary is not None:
+            return replace(state, canary=None, percent=0)
+        if state.previous is not None:
+            return replace(state, stable=state.previous, previous=None)
+        raise RolloutRefused("nothing_to_roll_back")
+    if action == "disable":
+        return replace(state, disabled=True)
+    if action == "enable":
+        return replace(state, disabled=False)
+    raise RolloutRefused("unknown_action")
+
+
+class SharedRollout(Rollout):
+    """A ``Rollout`` whose state is read from a shared store, at most every N seconds."""
+
+    def __init__(
+        self,
+        store: RolloutStore,
+        *,
+        refresh_seconds: float = 5,
+        now: Callable[[], float] = time.monotonic,
+    ) -> None:
+        super().__init__()
+        self._store = store
+        self._refresh = refresh_seconds
+        self._now = now
+        self._states: dict[str, AgentState] = {}
+        self._loaded_at: float | None = None
+
+    def _snapshot(self) -> dict[str, AgentState]:
+        with self._lock:
+            now = self._now()
+            if self._loaded_at is None or now - self._loaded_at >= self._refresh:
+                try:
+                    self._states = self._store.load()
+                except Exception as exc:
+                    self._loaded_at = None  # the old copy is never used again
+                    self._states = {}
+                    raise RolloutUnavailable(type(exc).__name__) from None
+                self._loaded_at = now
+            return self._states
+
+    def _version(self, agent: str, label: str) -> AgentVersion:
+        try:
+            return CANDIDATES[agent][label]
+        except KeyError:
+            raise RolloutUnavailable("unknown_version") from None
+
+    def stable(self, agent: str) -> AgentVersion:
+        return self._version(agent, self._snapshot().get(agent, AgentState()).stable)
+
+    def is_disabled(self, agent: str) -> bool:
+        return self._snapshot().get(agent, AgentState()).disabled
+
+    @property
+    def disabled(self) -> frozenset[str]:
+        return frozenset(a for a, s in self._snapshot().items() if s.disabled)
+
+    def resolve(self, agent: str, session_id: str) -> AgentVersion:
+        state = self._snapshot().get(agent, AgentState())
+        if state.canary is not None and state.canary in CANDIDATES[agent]:
+            digest = hashlib.sha256(f"{agent}:{session_id}".encode()).digest()
+            if int.from_bytes(digest[:4], "big") % 100 < state.percent:
+                return CANDIDATES[agent][state.canary]
+        return self._version(agent, state.stable)
+
+    def start_canary(self, *args, **kwargs):
+        raise RuntimeError("shared rollout state changes through the admin control surface")
+
+    promote = rollback = disable = enable = start_canary
+
+    def invalidate(self) -> None:
+        """Read the store on the next call. The worker that applied a change uses this."""
+        with self._lock:
+            self._loaded_at = None

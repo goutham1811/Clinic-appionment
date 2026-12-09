@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, setToken } from "../api.js";
 import AppointmentCard from "./AppointmentCard.jsx";
+import HandoffOffer from "./HandoffOffer.jsx";
 import DependentForm from "./DependentForm.jsx";
 import OtpStep from "./OtpStep.jsx";
 import { sendTurn } from "./turn.js";
@@ -183,6 +184,7 @@ function Item({ item, onChip, onSessionEnded, onDependentAdded }) {
     );
   if (item.role === "ui") {
     if (item.component.type === "appointment") return <AppointmentCard card={item.component} onSessionEnded={onSessionEnded} />;
+    if (item.component.type === "handoff_offer") return <HandoffOffer offer={item.component} />;
     if (item.component.type === "dependent_form") return <DependentForm onAdded={onDependentAdded} onSessionEnded={onSessionEnded} />;
     return null;
   }
