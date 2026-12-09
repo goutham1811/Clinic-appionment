@@ -38,7 +38,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
-      - run: pip install -e '.[dev]'
+      - run: pip install -e '.[dev]' -e ../assistant
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest
@@ -67,8 +67,35 @@ jobs:
     defaults:
       run:
         working-directory: frontend
+    # The live chat spec runs the real backend (backend/e2e_server.py) with a fake model.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: clinic
+          POSTGRES_PASSWORD: clinic
+          POSTGRES_DB: clinic_e2e
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U clinic -d clinic_e2e"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      E2E_DATABASE_URL: postgresql+psycopg://clinic:clinic@localhost:5432/clinic_e2e
+      E2E_REDIS_URL: redis://localhost:6379/14
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - run: pip install -e '../backend[dev]' -e ../assistant
       - uses: actions/setup-node@v4
         with:
           node-version: 22

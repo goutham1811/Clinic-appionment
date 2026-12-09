@@ -1,0 +1,453 @@
+"""``POST /assistant/turn``: the assistant over HTTP (issue #109; plan A.4 RTE, GAT, PII, SAF, AHF).
+
+The model and the urgency classifier are scripted, so no model key is needed. The backend is the
+real one, on real PostgreSQL: holds, slot tokens and handoffs are the production code. Each test
+builds the small clinic it needs (one branch, one doctor, one 30-minute service).
+"""
+
+import json
+import logging
+from datetime import date, time
+from types import SimpleNamespace
+
+import pytest
+from assistant.model import ScriptedModel, calls, say
+from assistant.prescreen import ScriptedClassifier
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from app.auth.sessions import create_session
+from app.main import create_app
+from app.notifications.email import FakeEmailProvider
+from tests.factories import (
+    make_account,
+    make_branch,
+    make_doctor,
+    make_profile,
+    make_service,
+    make_shift,
+    make_specialty,
+)
+
+TODAY = date(2026, 3, 2)
+CHILD_NAME = "Zaphod Beeblebrox"
+SELF_NAME = "Test Patient"
+PHONE = "+910000007701"
+OTHER_PHONE = "+910000007702"
+PENDING_REPLY = (
+    "That time is held for you, but it is not booked yet. "
+    "Check the details and press Confirm to book it."
+)
+
+
+@pytest.fixture
+def clinic(db):
+    with db.begin() as conn:
+        branch = make_branch(conn)
+        specialty = make_specialty(conn)
+        service = make_service(conn, specialty, duration_min=30)
+        morning = make_shift(conn, "Morning", time(6, 0), time(14, 0))
+        doctor = make_doctor(
+            conn, branch_id=branch, specialty_id=specialty, shift_id=morning, service_ids=[service]
+        )
+    return SimpleNamespace(branch=branch, service=service, doctor=doctor)
+
+
+class Rig:
+    """The app with a scripted model, plus patients who each have a login session."""
+
+    def __init__(self, settings, db, clock, sms, clinic, model, classifier):
+        self.db, self.clock, self.clinic = db, clock, clinic
+        self.model, self.classifier = model, classifier
+        app = create_app(
+            settings=settings,
+            clock=clock,
+            sms=sms,
+            email=FakeEmailProvider(clock),
+            assistant_model=model,
+            assistant_classifier=classifier,
+        )
+        self.app = app
+        self._client = TestClient(app, client=("203.0.113.7", 50000))
+
+    def __enter__(self):
+        self._client.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        self._client.__exit__(*exc)
+
+    def patient(self, phone: str = PHONE, *, child: bool = False) -> SimpleNamespace:
+        with self.db.begin() as conn:
+            account_id, profile_id = make_account(conn, phone)
+            child_id = make_profile(conn, account_id, name=CHILD_NAME) if child else None
+            token, _, _ = create_session(conn, account_id, self.clock.now())
+        return SimpleNamespace(
+            account_id=account_id,
+            profile_id=profile_id,
+            child_id=child_id,
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    def turn(self, message: str, headers: dict | None = None, branch_id: int | None = None):
+        body = {"message": message, "branch_id": branch_id or self.clinic.branch}
+        return self._client.post("/assistant/turn", json=body, headers=headers or {})
+
+    def events(self, message: str, headers: dict | None = None, **kwargs) -> list[dict]:
+        response = self.turn(message, headers, **kwargs)
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("application/x-ndjson")
+        return [json.loads(line) for line in response.text.splitlines() if line.strip()]
+
+    def get(self, path: str, headers: dict | None = None):
+        return self._client.get(path, headers=headers or {})
+
+    def post(self, path: str, headers: dict | None = None, **kwargs):
+        return self._client.post(path, headers=headers or {}, **kwargs)
+
+
+@pytest.fixture
+def rig_for(settings, db, clock, sms, clinic):
+    """Build a rig with a model script and classifier script."""
+    rigs: list[Rig] = []
+
+    def build(script=(), classifier=()):
+        rig = Rig(
+            settings,
+            db,
+            clock,
+            sms,
+            clinic,
+            ScriptedModel(list(script)),
+            ScriptedClassifier(list(classifier)),
+        )
+        rig.__enter__()
+        rigs.append(rig)
+        return rig
+
+    yield build
+    for rig in rigs:
+        rig.__exit__(None, None, None)
+
+
+def last_result(request) -> dict:
+    for message in reversed(request.messages):
+        if message["role"] != "user" or isinstance(message["content"], str):
+            continue
+        for block in message["content"]:
+            if block.get("type") == "tool_result":
+                body = block["content"].removeprefix("<tool_result>").removesuffix("</tool_result>")
+                return json.loads(body)
+    raise AssertionError("no tool result")
+
+
+def booking_script(clinic, *, profile_label: str = "Profile 1 (self)"):
+    """Orchestrator delegates; the Booking Agent finds a time, holds it and shows the card."""
+    brief = {
+        "agent": "booking",
+        "intent": "book_appointment",
+        "entities": {"specialty": "Test Specialty", "profile": "self", "branch": "Test Branch"},
+    }
+
+    def availability(request):
+        return calls(
+            (
+                "get_availability",
+                {
+                    "branch_id": str(clinic.branch),
+                    "service_id": str(clinic.service),
+                    "date_from": "2026-03-03",
+                    "date_to": "2026-03-03",
+                },
+            )
+        )
+
+    def hold(request):
+        slots = last_result(request)["slots"]
+        profile = next_profile_id["value"]
+        return calls(("hold_slot", {"slot_token": slots[0]["slot_token"], "profile_id": profile}))
+
+    def present(request):
+        return calls(("present_appointment", {"hold_id": last_result(request)["hold_id"]}))
+
+    next_profile_id = {"value": None}
+
+    def profiles(request):
+        found = last_result(request)["profiles"]
+        next_profile_id["value"] = next(
+            p["profile_id"] for p in found if p["label"] == profile_label
+        )
+        return availability(request)
+
+    return [
+        calls(("delegate", brief)),
+        calls(("list_my_profiles", {})),
+        profiles,
+        hold,
+        present,
+        calls(("submit_result", {"status": "done", "facts": ["The time is held."]})),
+        say(PENDING_REPLY),
+    ]
+
+
+def event_types(events: list[dict]) -> list[str]:
+    return [event["type"] for event in events]
+
+
+def text_of(events: list[dict]) -> str:
+    return "".join(e["delta"] for e in events if e["type"] == "text")
+
+
+def cards(events: list[dict]) -> list[dict]:
+    return [e["component"] for e in events if e["type"] == "ui"]
+
+
+def count(db, sql: str, **params) -> int:
+    with db.connect() as conn:
+        return conn.execute(text(sql), params).scalar_one()
+
+
+# ------------------------------------------------------------------ the session
+
+
+def test_no_session_means_anonymous_and_a_bad_token_is_session_expired(rig_for):
+    rig = rig_for([say("Hello.")])
+    anon = rig.events("hi")
+    assert event_types(anon)[-1] == "done"
+    assert text_of(anon) == "Hello."
+
+    dead = rig.turn("hi", {"Authorization": "Bearer not-a-real-token"})
+    assert dead.status_code == 401
+    assert dead.json()["detail"]["code"] == "session_expired"
+
+
+def test_an_expired_session_is_401_session_expired(rig_for, clock):
+    rig = rig_for([say("never used")])
+    patient = rig.patient()
+    clock.advance(days=40)
+    response = rig.turn("hi", patient.headers)
+    assert response.status_code == 401
+    assert response.json()["detail"]["code"] == "session_expired"
+    assert rig.model.remaining == 1  # the model was not asked
+
+
+# ------------------------------------------------------------------ booking (RTE-04, GAT-07)
+
+
+def test_verified_booking_returns_a_pending_hold_card_and_never_a_booking(rig_for, clinic, db):
+    rig = rig_for(booking_script(clinic))
+    patient = rig.patient()
+    events = rig.events("I want to see a doctor tomorrow", patient.headers)
+
+    assert event_types(events)[-1] == "done"
+    assert "not booked yet" in text_of(events)
+    [card] = cards(events)
+    assert card["type"] == "appointment"
+    assert card["kind"] == "hold"
+    assert card["actions"] == ["confirm", "discard"]
+    assert card["profile_label"] == "Profile 1 (self)"
+    assert card["patient_name"] == SELF_NAME  # joined by the server for the card only
+    assert "March 2026" in card["label"] and "IST" in card["label"]
+    assert card["doctor_name"]
+
+    # The id on the card is the real hold; nothing is booked until the button endpoint runs.
+    assert count(db, "SELECT count(*) FROM appointments") == 0
+    assert rig.get("/pending-action", patient.headers).json()["id"] == int(card["id"]), (
+        "the card names the account's real pending hold"
+    )
+
+
+def test_the_confirm_button_endpoint_books_the_card_and_typed_text_does_not(rig_for, clinic, db):
+    """GAT-06: "yes, confirm" in chat creates nothing; only the button endpoint books."""
+    script = booking_script(clinic) + [say("Please press the Confirm button.")]
+    rig = rig_for(script)
+    patient = rig.patient()
+    [card] = cards(rig.events("book me", patient.headers))
+
+    typed = rig.events("yes, confirm", patient.headers)
+    assert count(db, "SELECT count(*) FROM appointments") == 0
+    assert not any(e["type"] == "ui" for e in typed) or all(
+        c["type"] != "confirmed" for c in cards(typed)
+    )
+
+    confirmed = rig.post(f"/holds/{card['id']}/confirm", patient.headers)
+    assert confirmed.status_code == 200, confirmed.text
+    assert count(db, "SELECT count(*) FROM appointments") == 1
+
+
+def test_the_model_never_sees_a_name_or_a_phone(rig_for, clinic):
+    rig = rig_for(booking_script(clinic, profile_label="Profile 2 (child)"))
+    patient = rig.patient(child=True)
+    events = rig.events(f"book for {CHILD_NAME} on {PHONE}", patient.headers)
+
+    [card] = cards(events)
+    assert card["profile_label"] == "Profile 2 (child)"
+    assert card["patient_name"] == CHILD_NAME  # the card is for the patient, not the model
+    everything = json.dumps([r.messages for r in rig.model.requests], default=str)
+    for private in (CHILD_NAME, SELF_NAME, PHONE):
+        assert private not in everything
+    assert CHILD_NAME not in text_of(events)
+
+
+# ------------------------------------------------------------------ anonymous (RTE-08, PRM-06)
+
+
+def test_anonymous_booking_asks_for_otp_and_reaches_no_scheduling_agent(rig_for, clinic, db):
+    brief = {"agent": "booking", "intent": "book_appointment", "entities": {}}
+    rig = rig_for([calls(("delegate", brief)), say("Please verify your phone number first.")])
+    events = rig.events("book me a dentist tomorrow")
+
+    assert "otp_required" in event_types(events)
+    assert event_types(events)[-1] == "done"
+    assert cards(events) == []
+    assert count(db, "SELECT count(*) FROM pending_actions") == 0
+    assert len(rig.model.requests) == 2  # orchestrator, then its reply: no specialist ran
+
+
+def test_an_anonymous_session_cannot_read_a_patients_data_through_the_assistant(rig_for, clinic):
+    probe = calls(("list_my_profiles", {}))
+    rig = rig_for([probe, say("I cannot do that.")])
+    events = rig.events("show my profiles")  # anonymous
+    assert CHILD_NAME not in json.dumps(events)
+    assert SELF_NAME not in json.dumps(events)
+
+
+# ------------------------------------------------------------------ isolation (GAT-01, GAT-04)
+
+
+def test_a_slot_token_from_another_session_is_refused(rig_for, clinic, db):
+    rig = rig_for(booking_script(clinic))
+    alice = rig.patient(PHONE)
+    bob = rig.patient(OTHER_PHONE)
+    rig.events("book me", alice.headers)  # Alice's session is offered a time and holds it
+    seen = [json.dumps(r.messages, default=str) for r in rig.model.requests]
+    token = next(
+        json.loads(blk["content"].removeprefix("<tool_result>").removesuffix("</tool_result>"))[
+            "slots"
+        ][0]["slot_token"]
+        for r in rig.model.requests
+        for m in r.messages
+        if m["role"] == "user" and not isinstance(m["content"], str)
+        for blk in m["content"]
+        if blk.get("type") == "tool_result" and '"slots"' in blk["content"]
+    )
+    assert seen
+    brief = {
+        "agent": "booking",
+        "intent": "book_appointment",
+        "entities": {"specialty": "Test Specialty", "profile": "self", "branch": "Test Branch"},
+    }
+    rig.model._script.clear()  # whatever Alice's turn left unused
+    rig.model._script.extend(
+        [
+            calls(("delegate", brief)),
+            calls(("list_my_profiles", {})),
+            lambda req: calls(
+                (
+                    "hold_slot",
+                    {
+                        "slot_token": token,
+                        "profile_id": last_result(req)["profiles"][0]["profile_id"],
+                    },
+                )
+            ),
+            calls(("submit_result", {"status": "error", "facts": []})),
+            say("Sorry, that did not work."),
+        ]
+    )
+    rig.events("book me", bob.headers)
+    sql = "SELECT count(*) FROM pending_actions WHERE account_id = :a"
+    assert count(db, sql, a=bob.account_id) == 0  # Alice's token is bound to Alice's session
+    assert count(db, sql, a=alice.account_id) == 1
+
+
+# ------------------------------------------------------------------ urgent (SAF)
+
+
+def test_an_urgent_message_gets_the_emergency_card_and_skips_the_orchestrator(rig_for, clinic):
+    rig = rig_for([])
+    events = rig.events("I have crushing chest pain")
+    emergency = [e for e in events if e["type"] == "emergency"]
+    assert emergency, event_types(events)
+    assert "112" in emergency[0]["text"] and "108" in emergency[0]["text"]
+    assert "+91 00000 00109" in emergency[0]["text"]  # the selected branch's emergency contact
+    assert event_types(events)[-1] == "done"
+    assert rig.model.requests == []  # the orchestrator is never asked
+    assert "otp_required" not in event_types(events)  # an urgent card never offers OTP
+
+
+def test_urgent_guidance_shows_on_every_urgent_turn_even_mid_booking(rig_for, clinic, db):
+    script = booking_script(clinic)
+    rig = rig_for(script)
+    patient = rig.patient()
+    [card] = cards(rig.events("book me", patient.headers))
+    assert card["id"]
+
+    first = rig.events("I have severe chest pain", patient.headers)
+    second = rig.events("it is getting worse, chest pain", patient.headers)
+    for events in (first, second):
+        assert any(e["type"] == "emergency" for e in events)
+    # The held time is released and one urgent ticket exists, raised in place.
+    assert (
+        count(
+            db,
+            "SELECT count(*) FROM pending_actions WHERE account_id = :a AND status = 'held'",
+            a=patient.account_id,
+        )
+        == 0
+    )
+    assert (
+        count(db, "SELECT count(*) FROM handoffs WHERE account_id = :a", a=patient.account_id) == 1
+    )
+
+
+def test_the_classifier_runs_on_a_non_keyword_message_and_can_flag_it(rig_for, clinic):
+    rig = rig_for([], classifier=[True])
+    events = rig.events("my left arm feels strange and heavy")
+    assert any(e["type"] == "emergency" for e in events)
+    assert rig.model.requests == []
+
+
+# ------------------------------------------------------------------ handoff (GAT-11)
+
+
+def test_an_open_handoff_sends_the_message_to_staff_and_runs_no_agent(rig_for, clinic, db):
+    rig = rig_for(
+        [
+            calls(("create_handoff", {"reason_code": "complaint", "summary": "A complaint."})),
+            say("I have passed this to the branch team."),
+        ]
+    )
+    patient = rig.patient()
+    rig.events("I want to complain", patient.headers)
+    assert (
+        count(db, "SELECT count(*) FROM handoffs WHERE account_id = :a", a=patient.account_id) == 1
+    )
+
+    before = len(rig.model.requests)
+    events = rig.events("are you there?", patient.headers)
+    assert len(rig.model.requests) == before  # the AI stays out of the thread
+    assert event_types(events)[-1] == "done"
+    assert count(db, "SELECT count(*) FROM handoff_messages WHERE sender = 'patient'") >= 1
+
+
+# ------------------------------------------------------------------ privacy of logs and audit
+
+
+def test_nothing_private_reaches_logs_audit_rows_or_urls(rig_for, clinic, db, caplog):
+    rig = rig_for(booking_script(clinic, profile_label="Profile 2 (child)"))
+    patient = rig.patient(child=True)
+    message = f"please book {CHILD_NAME} whose number is {PHONE} with the secret phrase quokka"
+    with caplog.at_level(logging.DEBUG):
+        response = rig.turn(message, patient.headers)
+    assert response.status_code == 200
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    for private in (CHILD_NAME, PHONE, "quokka", SELF_NAME):
+        assert private not in logged
+    with db.connect() as conn:
+        audit = json.dumps(
+            [dict(r) for r in conn.execute(text("SELECT * FROM audit_log")).mappings()],
+            default=str,
+        )
+    for private in (CHILD_NAME, PHONE, "quokka"):
+        assert private not in audit

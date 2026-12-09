@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 
@@ -7,6 +8,7 @@ from app.api import (
     account_privacy,
     admin,
     appointments,
+    assistant,
     auth,
     availability,
     bookings,
@@ -38,6 +40,8 @@ def create_app(
     clock: Clock | None = None,
     sms: SmsProvider | None = None,
     email: EmailProvider | None = None,
+    assistant_model: Any = None,
+    assistant_classifier: Any = None,
 ) -> FastAPI:
     """Build the app. Tests pass a fake clock and the fake SMS and email providers."""
     settings = settings or Settings()
@@ -64,6 +68,15 @@ def create_app(
         app.state.engine, settings, app.state.email, app.state.metrics
     )
     app.state.staff_accounts = StaffAccountService(app.state.engine, settings, app.state.sms)
+    app.state.assistant_model = assistant_model
+    app.state.assistant_classifier = assistant_classifier
+    app.state.assistant_sessions = {}
+    if assistant_model is not None:
+        from app.assistant_backend import RealBackend
+
+        app.state.assistant_backend = RealBackend(
+            app.state.engine, settings, clock, app.state.sms, app.state.metrics
+        )
     app.include_router(health.router)
     app.include_router(catalog.router)
     app.include_router(availability.router)
@@ -82,6 +95,7 @@ def create_app(
     app.include_router(handoffs.router)
     app.include_router(handoffs.staff_router)
     app.include_router(admin.router)
+    app.include_router(assistant.router)
     return app
 
 

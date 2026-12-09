@@ -1,0 +1,157 @@
+"""``POST /assistant/turn``: the assistant over HTTP (issue #109, docs/chat.md).
+
+Every message goes through the urgent pre-screen first. A booking or change is staged only; the
+patient confirms with the button endpoints, never with typed text. Identity comes from the server
+session, so a session sees only its own patient's data and an anonymous one stays at the
+orchestrator and FAQ until OTP. Nothing in a log line, audit row or URL carries message text.
+"""
+
+import json
+import logging
+import secrets
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
+
+from app.auth.deps import _bearer_token
+from app.auth.sessions import SessionExpired, Unauthenticated, resolve_session
+
+log = logging.getLogger("app.assistant")
+router = APIRouter(tags=["assistant"])
+
+MAX_MESSAGE_CHARS = 2000
+
+
+class TurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # no patient or profile field is ever accepted
+
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+    branch_id: int
+
+
+def _line(event: dict[str, Any]) -> str:
+    return json.dumps(event, ensure_ascii=False) + "\n"
+
+
+def _session_for(request: Request):
+    """An anonymous session when no token is sent; 401 ``session_expired`` for a dead one."""
+    from assistant.runtime import Session
+
+    token = _bearer_token(request)
+    if token is None:
+        return Session(
+            session_id=f"anon-{secrets.token_hex(8)}", authenticated=False, account_id=""
+        )
+    try:
+        found = resolve_session(request.app.state.engine, token, request.app.state.clock.now())
+    except (SessionExpired, Unauthenticated):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "session_expired",
+                "message": "Your session has ended. Please verify again.",
+            },
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from None
+    states = request.app.state.assistant_sessions
+    session = states.get(found.session_id)
+    if session is None:
+        session = Session(
+            session_id=str(found.session_id), authenticated=True, account_id=str(found.account_id)
+        )
+        states[found.session_id] = session
+    return session
+
+
+def _branch_contacts(engine):
+    from assistant.prescreen import BranchContact
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT id, name, emergency_contact FROM branches ORDER BY id")
+        ).all()
+    return [BranchContact(str(r.id), r.name, r.emergency_contact) for r in rows]
+
+
+def _card(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "appointment",
+        "kind": "hold",
+        "id": str(item["hold_id"]),
+        "doctor_name": item["doctor_name"],
+        "label": item["local_label"],
+        "profile_label": item["profile_label"],
+        "patient_name": item.get("profile_name"),  # joined for the card only; never the model
+        "actions": item["actions"],
+    }
+
+
+def _events(result, turn) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    notice = result.prescreen.notice
+    reply = result.reply
+    if notice:
+        events.append({"type": "emergency", "text": notice})
+        reply = reply.replace(notice, "", 1).strip()
+    if reply:
+        events.append({"type": "text", "delta": reply})
+    for item in result.ui:
+        kind = item.get("type")
+        if kind == "slots":
+            chips = [s["local_label"] for s in item["slots"]]
+            events.append({"type": "chips", "items": chips})
+        elif kind == "appointment":
+            events.append({"type": "ui", "component": _card(item)})
+        elif kind in ("handoff_status", "resume"):
+            events.append({"type": "ui", "component": item})
+    if turn is not None and not result.urgent:
+        if any(r.reason == "unauthenticated" for r in turn.rejections):
+            events.append({"type": "otp_required"})
+    return events
+
+
+@router.post("/assistant/turn")
+def assistant_turn(body: TurnRequest, request: Request) -> Response:
+    state = request.app.state
+    model = getattr(state, "assistant_model", None)
+    classifier = getattr(state, "assistant_classifier", None)
+    if model is None or classifier is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "assistant_unavailable", "message": "The assistant is not available."},
+        )
+    from assistant.prescreen import PreScreen, screened_turn
+    from assistant.runtime import run_turn
+
+    session = _session_for(request)
+    prescreen = PreScreen(classifier, state.clock, _branch_contacts(state.engine))
+    backend = state.assistant_backend
+    backend.set_turn_branch(session, body.branch_id)
+    holder: dict[str, Any] = {}
+
+    def orchestrate():
+        holder["turn"] = run_turn(
+            model=model, backend=backend, session=session, message=body.message
+        )
+        return holder["turn"]
+
+    result = screened_turn(
+        prescreen,
+        session=session,
+        message=body.message,
+        orchestrate=orchestrate,
+        branch_id=str(body.branch_id),
+        backend=backend,
+    )
+    turn = holder.get("turn")
+    # Metadata only: never the message, a name or a phone.
+    log.info(
+        "assistant_turn route=%s urgent=%s authenticated=%s",
+        turn.route if turn else "urgent",
+        result.urgent,
+        session.authenticated,
+    )
+    events = _events(result, turn) + [{"type": "done"}]
+    return Response("".join(_line(e) for e in events), media_type="application/x-ndjson")
