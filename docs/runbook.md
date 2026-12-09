@@ -47,8 +47,9 @@ Each agent has a version made of its prompt and its tool allowlist (`assistant/a
 3. `promote(agent)` to make it stable, or `rollback(agent)` to drop the canary. After a promotion, `rollback(agent)` restores the previous stable version.
 4. Other agents are never touched. The kill switch `disable(agent)` stops one agent without a deploy of the others: the orchestrator tells the patient that flow is temporarily unavailable and offers a handoff or the clinic phone number. `enable(agent)` restores it.
 
-The rollout is in the Assistant API process (`app.state.rollout`). Changes to it are made by the
-operator with a deploy or a maintenance command; an admin endpoint for it is a follow-up.
+Rollout and kill-switch state is held in memory in the Assistant API process (`app.state.rollout`).
+It resets on restart and is not shared between workers. There is no admin control surface yet;
+adding one is a follow-up.
 
 CI scope follows the same fingerprints: `python -m assistant.ci_scope --base origin/main` prints
 what must run. A changed prompt or allowlist adds that agent's evals plus routing and end-to-end;

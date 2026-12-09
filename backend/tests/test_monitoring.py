@@ -316,3 +316,16 @@ def test_the_runbook_holds_no_phone_number_or_message_text():
     runbook = (Path(__file__).parents[2] / "docs" / "runbook.md").read_text()
     assert re.search(r"\+?\d[\d ()-]{8,}\d", runbook) is None
     assert "zzqx" not in runbook
+
+
+def test_a_monitoring_failure_never_fails_the_patients_turn(rig_for, monkeypatch):
+    rig = rig_for([say("Hello."), say("Hello.")])
+
+    def broken_insert(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(rig.app.state.monitor, "_engine", None)
+    assert rig.events("hi")
+    monkeypatch.setattr(rig.app.state.monitor, "alert", broken_insert)
+    rig.app.state.metrics.subscribe(broken_insert)
+    assert rig.events("hi again")

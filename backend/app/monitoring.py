@@ -133,7 +133,14 @@ class Monitor:
 
     # ------------------------------------------------------------------ per-turn records
 
-    def record_turn(
+    def record_turn(self, **kwargs: Any) -> None:
+        """Never lets a monitoring failure fail the patient's turn; logs the exception type only."""
+        try:
+            self._record_turn(**kwargs)
+        except Exception as exc:
+            log.error("record_turn_failed error=%s", type(exc).__name__)
+
+    def _record_turn(
         self,
         *,
         session_hash: str,

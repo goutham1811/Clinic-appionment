@@ -4,10 +4,13 @@ Everything here is a name and a number: no message text, no names, no phones. Ev
 time so an alert can ask "how many in the last hour"; the clock is injectable so tests never wait.
 """
 
+import logging
 from collections import Counter, deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from threading import Lock
+
+log = logging.getLogger("app.alerts")
 
 KEEP_S = 24 * 3600  # events older than a day are dropped
 KEEP_OBSERVATIONS = 2000  # most recent values kept per observed series
@@ -35,7 +38,10 @@ class Metrics:
             while events and (now - events[0][0]).total_seconds() > KEEP_S:
                 events.popleft()
         for listener in list(self._listeners):
-            listener(name)
+            try:
+                listener(name)
+            except Exception as exc:
+                log.error("metric_listener_failed error=%s", type(exc).__name__)
 
     def get(self, name: str) -> int:
         with self._lock:
