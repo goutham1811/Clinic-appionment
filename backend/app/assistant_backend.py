@@ -231,7 +231,7 @@ class RealBackend:
         except catalog.NotFoundError:
             raise BackendError("not_found") from None
         if result.slots:
-            for slot in result.slots if session.authenticated else ():
+            for slot in result.slots:
                 self._offered[(str(session.session_id), slot.slot_token)] = (slot, bid, sid)
             return {
                 "slots": [

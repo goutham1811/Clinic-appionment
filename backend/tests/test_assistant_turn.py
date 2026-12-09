@@ -454,9 +454,10 @@ def test_nothing_private_reaches_logs_audit_rows_or_urls(rig_for, clinic, db, ca
 
 
 def test_anonymous_turns_leave_no_per_session_state_behind(rig_for, clinic):
-    rig = rig_for([say("Hello.")] * 5)
+    brief = {"agent": "booking", "intent": "book_appointment", "entities": {}}
+    rig = rig_for([calls(("delegate", brief)), say("Please verify first.")] * 5)
     for _ in range(5):
-        assert rig.turn("hi").status_code == 200
+        assert "otp_required" in event_types(rig.events("book me a dentist"))
     backend = rig.app.state.assistant_backend
     assert backend._turn_branch == {}
     assert backend._offered == {}
