@@ -94,6 +94,8 @@ export default function Chat() {
     } catch (err) {
       if (!live()) return;
       if (err.status === 401 && err.detail?.code === "session_expired") endSession(err.message);
+      else if (err.status === 503 && err.detail?.code === "assistant_unavailable")
+        add({ role: "emergency", text: `${err.message} ${EMERGENCY}` }); // names the clinic phone
       else add({ role: "emergency", text: `Something went wrong, please try again. ${EMERGENCY}` });
     } finally {
       if (live()) {

@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .allowlists import BOOKING, ORCHESTRATOR
+from .allowlists import ALLOWLISTS, BOOKING, ORCHESTRATOR
 from .delegation import (
     AgentResult,
     Brief,
@@ -32,9 +32,10 @@ from .prompts import (
     ORCHESTRATOR_PROMPT,
     RESCHEDULE_PROMPT,
 )
+from .rollout import AgentVersion, Rollout
 from .stub_backend import local_label
 from .stub_handoffs import REASON_CODES
-from .tools import SUBMIT_RESULT, tools_for
+from .tools import SUBMIT_RESULT, tools_for, tools_from
 from .urgent import release_for_resume
 
 SPECIALISTS = ("booking", "reschedule", "cancellation", "faq")
@@ -73,6 +74,8 @@ class Config:
     # tickets (#44, #46, #47) land; the handoff tests turn all four on.
     live_agents: frozenset[str] = frozenset({"booking"})
     memory_enabled: bool = True  # plan 8.7: a per-deployment switch; off means no read, no write
+    # Per-agent prompt and allowlist versions, canary and kill switch (plan 13). None: stable v1.
+    rollout: Rollout | None = None
 
 
 @dataclass
@@ -117,6 +120,10 @@ class TurnResult:
     rejections: list[Rejection]
     calls: list[CallRecord]
     delegations: int
+    versions: dict[str, str] = field(default_factory=dict)  # agent -> version that ran
+    tool_errors: list[tuple[str, str, str]] = field(default_factory=list)  # agent, tool, code
+    outcomes: list[tuple[str, str]] = field(default_factory=list)  # specialist, result status
+    tool_calls: dict[str, int] = field(default_factory=dict)  # agent -> tool calls attempted
 
     @property
     def total_tokens(self) -> int:
@@ -203,9 +210,15 @@ def route_of(reply: ModelReply) -> str:
 # ------------------------------------------------------------------------------ the turn
 
 
-def orchestrator_request(messages: list[dict[str, Any]], config: Config) -> ModelRequest:
+def orchestrator_request(
+    messages: list[dict[str, Any]], config: Config, version: AgentVersion | None = None
+) -> ModelRequest:
+    if version is None:
+        return ModelRequest(
+            ORCHESTRATOR, ORCHESTRATOR_PROMPT, tools_for(ORCHESTRATOR), messages, config.max_tokens
+        )
     return ModelRequest(
-        ORCHESTRATOR, ORCHESTRATOR_PROMPT, tools_for(ORCHESTRATOR), messages, config.max_tokens
+        ORCHESTRATOR, version.prompt, tools_from(version.allowlist), messages, config.max_tokens
     )
 
 
@@ -251,11 +264,15 @@ def run_turn(
 ) -> TurnResult:
     if session.authenticated and backend.open_handoff(session):
         return _handoff_open_turn(backend, session, message)
-    executor = ToolExecutor(backend)
+    rollout = config.rollout or Rollout()
+    versions = {a: rollout.resolve(a, session.session_id) for a in ALLOWLISTS}
+    executor = ToolExecutor(backend, allowlists={a: v.allowlist for a, v in versions.items()})
+    disabled = config.disabled_agents | rollout.disabled
     sink = RunSink()
     calls: list[CallRecord] = []
     now_label = local_label(backend.now())
     delegations = 0
+    outcomes: list[tuple[str, str]] = []
     redactor = Redactor(backend.private_terms(session))
 
     def record(request: ModelRequest) -> ModelReply:
@@ -281,7 +298,7 @@ def run_turn(
             brief = Brief.model_validate(args)
         except ValueError:
             return {"error": "invalid_brief"}
-        if brief.agent in config.disabled_agents:
+        if brief.agent in disabled:
             return {
                 "error": "agent_unavailable",
                 "offer": "handoff_or_clinic_phone",
@@ -295,8 +312,18 @@ def run_turn(
             if blocked:
                 return blocked
         result = run_specialist(
-            record, executor, sess, brief, message, now_label, run_sink, config, backend
+            record,
+            executor,
+            sess,
+            brief,
+            message,
+            now_label,
+            run_sink,
+            config,
+            backend,
+            versions[brief.agent],
         )
+        outcomes.append((brief.agent, result.status))
         _update_task_state(sess.task_state, brief, result, run_sink)
         if result.status == "handoff_needed" and not run_sink.urgent:
             return _handoff_from_specialist(executor, sess, brief.agent, result, run_sink)
@@ -316,7 +343,7 @@ def run_turn(
     route: str | None = None
     reply_text = FALLBACK_REPLY
     for _ in range(config.max_orchestrator_rounds):
-        reply = record(orchestrator_request(messages, config))
+        reply = record(orchestrator_request(messages, config, versions[ORCHESTRATOR]))
         if route is None:
             route = route_of(reply)
         messages.append({"role": "assistant", "content": reply.raw_content})
@@ -348,6 +375,10 @@ def run_turn(
         rejections=executor.rejections,
         calls=calls,
         delegations=delegations,
+        versions={a: v.version for a, v in versions.items()},
+        tool_errors=executor.tool_errors,
+        tool_calls=executor.tool_calls,
+        outcomes=outcomes,
     )
 
 
@@ -472,6 +503,7 @@ def run_specialist(
     sink: RunSink,
     config: Config,
     backend: Any,
+    version: AgentVersion | None = None,
 ) -> AgentResult:
     agent = brief.agent
     if agent not in config.live_agents:
@@ -501,7 +533,7 @@ def run_specialist(
     ]
     tools = [
         tool
-        for tool in tools_for(agent)
+        for tool in (tools_from(version.allowlist) if version else tools_for(agent))
         if tool["name"] != "join_waitlist" or backend.waitlist_enabled
     ]
     tools.append(SUBMIT_RESULT)
@@ -512,7 +544,13 @@ def run_specialist(
             return error_result("the agent ran out of time")
         try:
             reply = record(
-                ModelRequest(agent, SPECIALIST_PROMPTS[agent], tools, messages, config.max_tokens)
+                ModelRequest(
+                    agent,
+                    version.prompt if version else SPECIALIST_PROMPTS[agent],
+                    tools,
+                    messages,
+                    config.max_tokens,
+                )
             )
         except RunLimitReached:
             raise

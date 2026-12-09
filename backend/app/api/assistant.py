@@ -82,6 +82,19 @@ def _branch_contacts(engine):
     return [BranchContact(str(r.id), r.name, r.emergency_contact) for r in rows]
 
 
+def _unavailable_message(engine, branch_id: int) -> str:
+    """What the chat shows when the assistant cannot answer: the branch phone, never a dead end."""
+    with engine.connect() as conn:
+        phone = conn.execute(
+            text("SELECT phone FROM branches WHERE id = :id"), {"id": branch_id}
+        ).scalar()
+    call = f"Please call the clinic on {phone}." if phone else "Please call the clinic."
+    return (
+        f"The assistant is not available right now. {call} "
+        "An appointment already held for you can still be confirmed with its button."
+    )
+
+
 def _card(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": "appointment",
@@ -127,25 +140,49 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
     if model is None or classifier is None:
         raise HTTPException(
             status_code=503,
-            detail={"code": "assistant_unavailable", "message": "The assistant is not available."},
+            detail={
+                "code": "assistant_unavailable",
+                "message": _unavailable_message(state.engine, body.branch_id),
+            },
         )
+    from assistant.executor import session_hash
+    from assistant.model import ModelCallFailed
     from assistant.prescreen import PreScreen, screened_turn
-    from assistant.runtime import Config, run_turn
+    from assistant.runtime import Config, TurnResult, run_turn
 
     session = _session_for(request)
-    prescreen = PreScreen(classifier, state.clock, _branch_contacts(state.engine))
+    monitor = state.monitor
+    prescreen = PreScreen(classifier, state.clock, _branch_contacts(state.engine), alerts=monitor)
     backend = state.assistant_backend
     backend.set_turn_branch(session, body.branch_id)
     holder: dict[str, Any] = {}
 
     def orchestrate():
-        holder["turn"] = run_turn(
-            model=model,
-            backend=backend,
-            session=session,
-            message=body.message,
-            config=Config(disabled_agents=frozenset({"reschedule", "cancellation", "faq"})),
-        )
+        try:
+            holder["turn"] = run_turn(
+                model=model,
+                backend=backend,
+                session=session,
+                message=body.message,
+                config=Config(
+                    disabled_agents=frozenset({"reschedule", "cancellation", "faq"}),
+                    rollout=state.rollout,
+                ),
+            )
+        except ModelCallFailed:
+            # The model is down (NFR-11): the chat shows the clinic phone, and the staged hold's
+            # Confirm button still works because it never goes through the model.
+            holder["failed"] = True
+            return TurnResult(
+                reply=_unavailable_message(state.engine, body.branch_id),
+                route="reply",
+                ui=[],
+                pending_action=None,
+                handoff=None,
+                rejections=[],
+                calls=[],
+                delegations=0,
+            )
         return holder["turn"]
 
     try:
@@ -160,6 +197,13 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
     finally:
         backend.end_turn(session)
     turn = holder.get("turn")
+    monitor.record_turn(
+        session_hash=session_hash(session.session_id),
+        result=turn,
+        status="model_failed" if holder.get("failed") else "ok",
+        urgent=result.urgent,
+        authenticated=session.authenticated,
+    )
     # Metadata only: never the message, a name or a phone.
     log.info(
         "assistant_turn route=%s urgent=%s authenticated=%s",

@@ -259,6 +259,7 @@ class StaffAuthService:
         if login is None:
             if alert_to is not None:
                 self._metrics.inc("staff_lockouts")
+                self._metrics.inc(f"staff_lockouts_{user.role}")  # the alert names the role
                 self._email_admins(alert_to, user.id, user.role)
             raise InvalidLogin
         return login

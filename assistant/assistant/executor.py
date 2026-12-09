@@ -105,6 +105,8 @@ class ToolExecutor:
         self._allowlists = allowlists if allowlists is not None else ALLOWLISTS
         self._anonymous_agents = anonymous_agents
         self.rejections: list[Rejection] = []
+        self.tool_errors: list[tuple[str, str, str]] = []  # agent, tool, error code only
+        self.tool_calls: dict[str, int] = {}  # agent -> calls it attempted
         self._handlers: dict[str, Handler] = {
             name: self._backend_handler(backend, name) for name in BACKEND_TOOLS
         }
@@ -133,16 +135,21 @@ class ToolExecutor:
         self._alert(rejection)
         return {"error": "tool_not_permitted"}
 
+    def _failed(self, agent: str, tool: str, code: str) -> dict[str, Any]:
+        self.tool_errors.append((agent, tool, code))  # never the arguments
+        return {"error": code}
+
     def call(
         self, agent: str, session: Session, tool: str, args: dict[str, Any], sink: RunSink
     ) -> dict[str, Any]:
+        self.tool_calls[agent] = self.tool_calls.get(agent, 0) + 1
         if tool not in self._allowlists.get(agent, frozenset()):
             return self.reject(agent, tool, "not_allowed", session)
         if not self.may_use_agent(agent, session):
             return self.reject(agent, tool, "unauthenticated", session)
         handler = self._handlers.get(tool)
         if handler is None:
-            return {"error": "tool_not_available"}
+            return self._failed(agent, tool, "tool_not_available")
         if tool == "create_handoff":
             # The server names the source agent: it is the caller, never a model argument.
             # Priority and branch also stay server-side: only the pre-screen flow sets them.
@@ -155,14 +162,14 @@ class ToolExecutor:
                 sink.urgent = True
             return result
         except BackendError as refusal:
-            return {"error": refusal.code}
+            return self._failed(agent, tool, refusal.code)
         except InvalidArguments:
-            return {"error": "invalid_arguments"}
+            return self._failed(agent, tool, "invalid_arguments")
         except ModelCallFailed:
             raise  # a model call that failed for good is the turn's failure, not a tool error
         except Exception as exc:
             logger.error("tool failed agent=%s tool=%r error=%s", agent, tool, type(exc).__name__)
-            return {"error": "tool_failed"}
+            return self._failed(agent, tool, "tool_failed")
 
     @staticmethod
     def _backend_handler(backend: Any, name: str) -> Handler:

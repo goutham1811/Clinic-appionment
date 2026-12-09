@@ -31,6 +31,7 @@ from app.clock import Clock, SystemClock
 from app.config import Settings
 from app.db import make_engine
 from app.metrics import Metrics
+from app.monitoring import Monitor, Thresholds
 from app.notifications.email import EmailProvider, get_email_provider
 from app.notifications.sms import SmsProvider, get_sms_provider
 from app.staff_accounts import StaffAccountService
@@ -43,6 +44,7 @@ def create_app(
     email: EmailProvider | None = None,
     assistant_model: Any = None,
     assistant_classifier: Any = None,
+    monitor_thresholds: Thresholds | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass a fake clock and the fake SMS and email providers."""
     settings = settings or Settings()
@@ -61,7 +63,11 @@ def create_app(
     app.state.engine = make_engine(settings)
     app.state.redis = make_redis(settings)
     app.state.email = email or get_email_provider(settings, clock)
-    app.state.metrics = Metrics()
+    app.state.metrics = Metrics(now=clock.now)
+    app.state.monitor = Monitor(
+        app.state.engine, app.state.metrics, clock.now, thresholds=monitor_thresholds
+    )
+    app.state.rollout = None  # per-agent versions and the kill switch; set with the model
     app.state.otp = OtpService(
         app.state.engine, settings, app.state.sms, app.state.email, app.state.metrics
     )
@@ -73,7 +79,11 @@ def create_app(
     app.state.assistant_classifier = assistant_classifier
     app.state.assistant_sessions = OrderedDict()
     if assistant_model is not None:
+        from assistant.rollout import Rollout
+
         from app.assistant_backend import RealBackend
+
+        app.state.rollout = Rollout()
 
         app.state.assistant_backend = RealBackend(
             app.state.engine, settings, clock, app.state.sms, app.state.metrics

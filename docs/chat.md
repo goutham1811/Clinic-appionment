@@ -34,8 +34,8 @@ Rules the endpoint keeps:
 - A booking or change is confirmed only by the Confirm button (`/holds/{id}/confirm`). Typed words never confirm. No confirm or discard tool is in any agent's list.
 - No token means an anonymous session, which reaches only the orchestrator and the FAQ Agent. A booking request from it gets `otp_required`.
 - A token that is dead or unknown gets `401` with code `session_expired`.
-- `503` with code `assistant_unavailable` when the server has no model or classifier configured.
-- Logs hold metadata only (route, urgent, authenticated). No message text, name or phone.
+- `503` with code `assistant_unavailable` when the server has no model or classifier configured. Its `message` names the branch phone, and the chat page shows it. If the model call fails during a turn, the turn is a normal stream whose text gives the same phone number (and the emergency card, when urgent). A staged hold can still be confirmed with its button. See `docs/runbook.md`.
+- Logs hold metadata only (route, urgent, authenticated). No message text, name or phone. Each turn also writes `agent_runs` rows and counters; see `docs/runbook.md`.
 
 ## Browser tests
 

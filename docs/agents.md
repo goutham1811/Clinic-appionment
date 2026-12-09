@@ -385,3 +385,13 @@ Recorded offline run (stage 1 plus the scripted classifier; 91 messages, one loc
 | Stage 1 false positives on non-urgent messages | 0 of 35 |
 | Latency per message, local only | p50 about 1.8 ms, p95 about 4.7 ms |
 | Recall with the real classifier; classifier latency | not measured: no Anthropic credentials here |
+
+## Per-agent versions, canary and the prompt-cache layout (issue #55, plan 8.8, 13)
+
+Each agent has a version (prompt plus allowlist) in `assistant/assistant/rollout.py`. A canary
+percent is bucketed per session, a rollback or kill switch affects one agent only, and
+`assistant/agent_fingerprints.json` records each agent's fingerprint so CI can tell which agent's
+evals to run (`python -m assistant.ci_scope`). The request layout is a stable shared prefix and
+sorted tools first, then the agent text, then session context, then today's date, then the fenced
+patient message last. Tests: `assistant/tests/test_rollout.py` and `test_ci_scope.py`. Monitoring,
+alerts and the outage steps are in `docs/runbook.md`.
