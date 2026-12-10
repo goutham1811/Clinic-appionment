@@ -58,10 +58,13 @@ class SelfUnlockRefused(Exception):
     """An admin cannot unlock their own account (D47)."""
 
 
+BREAK_GLASS_REASON_MIN_LENGTH = 20  # a ticket number or a plain sentence, after trimming
+
+
 class BreakGlassRefused(Exception):
     def __init__(self, code: str):
         super().__init__(code)
-        self.code = code  # reason_required | not_admin | not_last_admin
+        self.code = code  # reason_required | reason_too_short | not_admin | not_last_admin
 
 
 @dataclass(frozen=True)
@@ -158,6 +161,8 @@ def break_glass_unlock(
     reason = reason.strip()
     if not reason:
         raise BreakGlassRefused("reason_required")
+    if len(reason) < BREAK_GLASS_REASON_MIN_LENGTH:
+        raise BreakGlassRefused("reason_too_short")
     row = conn.execute(
         text(
             "SELECT id, role, failed_logins, locked_until FROM users "

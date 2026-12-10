@@ -18,6 +18,7 @@ from tests.factories import (
     make_pending_booking,
     make_profile,
 )
+from tests.staff_helpers import audit_rows
 
 DAY = timedelta(days=1)
 
@@ -223,6 +224,29 @@ def test_prv_06_name_and_phone_become_a_token_and_minimal_rows_remain(client, sm
         "FROM audit_log WHERE action = 'account.deletion_requested'",
     )
     assert PHONE_B not in (dump or "")
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_a_scheduled_reminder_for_a_kept_future_appointment_is_cancelled_on_deletion(
+    client, sms, db, clock
+):
+    account_id, _self, _child, _spare, appointment_id = _patient_with_everything(db, clock)
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO notifications (account_id, type, channel, status, appointment_id, "
+                "due_at) VALUES (:a, 'reminder_24h', 'sms', 'scheduled', :ap, :due)"
+            ),
+            {"a": account_id, "ap": appointment_id, "due": clock.now() + DAY},
+        )
+
+    _request_deletion(client, sms)
+
+    assert scalar(db, "SELECT count(*) FROM appointments WHERE id = :i", i=appointment_id) == 1
+    status = scalar(
+        db, "SELECT status FROM notifications WHERE appointment_id = :i", i=appointment_id
+    )
+    assert status == "cancelled"
 
 
 @pytest.mark.usefixtures("seeded_db")
@@ -476,3 +500,23 @@ def test_the_placeholder_outlives_silence_and_closes_once_the_visit_has_passed(
     assert scalar(db, "SELECT count(*) FROM handoffs WHERE status <> 'closed'") == 0
     assert future_here  # the appointment rows themselves stay until their own retention ends
     assert scalar(db, "SELECT count(*) FROM appointments") == 3
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_a_system_closure_of_a_deletion_placeholder_writes_a_minimal_audit_row(
+    client, sms, db, clock
+):
+    _patient_with_everything(db, clock)
+    _request_deletion(client, sms)
+    clock.advance(days=30)  # the kept appointment is over
+
+    assert close_silent_handoffs(db, clock.now()) >= 1
+
+    entries = audit_rows(db, "handoff.auto_close")
+    placeholder = scalar(
+        db, "SELECT id FROM handoffs WHERE reason_code = 'deletion_requested' AND status = 'closed'"
+    )
+    [entry] = [e for e in entries if e.entity_id == str(placeholder)]
+    assert entry.actor == "system" and entry.entity == "handoff"
+    assert entry.after == {"outcome": "appointment_over"}
+    assert PHONE_B not in str(entry.after)

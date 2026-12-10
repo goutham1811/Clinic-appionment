@@ -290,7 +290,8 @@ def test_auth27_the_privacy_officer_unlocks_the_last_admin_with_a_logged_reason(
     session = login(client, clock, officer)
     url = f"/staff/users/{admin.id}/break-glass-unlock"
 
-    for body in ({}, {"reason": ""}, {"reason": "   "}):  # no reason, no unlock
+    short = {"reason": "too short to say why"[:19]}  # 19 characters: one under the minimum
+    for body in ({}, {"reason": ""}, {"reason": "   "}, short):  # no real reason, no unlock
         assert client.post(url, json=body, headers=bearer(session)).status_code == 422
     assert user_row(db, admin.id).locked_until is not None
 
@@ -406,3 +407,46 @@ def test_the_operations_command_unlocks_the_last_admin_and_logs_who_and_why(
     assert entry.actor == "operations:on-call"
     assert main(["--email", "nobody@example.invalid", "--operator", "x", "--reason", "y"]) == 1
     capsys.readouterr()
+
+
+def test_the_operations_command_refuses_a_blank_operator(
+    client, db, settings, clock, monkeypatch, capsys
+):
+    from app.auth.break_glass import main
+
+    monkeypatch.setenv("DATABASE_URL", settings.database_url)
+    admin = make_staff(db, settings, role="admin")
+    lock_admin(client, clock, admin)
+
+    assert main(["--email", admin.email, "--operator", "   ", "--reason", "Ticket 123"]) == 1
+    assert "operator" in capsys.readouterr().err.lower()
+    assert user_row(db, admin.id).locked_until is not None
+    assert audit_rows(db, "staff.break_glass_unlock") == []
+
+
+def test_a_break_glass_reason_needs_twenty_characters_after_trimming(db, settings, clock, client):
+    admin = make_staff(db, settings, role="admin")
+    lock_admin(client, clock, admin)
+    for reason in ("Ticket 123", "  " + "x" * 19 + "  "):
+        with pytest.raises(BreakGlassRefused) as refused, db.begin() as conn:
+            break_glass_unlock(
+                conn, email=admin.email, actor="operations:on-call", reason=reason, now=clock.now()
+            )
+        assert refused.value.code == "reason_too_short"
+    assert user_row(db, admin.id).locked_until is not None
+    with db.begin() as conn:
+        break_glass_unlock(
+            conn,
+            email=admin.email,
+            actor="operations:on-call",
+            reason="x" * 20,
+            now=clock.now(),
+        )
+    assert user_row(db, admin.id).locked_until is None
+
+
+def test_the_break_glass_reason_field_tells_the_officer_not_to_paste_personal_data():
+    from app.api.staff_auth import BreakGlassBody
+
+    description = BreakGlassBody.model_json_schema()["properties"]["reason"]["description"]
+    assert "personal data" in description and "20" in description
