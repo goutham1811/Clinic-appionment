@@ -70,8 +70,8 @@ class PrescreenStorage(Protocol):
 class InMemoryStorage:
     """Per-process state. The default, and what ``FallbackStorage`` falls back to.
 
-    The outage record itself is kept by ``OutageLog``; here only the affected-session list is
-    held (capped), and ``open_outage`` answers None so the caller decides from its own record.
+    Holds the affected-session list (capped) and whether an outage is open, so the alert fires
+    once per outage in this process.
     """
 
     def __init__(self, session_cap: int = DEFAULT_SESSION_CAP) -> None:
@@ -80,6 +80,7 @@ class InMemoryStorage:
         self._breaker = BreakerState()
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._affected: OrderedDict[str, None] = OrderedDict()
+        self._outage_open = False
 
     def breaker_state(self) -> BreakerState:
         with self._lock:
@@ -108,10 +109,14 @@ class InMemoryStorage:
             return first
 
     def open_outage(self, now: datetime) -> bool | None:
-        return None
+        with self._lock:
+            opened = not self._outage_open
+            self._outage_open = True
+            return opened
 
     def close_outage(self, now: datetime) -> None:
-        return None
+        with self._lock:
+            self._outage_open = False
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         with self._lock:
@@ -174,10 +179,12 @@ class FallbackStorage:
         return first if ok else True  # the list cannot be read: full card, every time
 
     def open_outage(self, now: datetime) -> bool | None:
+        local_opened = self.local.open_outage(now)
         ok, opened = self._try("open_outage", now)
-        return opened if ok else None
+        return opened if ok else local_opened
 
     def close_outage(self, now: datetime) -> None:
+        self.local.close_outage(now)
         self._try("close_outage", now)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:

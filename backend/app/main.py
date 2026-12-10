@@ -35,6 +35,8 @@ from app.metrics import Metrics
 from app.monitoring import Monitor, Thresholds
 from app.notifications.email import EmailProvider, get_email_provider
 from app.notifications.sms import SmsProvider, get_sms_provider
+from assistant.prescreen.storage import FallbackStorage
+
 from app.prescreen_storage import SharedPrescreenStorage
 from app.rollout_store import PgRolloutStore, RolloutControl
 from app.staff_accounts import StaffAccountService
@@ -88,7 +90,9 @@ def create_app(
     app.state.assistant_model = assistant_model
     app.state.assistant_classifier = assistant_classifier
     # The pre-screen's breaker, full-card list and outage record, shared by every worker (#118).
-    app.state.prescreen_storage = SharedPrescreenStorage.create(settings, app.state.engine)
+    app.state.prescreen_storage = FallbackStorage(
+        SharedPrescreenStorage.create(settings, app.state.engine)
+    )
     app.state.assistant_sessions = OrderedDict()
     if assistant_model is not None:
         from assistant.rollout import SharedRollout

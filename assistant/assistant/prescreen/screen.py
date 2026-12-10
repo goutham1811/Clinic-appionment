@@ -123,7 +123,11 @@ class PreScreen:
         # Shared state (breaker, who saw the full card, the outage record) lives in ``storage``.
         # A storage failure falls back to this process's memory and never reaches the patient.
         self._storage: PrescreenStorage = (
-            FallbackStorage(storage) if storage is not None else InMemoryStorage()
+            storage
+            if isinstance(storage, FallbackStorage)
+            else FallbackStorage(storage)
+            if storage is not None
+            else InMemoryStorage()
         )
         self._breaker = CircuitBreaker(
             clock,

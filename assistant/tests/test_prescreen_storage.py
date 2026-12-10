@@ -171,3 +171,32 @@ def test_storage_only_ever_sees_hashed_ids_and_cards_never_text_or_raw_session_i
     assert "h:raw-session-7" in blob
     assert blob.replace("h:raw-session-7", "").count("raw-session-7") == 0  # only the hash
     assert [e[3] for e in storage.log if e[0] == "unscreened"] == ["full", "reminder"]
+
+
+# --- review: one long-lived FallbackStorage spans requests (a PreScreen is built per request)
+
+
+def test_a_hung_storage_is_skipped_and_the_breaker_and_alert_span_per_request_prescreens():
+    storage = DownStorage(delay_s=0.05)
+    now = [100.0]
+    fallback = FallbackStorage(storage, retry_after_s=30, monotonic=lambda: now[0])
+    clock, alerts = FakeClock(START), RecordingAlerts()
+    classifier = ScriptedClassifier([FAIL] * 6)
+    for _ in range(5):
+        screen = PreScreen(
+            classifier, clock, BRANCHES, config=FAST, alerts=alerts, storage=fallback,
+            hash_session=lambda s: f"h:{s}",
+        )  # fmt: skip
+        screen.screen(NOT_BOOKING, session_id="s1")
+    calls_after_first_window = storage.calls
+    assert calls_after_first_window == 1  # one timeout, then skipped for the window
+    assert len(classifier.texts) == 3  # local breaker reached its threshold
+    assert alerts.names == ["urgent_classifier_outage"]  # not re-fired per request
+
+
+def test_healthy_messages_do_not_write_to_storage():
+    storage = SharedStorage()
+    screen, *_ = build([False, False, False], storage)
+    for _ in range(3):
+        screen.screen(NOT_BOOKING, session_id="s1")
+    assert [e for e in storage.log if e[0] in ("open", "unscreened")] == []

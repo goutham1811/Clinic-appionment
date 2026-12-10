@@ -138,10 +138,7 @@ class RedisPrescreenState:
         return opened
 
     def close_outage(self, now: datetime) -> bool:
-        pipe = self._r.pipeline(transaction=True)
-        pipe.exists(OUTAGE_KEY)
-        pipe.delete(OUTAGE_KEY)
-        return bool(pipe.execute()[0])
+        return bool(self._r.delete(OUTAGE_KEY))
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self._add_capped(OUTAGE_SESSIONS_KEY, session_hash, only_new=False)
@@ -229,8 +226,9 @@ class PgOutageWriter:
 class SharedPrescreenStorage:
     """``PrescreenStorage`` for the backend: Redis for live state, PostgreSQL for the outage row.
 
-    The PostgreSQL writes are queued first, so the outage row is kept even if the Redis call
-    that follows raises. ``FallbackStorage`` wraps this in ``PreScreen``.
+    The PostgreSQL close is queued only when Redis reports an open outage (or cannot say), so
+    healthy messages cost no database work. ``app.state.prescreen_storage`` wraps this in one
+    long-lived ``FallbackStorage``.
     """
 
     def __init__(self, redis_state: RedisPrescreenState, outages: PgOutageWriter) -> None:
@@ -262,8 +260,13 @@ class SharedPrescreenStorage:
         return self._redis.open_outage(now)
 
     def close_outage(self, now: datetime) -> None:
-        self._outages.close(now)  # a no-op when no row is open
-        self._redis.close_outage(now)
+        try:
+            was_open = self._redis.close_outage(now)
+        except Exception:
+            self._outages.close(now)  # Redis cannot say: close the row to be safe
+            raise
+        if was_open:
+            self._outages.close(now)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self._outages.add_unscreened(now)

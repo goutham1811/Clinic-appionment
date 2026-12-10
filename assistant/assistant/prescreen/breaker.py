@@ -31,10 +31,11 @@ class CircuitBreaker:
         self._open_seconds = open_seconds
         self._open_for = timedelta(seconds=open_seconds)
         self._storage = storage or InMemoryStorage()
+        self._seen = BreakerState()
 
     def allow(self) -> bool:
         """May the classifier be called now? Claims the probe when the open period is over."""
-        state = self._storage.breaker_state()
+        state = self._seen = self._storage.breaker_state()
         if state.opened_at is None:
             return True
         if state.probing or self._clock.now() - state.opened_at < self._open_for:
@@ -42,7 +43,8 @@ class CircuitBreaker:
         return self._storage.claim_probe(self._open_seconds)
 
     def record_success(self) -> None:
-        self._storage.save_breaker_state(BreakerState())
+        if self._seen != BreakerState():
+            self._storage.save_breaker_state(BreakerState())
 
     def record_failure(self) -> None:
         state = self._storage.breaker_state()

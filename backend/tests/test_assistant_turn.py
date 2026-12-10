@@ -413,10 +413,13 @@ def test_urg_21_with_redis_down_the_turn_still_screens_and_shows_the_full_emerge
 ):
     """Issue #118 rules 2, 3 and 8: the shared state is unreachable, the patient is not affected."""
     from app.prescreen_storage import SharedPrescreenStorage
+    from assistant.prescreen.storage import FallbackStorage
 
     rig = rig_for([say("ok")] * 3, classifier=[ConnectionError("down")] * 3)
     broken = rig.app.state.settings.model_copy(update={"redis_url": "redis://127.0.0.1:1/0"})
-    rig.app.state.prescreen_storage = SharedPrescreenStorage.create(broken, rig.db)
+    rig.app.state.prescreen_storage = FallbackStorage(
+        SharedPrescreenStorage.create(broken, rig.db)
+    )
     texts = []
     for _ in range(3):
         events = rig.events("what are your timings on Sunday")

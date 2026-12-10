@@ -80,13 +80,9 @@ class OutageLog:
     def failure(self, now: datetime) -> None:
         """A classifier call failed. The first failure of a streak opens an outage and alerts."""
         with self._lock:
-            opened_here = self._current is None
-            if opened_here:
+            if self._current is None:
                 self.outages.append(Outage(started_at=now))
-        # Every worker sees its own first failure; the shared store says whether the outage is new
-        # to the fleet, so the alert goes out once. Unknown (storage down): this worker decides.
-        opened_shared = self._storage.open_outage(now)
-        if opened_shared if opened_shared is not None else opened_here:
+        if self._storage.open_outage(now):
             self._alerts.raise_alert(OUTAGE_ALERT)
 
     def recovered(self, now: datetime) -> None:
