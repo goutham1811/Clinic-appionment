@@ -139,6 +139,31 @@ def test_closed_handoffs_lose_their_text_first_and_their_metadata_later(seeded_d
     assert count(seeded_db, "handoffs") == 0
 
 
+def test_116_handoff_text_counts_thread_messages_deleted_when_the_summary_is_already_null(
+    seeded_db, clock
+):
+    with seeded_db.begin() as conn:
+        account_id, _ = make_account(conn)
+        branch_id = conn.execute(text("SELECT id FROM branches LIMIT 1")).scalar_one()
+        handoff_id = conn.execute(
+            text(
+                "INSERT INTO handoffs (account_id, branch_id, reason_code, priority, source_agent, "
+                "summary, status, closed_at, outcome) VALUES (:a, :b, 'complaint', 'normal', "
+                "'orchestrator', NULL, 'closed', :closed, 'resolved') RETURNING id"
+            ),
+            {"a": account_id, "b": branch_id, "closed": clock.now() - timedelta(days=91)},
+        ).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO handoff_messages (handoff_id, sender, body, created_at) "
+                "VALUES (:h, 'patient', 'fake thread text', now())"
+            ),
+            {"h": handoff_id},
+        )
+    assert run_retention(seeded_db, clock.now())["handoff_text"] == 1
+    assert count(seeded_db, "handoff_messages") == 0
+
+
 def test_a_class_with_no_purger_is_reported_as_skipped_not_failed(seeded_db, clock, monkeypatch):
     from app.jobs import retention
 
