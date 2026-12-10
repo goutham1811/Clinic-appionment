@@ -395,7 +395,7 @@ def _drop_stale_hold(backend: Any, session: Session) -> None:
     if not state.hold_id or not session.authenticated:
         return
     pending = backend.pending_action(session)
-    if not pending or pending["id"] != state.hold_id:
+    if not pending or pending["type"] != "booking" or pending["id"] != state.hold_id:
         state.hold_id = None
 
 

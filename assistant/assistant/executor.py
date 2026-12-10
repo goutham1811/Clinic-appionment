@@ -194,7 +194,8 @@ class ToolExecutor:
 
 def _forget_released_hold(session: Session, sink: RunSink, hold_id: str) -> None:
     """A released hold is no longer pending: later turns must not be told it is."""
-    if (sink.pending_action or {}).get("id") == hold_id:
+    pending = sink.pending_action or {}
+    if pending.get("type") == "booking" and pending.get("id") == hold_id:
         sink.pending_action = None
     if session.task_state.hold_id == hold_id:
         session.task_state.hold_id = None
