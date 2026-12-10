@@ -472,8 +472,10 @@ def _pending_block(backend: Any, session: Session, sink: RunSink) -> dict[str, A
         return None
     if pending["type"] == "booking":
         described = backend.describe_hold(session, pending["id"])
-        if described is not None:
-            sink.ui.append({"type": "appointment", "actions": ["confirm", "discard"], **described})
+    else:  # a staged cancel or reschedule has its own card (#116)
+        described = backend.describe_request(session, pending["id"])
+    if described is not None:
+        sink.ui.append({"type": "appointment", "actions": ["confirm", "discard"], **described})
     return {"error": "pending_action_open", "pending_type": pending["type"]}
 
 
