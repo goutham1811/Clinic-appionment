@@ -154,6 +154,10 @@ def fallback_notice(
     counted_from = max(handoff.opened_at, handoff.queued_for or handoff.opened_at)
     if now < counted_from + timedelta(minutes=settings.handoff_fallback_minutes):
         return None
+    if handoff.priority != "urgent" and not desk_is_staffed(
+        branch.staffed_hours, branch.timezone, now
+    ):
+        return None  # the closed-desk message already names the next opening (#116)
     message = f"We have not been able to reply yet. You can call the branch on {branch.phone}."
     if handoff.priority == "urgent":
         message = f"If this is an emergency, call {EMERGENCY_LINE} now. " + message
