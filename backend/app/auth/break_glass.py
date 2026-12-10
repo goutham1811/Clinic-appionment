@@ -22,13 +22,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--operator", required=True, help="who is running this, for the audit log")
     parser.add_argument("--reason", required=True, help="why, for the audit log")
     args = parser.parse_args(argv)
+    operator = args.operator.strip()
+    if not operator:
+        print("An operator name is required.", file=sys.stderr)
+        return 1
     engine = make_engine(Settings())
     try:
         with engine.begin() as conn:
             break_glass_unlock(
                 conn,
                 email=args.email,
-                actor=f"operations:{args.operator.strip()}",
+                actor=f"operations:{operator}",
                 reason=args.reason,
                 now=SystemClock().now(),
             )

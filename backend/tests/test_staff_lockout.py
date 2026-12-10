@@ -406,3 +406,18 @@ def test_the_operations_command_unlocks_the_last_admin_and_logs_who_and_why(
     assert entry.actor == "operations:on-call"
     assert main(["--email", "nobody@example.invalid", "--operator", "x", "--reason", "y"]) == 1
     capsys.readouterr()
+
+
+def test_the_operations_command_refuses_a_blank_operator(
+    client, db, settings, clock, monkeypatch, capsys
+):
+    from app.auth.break_glass import main
+
+    monkeypatch.setenv("DATABASE_URL", settings.database_url)
+    admin = make_staff(db, settings, role="admin")
+    lock_admin(client, clock, admin)
+
+    assert main(["--email", admin.email, "--operator", "   ", "--reason", "Ticket 123"]) == 1
+    assert "operator" in capsys.readouterr().err.lower()
+    assert user_row(db, admin.id).locked_until is not None
+    assert audit_rows(db, "staff.break_glass_unlock") == []

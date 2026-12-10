@@ -226,6 +226,29 @@ def test_prv_06_name_and_phone_become_a_token_and_minimal_rows_remain(client, sm
 
 
 @pytest.mark.usefixtures("seeded_db")
+def test_a_scheduled_reminder_for_a_kept_future_appointment_is_cancelled_on_deletion(
+    client, sms, db, clock
+):
+    account_id, _self, _child, _spare, appointment_id = _patient_with_everything(db, clock)
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO notifications (account_id, type, channel, status, appointment_id, "
+                "due_at) VALUES (:a, 'reminder_24h', 'sms', 'scheduled', :ap, :due)"
+            ),
+            {"a": account_id, "ap": appointment_id, "due": clock.now() + DAY},
+        )
+
+    _request_deletion(client, sms)
+
+    assert scalar(db, "SELECT count(*) FROM appointments WHERE id = :i", i=appointment_id) == 1
+    status = scalar(
+        db, "SELECT status FROM notifications WHERE appointment_id = :i", i=appointment_id
+    )
+    assert status == "cancelled"
+
+
+@pytest.mark.usefixtures("seeded_db")
 def test_prv_07_minimal_rows_go_when_their_retention_ends(client, sms, db, clock):
     account_id, _self, child, _spare, appointment_id = _patient_with_everything(db, clock)
     _request_deletion(client, sms)
