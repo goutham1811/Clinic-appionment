@@ -424,6 +424,16 @@ def test_bkg_13_discarding_a_hold_releases_the_time_at_once(client, clinic, alic
     assert alice.hold(alice.token_for(clinic, TOMORROW, 11)).status_code == 201
 
 
+def test_116_discarding_an_already_confirmed_hold_is_an_idempotent_200(client, clinic, alice):
+    hold = alice.hold_at(clinic, 10)
+    assert alice.confirm(hold["id"]).status_code == 200
+    response = alice.discard(hold["id"])
+    assert response.status_code == 200  # captain's decision B, #116: settled holds come back as is
+    assert response.json()["status"] == "confirmed"
+    assert rows(clinic.db, "SELECT status FROM appointments")[0].status == "confirmed"
+    assert rows(clinic.db, "SELECT * FROM audit_log WHERE action = 'hold.discarded'") == []
+
+
 def test_bkg_14_a_profile_the_account_does_not_own_is_refused(client, clinic, alice, bob):
     token = alice.token_for(clinic, TOMORROW, 10)
     response = alice.hold(token, profile_id=bob.profile_id)
