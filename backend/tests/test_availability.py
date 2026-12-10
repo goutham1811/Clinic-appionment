@@ -293,6 +293,15 @@ def test_avl_06_a_weekly_day_off_offers_nothing(client, db):
     assert start_times(day(client, clinic, thursday - timedelta(days=1)), doctor)
 
 
+def test_116_doctors_with_no_working_hours_give_no_cover(client, clinic):
+    with clinic.db.begin() as conn:
+        conn.execute(text("DELETE FROM working_hours"))
+    body = day(client, clinic, TOMORROW)
+    assert body["slots"] == []
+    assert body["coverage"]["has_cover"] is False
+    assert body["coverage"]["reason"] == "no_doctors"
+
+
 def test_avl_07_no_cover_at_the_requested_hour_is_stated(client, clinic):
     body = day(client, clinic, TOMORROW, from_time="03:00", to_time="04:00")
     assert body["slots"] == []

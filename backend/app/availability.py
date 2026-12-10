@@ -125,7 +125,9 @@ def _coverage(working: list[tuple[int, int, time, time]], window: TimeWindow | N
     """Does any doctor's weekly pattern reach the requested hours?"""
     hours = sorted({(start, end) for _, _, start, end in working})
     cover_hours = [{"from_time": _hhmm(start), "to_time": _hhmm(end)} for start, end in hours]
-    if window is None or not hours:
+    if not hours:  # doctors exist for the service but none has any working hours (#116)
+        return Coverage(has_cover=False, reason="no_doctors")
+    if window is None:
         return Coverage(has_cover=True, cover_hours=cover_hours)
     for start, end in hours:
         if _overlap(window.segments(), TimeWindow(start, end).segments()):
