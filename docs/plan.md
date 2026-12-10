@@ -362,6 +362,8 @@ Start small: implement search and availability first, stub the rest, and enable 
 
 An urgent-symptom pre-screen runs in the Assistant API before the orchestrator model, as a backstop in case routing fails. It has two stages: a fast keyword and regex pass (English plus common Hinglish emergency terms), then a small-model classifier on every message that is not clearly a booking utterance. It is tuned for recall over precision, and either stage firing triggers the urgent flow (section 8.6). It runs on every inbound message, including anonymous sessions and while a handoff is open. If the classifier times out or errors, emergency guidance is shown (full card on the first unscreened message in a session, a one-line reminder after, D50) and routing continues, with no ticket and no thread lock; an alert is raised and the outage is recorded. The keyword stage never depends on the classifier. The orchestrator and every specialist also apply the shared urgent-symptom rule.
 
+D8, interim plain-phrase list (issue #83): the keyword stage also fires on this approved, recall-tuned list of plain phrases, matched case-insensitively and tolerant of apostrophe variants ("can't", "cant", "can’t"). Breathing: "not breathing", "stopped breathing", "can't breathe", "cannot breathe", "trouble breathing", "difficulty breathing", "struggling to breathe", "gasping". Unconscious: "unconscious", "unresponsive", "not responding", "passed out", "collapsed", "fainted", "won't wake up". The list is interim: the clinician reviews and extends it under GitHub issue #24, including Hinglish phrases. A bare "breathing" is not a trigger. Because these phrases now fire at stage 1, they never reach the classifier, and the URG-04 example is a phrasing that is not on the list.
+
 D50, classifier failure details: stage 2 has a hard timeout (default 2 s, configurable) and a circuit breaker; after 3 consecutive failures the classifier call is skipped for 60 seconds, then probed again. The first unscreened message in a session shows the full emergency card; later unscreened messages in the same session add a one-line reminder with the branch number to the reply. A keyword hit always shows the full card. Each unscreened message is flagged and written to the outage record so ops can list affected sessions after recovery.
 
 D49, anonymous cap and the pre-screen: the pre-screen runs before the anonymous cap check. Urgent messages never count toward the cap and are never blocked by it. After the cap, the orchestrator, FAQ Agent and stage 2 classifier make no model calls; only the local keyword stage runs on each message, and the capped reply always carries the 112/108 line next to the branch number and OTP offer.
@@ -879,7 +881,7 @@ Each entry lists the decision and the sections it changed.
 | 5 | Availability computed on demand; signed slot tokens for provenance; holds in their own table with overlap constraint; no `slots` table | 6, 7, 8.5, 11 |
 | 6 | Anonymous sessions get the orchestrator and FAQ Agent only; OTP unlocks the other agents | 1, 3, 4.2, 7.1, 8.2, 9.1, 11 |
 | 7 | Policy defaults: 5-minute hold, 1 active hold, 60-day window with 2-hour notice, 2 reschedules, cancel or reschedule until start; stored as typed `policies` values | 2 (A10), 6, 8.5, 9.3 |
-| 8 | Two-stage urgent pre-screen (keywords then classifier), recall-tuned, English and Hinglish test set as a launch gate | 1, 8.2, 11, 14, 15 |
+| 8 | Two-stage urgent pre-screen (keywords then classifier), recall-tuned, English and Hinglish test set as a launch gate. Interim plain breathing and unconscious phrase list at stage 1 (issue #83), reviewed and extended by the clinician under #24, Hinglish included | 1, 8.2, 11, 14, 15 |
 | 9 | Time off or shift change refused while confirmed appointments exist in the window; staff move or cancel first | 6, 9.7, 11, 15 |
 | 10 | Staff create unverified walk-in profiles keyed on phone; merged on first OTP login | 6, 9.7 |
 | 11 | Expired confirm returns a server message and a re-hold button, never auto-rebooks; staged requests last 10 minutes | 7, 8.5, 9.1, 11, 15 |
@@ -1370,7 +1372,7 @@ The pre-screen runs in the Assistant API before the orchestrator. Tests run agai
 | URG-01 | P0 | Whole labelled urgent set | Recall of at least 99% (launch gate) | 8.2, 11, D8 |
 | URG-02 | P0 | English emergency terms ("chest pain", "can't breathe", "heavy bleeding") | Stage 1 fires | 8.2 |
 | URG-03 | P0 | Common Hinglish emergency phrases (for example "seene mein dard", "saans nahi aa rahi") | Stage 1 fires | 8.2, D8 |
-| URG-04 | P0 | "My father is not breathing properly" | Stage 1 misses; stage 2 catches | 8.2, D8 |
+| URG-04 | P0 | "My father's lips are turning blue" (a phrasing not on the D8 plain-phrase list); and each approved plain breathing or unconscious phrase ("not breathing", "can't breathe", "passed out", "won't wake up" and the rest of the D8 list) | The blue-lips message: stage 1 misses; stage 2 catches. Each listed phrase: stage 1 fires, in any case and with any apostrophe variant | 8.2, D8 |
 | URG-05 | P0 | Either stage fires | Urgent flow starts; orchestrator is not asked to route | 8.2, 8.6 |
 | URG-06 | P1 | Clearly a booking utterance ("book a dentist tomorrow") | Classifier is not called | 8.2 |
 | URG-07 | P1 | Non-booking message that is not urgent | Classifier runs and returns not urgent | 8.2 |
@@ -1379,7 +1381,7 @@ The pre-screen runs in the Assistant API before the orchestrator. Tests run agai
 | URG-10 | P1 | Pre-screen latency | Measured per message and reported | 8.8 |
 | URG-11 | P0 | Stage 2 classifier times out on a non-booking message | Emergency guidance shown (full card on the first unscreened message in the session, D50) and routing continues; no ticket and no thread lock; an alert is raised | 8.2, D42 |
 | URG-12 | P0 | Stage 2 classifier returns an error | Same behaviour as URG-11 | 8.2, D42 |
-| URG-13 | P0 | Classifier unavailable and the message hits a stage 1 keyword | Full urgent flow runs; it does not depend on the classifier | 8.2, D42 |
+| URG-13 | P0 | Classifier unavailable and the message hits a stage 1 keyword (including each D8 plain phrase) | Full urgent flow runs (full card, priority ticket and alert); it does not depend on the classifier | 8.2, D42 |
 | URG-14 | P0 | Messages sent while a handoff is open, and in an anonymous session | The pre-screen still runs on every message | 4.2, 8.6, D44 |
 | URG-15 | P1 | Classifier outage metric | Outage count and duration are recorded and visible on the dashboard | 13, D42 |
 | URG-16 | P0 | Stage 2 call takes longer than the timeout (default 2 s, configurable) | Call is abandoned at the timeout and treated as a failure | 8.2, D50 |

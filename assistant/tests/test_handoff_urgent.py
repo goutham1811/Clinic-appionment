@@ -22,6 +22,11 @@ CONTACTS = [
     BranchContact("branch-2", "Hillcrest Branch", "+91 00000 00102"),
 ]
 URGENT = "I have chest pain right now"
+PLAIN_PHRASES = [
+    "not breathing", "stopped breathing", "can't breathe", "cannot breathe", "trouble breathing",
+    "difficulty breathing", "struggling to breathe", "gasping", "unconscious", "unresponsive",
+    "not responding", "passed out", "collapsed", "fainted", "won't wake up",
+]  # fmt: skip
 BRIEF = {"agent": "booking", "intent": "book_appointment", "entities": {"branch": "Riverside"}}
 
 
@@ -411,6 +416,21 @@ def test_saf_02_a_priority_ticket_is_created_in_the_same_turn():
     assert backend.urgent_alerts == [{"ticket_id": ticket.id, "branch_id": "branch-1"}]
 
 
+@pytest.mark.parametrize("phrase", PLAIN_PHRASES)
+def test_urg_13_each_plain_phrase_makes_a_priority_ticket_and_alert_with_the_classifier_down(
+    phrase,
+):
+    clock, backend, session = make_world()
+    down = ScriptedClassifier([RuntimeError("down")] * 3)
+
+    result = urgent_turn(clock, backend, session, f"my father is {phrase}", classifier=down)
+
+    assert "112 or 108" in result.reply
+    ticket = ticket_of(backend, session)
+    assert ticket.priority == "urgent" and ticket.reason_code == "urgent"
+    assert backend.urgent_alerts == [{"ticket_id": ticket.id, "branch_id": "branch-1"}]
+
+
 def test_saf_03_the_assistant_does_not_offer_booking_and_stays_out_until_staff_close():
     clock, backend, session = make_world()
     result = urgent_turn(clock, backend, session)
@@ -680,14 +700,14 @@ def test_saf_15_the_counter_holds_only_day_branch_stage_and_count():
     clock, backend, session = make_world(authenticated=False)
 
     urgent_turn(clock, backend, session, branch_id=None)
-    urgent_turn(clock, backend, session, "My father is not breathing properly",
+    urgent_turn(clock, backend, session, "My father's lips are turning blue",
                 classifier=ScriptedClassifier([True]), branch_id=None)  # fmt: skip
 
     rows = backend.anonymous_urgent_counts()
     assert rows and all(set(row) == {"day", "branch", "stage", "count"} for row in rows)
     assert {row["stage"] for row in rows} <= {"keyword", "classifier"}
     blob = json.dumps(rows) + json.dumps(list(backend._anonymous_urgent))
-    for secret in ("chest", "breathing", session.session_id):
+    for secret in ("chest", "lips", session.session_id):
         assert secret not in blob
 
 

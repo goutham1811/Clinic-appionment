@@ -28,7 +28,7 @@ BRANCHES = [
     BranchContact("branch-2", "Hillcrest Branch", "+91 00000 00102"),
 ]
 NOT_BOOKING = "What are your timings on Sunday"
-STAGE_TWO_ONLY = "My father is not breathing properly"
+STAGE_TWO_ONLY = "My father's lips are turning blue"
 FAST = PrescreenConfig(classifier_timeout_s=0.05)
 
 
@@ -180,6 +180,23 @@ def test_urg_13_with_the_classifier_down_a_keyword_hit_still_runs_the_full_urgen
     result = screen.screen("chest pain", session_id="s1")
     assert result.urgent and result.stage == "keyword" and result.card == "full"
     assert not result.unscreened and len(classifier.texts) == 1
+
+
+PLAIN_PHRASES = [
+    "not breathing", "stopped breathing", "can't breathe", "cannot breathe", "trouble breathing",
+    "difficulty breathing", "struggling to breathe", "gasping", "unconscious", "unresponsive",
+    "not responding", "passed out", "collapsed", "fainted", "won't wake up",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("phrase", PLAIN_PHRASES)
+def test_urg_13_each_plain_phrase_fires_stage_one_with_the_classifier_down(phrase):
+    screen, classifier, *_ = make([RuntimeError("down")] * 5)
+    screen.screen(NOT_BOOKING, session_id="s1")  # the classifier is failing
+    result = screen.screen(f"he is {phrase}", session_id="s1")
+    assert result.urgent and result.stage == "keyword" and result.card == "full"
+    assert not result.classifier_called and not result.unscreened
+    assert len(classifier.texts) == 1
 
 
 def test_urg_16_a_call_past_the_timeout_is_abandoned_and_counted_as_a_failure():

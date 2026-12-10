@@ -60,8 +60,69 @@ def test_urg_09_typos_and_extra_words_are_still_caught(text):
     assert keyword_hit(text) is not None
 
 
+STAGE_TWO_ONLY = "My father's lips are turning blue"
+
+
 def test_urg_04_stage_one_misses_a_phrasing_only_the_classifier_catches():
-    assert keyword_hit("My father is not breathing properly") is None
+    assert keyword_hit(STAGE_TWO_ONLY) is None
+
+
+# The interim, recall-tuned list approved under #83; the clinician reviews it under #24.
+BREATHING_PHRASES = [
+    "not breathing",
+    "stopped breathing",
+    "can't breathe",
+    "cannot breathe",
+    "trouble breathing",
+    "difficulty breathing",
+    "struggling to breathe",
+    "gasping",
+]
+UNCONSCIOUS_PHRASES = [
+    "unconscious",
+    "unresponsive",
+    "not responding",
+    "passed out",
+    "collapsed",
+    "fainted",
+    "won't wake up",
+]
+
+
+@pytest.mark.parametrize("phrase", BREATHING_PHRASES + UNCONSCIOUS_PHRASES)
+def test_urg_04_each_approved_plain_phrase_fires_stage_one(phrase):
+    assert keyword_hit(phrase) is not None
+    assert keyword_hit(f"my father is {phrase} right now") is not None
+    assert keyword_hit(phrase.upper()) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I can't breathe",
+        "I cant breathe",
+        "I can\u2019t breathe",
+        "I can`t breathe",
+        "i CANNOT breathe",
+    ],
+)
+def test_urg_04_apostrophe_variants_of_cant_breathe_fire(text):
+    assert keyword_hit(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text", ["he won't wake up", "he wont wake up", "he won\u2019t wake up", "HE WON'T WAKE UP"]
+)
+def test_urg_04_apostrophe_variants_of_wont_wake_up_fire(text):
+    assert keyword_hit(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["I need a breathing exercise class", "book a breathing test", "my breathing is fine, thanks"],
+)
+def test_urg_04_bare_breathing_does_not_fire(text):
+    assert keyword_hit(text) is None
 
 
 @pytest.mark.parametrize(
@@ -103,8 +164,8 @@ def test_clear_booking_utterances(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "My father is not breathing properly",
-        "book a doctor, my father is not breathing properly",
+        STAGE_TWO_ONLY,
+        "book a doctor, my father's lips are turning blue",
         "book a dentist I have severe toothache",
         "what are your timings",
         "I feel dizzy, can I book something",
@@ -121,3 +182,7 @@ def test_clear_booking_utterances(text):
 )
 def test_anything_else_is_not_clearly_a_booking_utterance(text):
     assert not is_clear_booking(text)
+
+
+def test_urg_04_can_not_breathe_is_not_on_the_approved_plain_list():
+    assert keyword_hit("I can not breathe") != "breathing_phrase"
