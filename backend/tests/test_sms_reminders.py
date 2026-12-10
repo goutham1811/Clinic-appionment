@@ -230,3 +230,39 @@ def test_consent_needs_a_signed_in_patient_and_is_per_account(client, clinic, al
     assert client.get("/account/consent").status_code == 401
     consent(alice)
     assert client.get("/account/consent", headers=bob.headers).json() == {"sms": False}
+
+
+def clear_phone(db, account_id):
+    with db.begin() as conn:
+        conn.execute(
+            text("UPDATE patient_accounts SET phone = NULL WHERE id = :a"), {"a": account_id}
+        )
+
+
+def test_116_an_account_without_a_phone_gets_no_confirmation_and_no_failed_row(
+    client, clinic, alice, sms
+):
+    consent(alice)
+    clear_phone(clinic.db, alice.account_id)
+    book(alice, clinic, 10)
+    assert sms.sent == []
+    assert [n for n in notifications(clinic.db) if n.type == "booking_confirmation"] == []
+
+
+def test_116_a_reminder_for_an_account_without_a_phone_is_skipped_not_retried(
+    client, clinic, alice, sms, clock
+):
+    attempts = []
+
+    class Counting:
+        def send(self, to, body):
+            attempts.append(to)
+
+    consent(alice)
+    book(alice, clinic, 10)
+    clear_phone(clinic.db, alice.account_id)
+    clock.set(ist(TOMORROW, 10) - timedelta(hours=24))
+    assert send_due_reminders(clinic.db, Counting(), clock.now()) == 0
+    reminder = [n for n in notifications(clinic.db) if n.type == "reminder_24h"][0]
+    assert reminder.status == "skipped"
+    assert attempts == []

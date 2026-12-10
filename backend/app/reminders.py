@@ -34,6 +34,10 @@ def _when(row: Any) -> str:
     return full_date_label(to_branch_time(row.start_at, row.timezone))
 
 
+def _has_phone(row: Any) -> bool:
+    return bool(row.phone and row.phone.strip())
+
+
 def _try_send(sms: SmsProvider, phone: str, body: str) -> bool:
     try:
         sms.send(phone, body)
@@ -50,6 +54,8 @@ def send_confirmation(engine: Engine, sms: SmsProvider, appointment_id: int, now
             text(_DETAILS + "WHERE a.id = :ap AND pa.id = a.account_id"), {"ap": appointment_id}
         ).one_or_none()
         if row is None or not consents_to_sms(row.notification_channel, row.consent_flags):
+            return False
+        if not _has_phone(row):  # a walk-in profile may have no number: nothing to send to
             return False
         body = f"Your appointment with {row.doctor_name} is confirmed for {_when(row)}."
         account_id = conn.execute(
@@ -105,6 +111,9 @@ def _send_one(engine: Engine, sms: SmsProvider, notification_id: int, account_id
             _close(conn, notification_id, "skipped", None)
             return False
         if not consents_to_sms(row.notification_channel, row.consent_flags):
+            _close(conn, notification_id, "skipped", None)
+            return False
+        if not _has_phone(row):  # no number will appear by retrying
             _close(conn, notification_id, "skipped", None)
             return False
         body = f"Reminder: your appointment with {row.doctor_name} is on {_when(row)}."
