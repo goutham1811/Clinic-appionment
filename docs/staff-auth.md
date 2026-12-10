@@ -42,7 +42,7 @@ is locked.
 | Who | How | Rules |
 |---|---|---|
 | An admin | `POST /staff/users/{id}/unlock` | Works on staff, admin and privacy-officer accounts. An admin can unlock another admin, never their own account (`403`). Audited as `staff.unlock`. |
-| The privacy officer | `POST /staff/users/{id}/break-glass-unlock` with a `reason` | Only for an admin account that is the last one able to sign in. Refused with `409` when another admin is not locked. A blank reason is refused. Audited as `staff.break_glass_unlock` with the reason. |
+| The privacy officer | `POST /staff/users/{id}/break-glass-unlock` with a `reason` | Only for an admin account that is the last one able to sign in. Refused with `409` when another admin is not locked. A reason under 20 characters is refused. Audited as `staff.break_glass_unlock` with the reason. |
 | Operations | `python -m app.auth.break_glass` (below) | Same rules and audit as the privacy officer, for when no officer can sign in. |
 
 ## Break-glass: the last admin is locked
@@ -62,7 +62,7 @@ from the portal instead.
    ```
 
 3. The reason is required and is written to the audit log with the actor (the officer's account
-   or `operations:YOUR_NAME`). Put a ticket number or a plain sentence in it. No patient data.
+   or `operations:YOUR_NAME`). Put a ticket number or a plain sentence in it, at least 20 characters. Do not paste personal data (names, phone numbers, health details).
 4. The admin can sign in at once. Check the `staff.account_locked` entries around that time for
    signs of someone guessing the password, and have the admin change their password if there are.
 

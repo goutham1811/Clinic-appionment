@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.client_ip import client_ip
 from app.auth.staff import (
+    BREAK_GLASS_REASON_MIN_LENGTH,
     BreakGlassRefused,
     InvalidLogin,
     SelfUnlockRefused,
@@ -31,7 +32,17 @@ class LoginBody(BaseModel):
 
 class BreakGlassBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    reason: Annotated[str, Field(max_length=500)]
+    reason: Annotated[
+        str,
+        Field(
+            max_length=500,
+            description=(
+                f"Why access is needed: a ticket number or a plain sentence, at least "
+                f"{BREAK_GLASS_REASON_MIN_LENGTH} characters. Do not paste personal data "
+                "(names, phone numbers, health details); the reason is kept in the audit log."
+            ),
+        ),
+    ]
 
     @field_validator("reason")
     @classmethod
@@ -39,6 +50,10 @@ class BreakGlassBody(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("a reason is required")
+        if len(value) < BREAK_GLASS_REASON_MIN_LENGTH:
+            raise ValueError(
+                f"the reason must be at least {BREAK_GLASS_REASON_MIN_LENGTH} characters"
+            )
         return value
 
 

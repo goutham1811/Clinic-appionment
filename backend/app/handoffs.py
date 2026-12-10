@@ -603,6 +603,15 @@ def _close_finished_deletion_tickets(conn: Connection, now: datetime) -> list[in
     )
     for handoff_id in ids:
         _close(conn, handoff_id, now, "appointment_over")
+        write_audit(
+            conn,
+            actor="system",
+            action="handoff.auto_close",
+            entity="handoff",
+            entity_id=handoff_id,
+            at=now,
+            after={"outcome": "appointment_over"},
+        )
     return list(ids)
 
 
