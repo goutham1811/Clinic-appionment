@@ -518,3 +518,48 @@ def test_other_agents_are_unavailable_not_stubbed(rig_for, clinic):
     assert "agent_unavailable" in seen
     assert "handoff_or_clinic_phone" in seen
     assert "not built yet" not in seen
+
+
+def test_116_a_staged_cancellation_shows_its_card_again_when_a_booking_is_blocked(
+    rig_for, clinic, db, clock
+):
+    from datetime import timedelta
+
+    from app import changes
+    from tests.factories import make_appointment
+
+    patient = None
+    brief = {
+        "agent": "booking",
+        "intent": "book_appointment",
+        "entities": {"specialty": "Test Specialty", "profile": "self", "branch": "Test Branch"},
+    }
+
+    rig = rig_for(
+        [
+            calls(("delegate", brief)),
+            say("You have a cancellation waiting. Press Confirm or Discard first."),
+        ]
+    )
+    patient = rig.patient()
+    with db.begin() as conn:
+        appointment_id = make_appointment(
+            conn,
+            account_id=patient.account_id,
+            profile_id=patient.profile_id,
+            start_at=clock.now() + timedelta(days=2),
+            doctor_id=clinic.doctor,
+            service_id=clinic.service,
+            branch_id=clinic.branch,
+        )
+    staged = changes.request_cancel(
+        db, account_id=patient.account_id, appointment_id=appointment_id, now=clock.now()
+    )
+
+    events = rig.events("book me another one", patient.headers)
+
+    [card] = cards(events)
+    assert card["actions"] == ["confirm", "discard"]
+    assert card["kind"] == "cancel"
+    assert card["id"] == str(staged.id)
+    assert card["doctor_name"]

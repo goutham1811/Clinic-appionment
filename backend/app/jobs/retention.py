@@ -70,21 +70,24 @@ def _delete_audit_log(conn: Connection, cutoff: datetime) -> int:
 
 
 def _clear_handoff_text(conn: Connection, cutoff: datetime) -> int:
-    # Summary and thread text go 90 days after the ticket closes; the metadata stays.
-    conn.execute(
+    # Summary and thread text go 90 days after the ticket closes; the metadata stays. The count
+    # is tickets whose text was cleared, including those with a thread but no summary (#116).
+    thread = conn.execute(
         text(
             "DELETE FROM handoff_messages WHERE handoff_id IN "
-            "(SELECT id FROM handoffs WHERE status = 'closed' AND closed_at < :c)"
+            "(SELECT id FROM handoffs WHERE status = 'closed' AND closed_at < :c) "
+            "RETURNING handoff_id"
         ),
         {"c": cutoff},
-    )
-    return conn.execute(
+    ).all()
+    summaries = conn.execute(
         text(
             "UPDATE handoffs SET summary = NULL "
-            "WHERE status = 'closed' AND closed_at < :c AND summary IS NOT NULL"
+            "WHERE status = 'closed' AND closed_at < :c AND summary IS NOT NULL RETURNING id"
         ),
         {"c": cutoff},
-    ).rowcount
+    ).all()
+    return len({row[0] for row in thread} | {row[0] for row in summaries})
 
 
 def _delete_handoff_metadata(conn: Connection, cutoff: datetime) -> int:

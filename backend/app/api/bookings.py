@@ -182,6 +182,8 @@ def confirm_booking(hold_id: int, request: Request, patient: Patient) -> Confirm
 
 @router.post("/holds/{hold_id}/discard", response_model=PendingActionOut)
 def discard_hold(hold_id: int, request: Request, patient: Patient) -> PendingActionOut:
+    """Discard a hold. Idempotent: a hold that is already settled (confirmed, discarded or
+    expired) is returned as it is with 200, and a confirmed booking is never undone (#116)."""
     state = request.app.state
     try:
         return _out(

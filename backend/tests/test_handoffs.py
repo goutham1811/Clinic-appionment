@@ -397,6 +397,15 @@ def test_hnd06_unanswered_for_15_minutes_shows_the_branch_phone(seeded_db, clien
     assert "112" not in fallback["message"]  # the 112/108 line is for urgent tickets (D52)
 
 
+def test_116_the_fallback_does_not_fire_after_the_desk_has_closed(seeded_db, client, sms, clock):
+    clock.set(ist(2026, 3, 2, 19, 50))  # desk open until 20:00
+    patient = sign_in(client, sms)
+    create(client, patient, branches(seeded_db)[0].id)
+
+    clock.set(ist(2026, 3, 2, 20, 5))  # 15 minutes have passed, but the desk is now closed
+    assert current(client, patient)["fallback"] is None
+
+
 def test_hnd06_an_answered_ticket_has_no_fallback(seeded_db, client, sms, clock, settings):
     patient = sign_in(client, sms)
     branch_id = branches(seeded_db)[0].id

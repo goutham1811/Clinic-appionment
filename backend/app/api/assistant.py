@@ -119,8 +119,8 @@ def _note_rollout_unreadable(state, reason: str) -> None:
 def _card(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": "appointment",
-        "kind": "hold",
-        "id": str(item["hold_id"]),
+        "kind": item.get("kind", "hold"),
+        "id": str(item.get("hold_id") or item["request_id"]),
         "doctor_name": item["doctor_name"],
         "label": item["local_label"],
         "profile_label": item["profile_label"],

@@ -365,6 +365,23 @@ class RealBackend:
             "profile_name": row.patient,  # the card shows the real name; the model never does
         }
 
+    def describe_request(self, session: Any, request_id: str) -> dict[str, str] | None:
+        """A staged cancel or reschedule for its confirm card: doctor, service and time only."""
+        if not session.authenticated:
+            return None
+        pending = self._pending(int(session.account_id))
+        if pending is None or pending.type == "booking" or str(pending.id) != str(request_id):
+            return None
+        return {
+            "request_id": str(pending.id),
+            "kind": pending.type,
+            "appointment_id": str(pending.appointment_id),
+            "doctor_name": pending.doctor_name,
+            "service_name": pending.service_name,
+            "local_label": pending.label,
+            "profile_label": pending.profile_label,
+        }
+
     # ------------------------------------------------------------------ handoff
 
     def open_handoff(self, session: Any) -> str | None:

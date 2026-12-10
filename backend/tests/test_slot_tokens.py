@@ -142,6 +142,19 @@ def test_avl_12_availability_returns_signed_session_bound_tokens_that_last_ten_m
         verify_slot_token(settings.slot_token_secret, mine, slot["slot_token"], now=clock.now())
 
 
+def test_116_expires_at_is_the_moment_the_token_stops_working(
+    client, clinic, settings, clock, alice
+):
+    clock.advance(milliseconds=500)  # a clock that is not on a whole second
+    slot = get_slots(client, clinic, alice)[0]
+    mine = str(alice["session_id"])
+    expires_at = datetime.fromisoformat(slot["expires_at"])
+    just_before = expires_at - timedelta(microseconds=1)
+    assert verify_slot_token(settings.slot_token_secret, mine, slot["slot_token"], now=just_before)
+    with pytest.raises(InvalidSlotToken, match="expired"):
+        verify_slot_token(settings.slot_token_secret, mine, slot["slot_token"], now=expires_at)
+
+
 def test_the_token_lifetime_follows_the_policy(client, clinic, db, clock, alice):
     with db.begin() as conn:
         conn.execute(text("UPDATE policies SET value = '3' WHERE key = 'slot_token_minutes'"))

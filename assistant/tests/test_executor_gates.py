@@ -299,10 +299,13 @@ def test_gat_10_a_staged_cancellation_also_blocks_a_new_write():
         ]
     )
 
-    run_turn(model=model, backend=backend, session=session, message="move it instead")
+    result = run_turn(model=model, backend=backend, session=session, message="move it instead")
 
     assert last_tool_result(model.requests[1])["error"] == "pending_action_open"
     assert len(model.requests) == 2
+    [card] = result.ui  # #116: the staged request's card shows again, not only a booking hold
+    assert card["type"] == "appointment" and card["actions"] == ["confirm", "discard"]
+    assert card["kind"] == "cancellation" and card["appointment_id"] == "appt-1"
 
 
 def test_gat_10_the_faq_agent_still_answers_with_a_hold_pending():

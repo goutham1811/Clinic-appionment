@@ -409,6 +409,28 @@ def test_a_doctor_with_upcoming_appointments_cannot_be_deactivated(client, db, a
     assert ok(call(client, admin, "PATCH", path, {"active": False}))["active"] is False
 
 
+def test_116_an_appointment_in_progress_blocks_deactivating_its_doctor_and_branch(
+    client, db, admin, base, clock
+):
+    clinic = new_clinic(client, admin, base)
+    branch_id = clinic.branch["id"]
+    ok(call(client, admin, "POST", f"/admin/branches/{branch_id}/activate"))
+    with db.begin() as conn:
+        account, profile = make_account(conn)
+        make_appointment(
+            conn,
+            account_id=account,
+            profile_id=profile,
+            start_at=clock.now() - timedelta(minutes=10),  # started, ends in 20 minutes
+            doctor_id=clinic.doctor["id"],
+            service_id=clinic.service["id"],
+            branch_id=branch_id,
+        )
+    path = f"/admin/doctors/{clinic.doctor['id']}"
+    assert call(client, admin, "PATCH", path, {"active": False}).status_code == 409
+    assert call(client, admin, "POST", f"/admin/branches/{branch_id}/deactivate").status_code == 409
+
+
 # ---- STF-18: prices ----
 
 

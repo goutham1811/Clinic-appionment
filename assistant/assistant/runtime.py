@@ -266,6 +266,7 @@ def run_turn(
 ) -> TurnResult:
     if session.authenticated and backend.open_handoff(session):
         return _handoff_open_turn(backend, session, message)
+    _drop_stale_hold(backend, session)
     rollout = config.rollout or Rollout()
     versions = {a: rollout.resolve(a, session.session_id) for a in ALLOWLISTS}
     executor = ToolExecutor(backend, allowlists={a: v.allowlist for a, v in versions.items()})
@@ -387,6 +388,17 @@ def run_turn(
     )
 
 
+def _drop_stale_hold(backend: Any, session: Session) -> None:
+    """The backend owns holds. One that expired (or was released elsewhere) is forgotten here,
+    so the orchestrator is not told a hold is pending."""
+    state = session.task_state
+    if not state.hold_id or not session.authenticated:
+        return
+    pending = backend.pending_action(session)
+    if not pending or pending["type"] != "booking" or pending["id"] != state.hold_id:
+        state.hold_id = None
+
+
 def _handoff_open_turn(backend: Any, session: Session, message: str) -> TurnResult:
     """Gate 18: a ticket is open, so the assistant stays out. The message goes to the staff
     inbox, no model is called, and the reply is empty. "Never mind" closes the ticket and the
@@ -460,8 +472,10 @@ def _pending_block(backend: Any, session: Session, sink: RunSink) -> dict[str, A
         return None
     if pending["type"] == "booking":
         described = backend.describe_hold(session, pending["id"])
-        if described is not None:
-            sink.ui.append({"type": "appointment", "actions": ["confirm", "discard"], **described})
+    else:  # a staged cancel or reschedule has its own card (#116)
+        described = backend.describe_request(session, pending["id"])
+    if described is not None:
+        sink.ui.append({"type": "appointment", "actions": ["confirm", "discard"], **described})
     return {"error": "pending_action_open", "pending_type": pending["type"]}
 
 

@@ -183,11 +183,22 @@ class ToolExecutor:
             if name in STAGING_TOOLS:
                 staged_id = result["hold_id"] if name == "hold_slot" else result["request_id"]
                 sink.pending_action = {"type": STAGING_TOOLS[name], "id": staged_id}
+            if name == "release_hold":
+                _forget_released_hold(session, sink, str(args.get("hold_id", "")))
             if name == "create_handoff" and not (sink.handoff or {}).get("emergency"):
                 sink.handoff = result
             return result
 
         return handler
+
+
+def _forget_released_hold(session: Session, sink: RunSink, hold_id: str) -> None:
+    """A released hold is no longer pending: later turns must not be told it is."""
+    pending = sink.pending_action or {}
+    if pending.get("type") == "booking" and pending.get("id") == hold_id:
+        sink.pending_action = None
+    if session.task_state.hold_id == hold_id:
+        session.task_state.hold_id = None
 
 
 def _present_slots(backend: Any, session: Session, args: dict[str, Any], sink: RunSink):
