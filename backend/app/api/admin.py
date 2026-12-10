@@ -424,19 +424,23 @@ def rollout_agents():
     return AGENT_PROMPTS
 
 
+def _agent_state(rollout) -> dict[str, Any] | None:
+    if rollout is None:
+        return None
+    try:
+        return {
+            "stable": {a: rollout.stable(a).version for a in rollout_agents()},
+            "disabled": sorted(rollout.disabled),
+        }
+    except Exception as exc:  # unreadable shared state: say so, never guess
+        return {"unreadable": type(exc).__name__}
+
+
 @router.get("/monitoring")
 def monitoring(request: Request, staff: Admin) -> dict[str, Any]:
     """Counts, timings and recent alert codes (plan section 13). Content-free: no message text,
     names or phone numbers exist in any of it."""
     state = request.app.state
     data = state.monitor.snapshot()
-    rollout = state.rollout
-    data["agents"] = (
-        {
-            "stable": {a: rollout.stable(a).version for a in rollout_agents()},
-            "disabled": sorted(rollout.disabled),
-        }
-        if rollout is not None
-        else None
-    )
+    data["agents"] = _agent_state(state.rollout)
     return data

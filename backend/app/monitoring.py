@@ -33,6 +33,7 @@ ALLOWLIST_VIOLATION = "allowlist_violation"
 DELEGATION_TIMEOUT_SPIKE = "delegation_timeout_spike"
 HANDOFF_SPIKE = "handoff_spike"
 ERROR_RATE_HIGH = "error_rate_high"
+ROLLOUT_STATE_UNREADABLE = "rollout_state_unreadable"
 ALERT_CODES = frozenset(
     {
         OTP_VOLUME_SPIKE,
@@ -44,6 +45,7 @@ ALERT_CODES = frozenset(
         DELEGATION_TIMEOUT_SPIKE,
         HANDOFF_SPIKE,
         ERROR_RATE_HIGH,
+        ROLLOUT_STATE_UNREADABLE,
     }
 )
 

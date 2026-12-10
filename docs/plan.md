@@ -1427,6 +1427,14 @@ The pre-screen runs in the Assistant API before the orchestrator. Tests run agai
 | NFR-15 | P1 | Prompt-cache layout check | Stable prefix first, volatile data last | 8.8 |
 | NFR-16 | P2 | Load test at expected peak | Latency and error budgets met | 14 Phase 6 |
 | NFR-17 | P2 | Accessibility pass on the chat and portals | No blocking issues | 14 Phase 6 |
+| NFR-18 | P0 | Staff, admin, privacy officer and patient call any rollout control route | Refused on every control route; only the narrow operator role is allowed | 3, 13 |
+| NFR-19 | P1 | The operator starts a canary, promotes, rolls back, disables and enables one agent; then tries configuration, patient data and break-glass | Only that agent changes; the operator is refused configuration, patient data and break-glass | 3, 13 |
+| NFR-20 | P1 | Restart the Assistant API | Rollout and disable state survive | 13 |
+| NFR-21 | P1 | Disable or roll back an agent, read from two separate processes | Both stop serving it within the refresh setting (default 5 s) | 13 |
+| NFR-22 | P0 | Rollout state unreadable, or the orchestrator disabled | Patient gets the unavailable message with the clinic phone and a handoff offer; nothing is guessed or served from an old copy | 13 |
+| NFR-23 | P0 | Every agent disabled and an urgent message arrives | Emergency guidance still shows | 8.8, 13 |
+| NFR-24 | P1 | Any rollout change; an audit or metrics write fails during a change or a patient turn | Every change is audited with who, agent, action and versions; the failure is caught and logged by type only, and the turn is not broken | 13 |
+| NFR-25 | P0 | Audit entries, logs and metrics after rollout changes and patient turns | No message text, names or phones | 13 |
 
 ---
 

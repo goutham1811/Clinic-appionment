@@ -28,6 +28,7 @@ not repeated for 15 minutes. Starting points, to be tuned with real traffic.
 | `urgent_classifier_outage` | The urgent classifier fails | Messages fall back to keyword screening and emergency guidance still shows. Restore the classifier. See the outage list below. |
 | `allowlist_violation` | An agent called a tool outside its allowlist (should be zero) | Treat as a bug or a prompt-injection attempt. Fields: agent, tool, hashed session. Roll the agent back or disable it. |
 | `delegation_timeout_spike` | 5 or more model timeouts in an hour | The model provider is slow. Check provider status, then disable the failing specialist if it persists. |
+| `rollout_state_unreadable` | A worker cannot read the shared rollout state | Patients get the unavailable message with the clinic phone and a handoff. Check Postgres and the `agent_rollout` table. Nothing is served from an old copy. |
 | `handoff_spike` | 20 or more handoffs in an hour | Check `handoffs_by_reason_*`. A spike in one reason points at one agent or one outage. |
 | `error_rate_high` | 20% or more of at least 20 assistant turns failed in an hour | Model or Assistant API trouble. See "Assistant API or model down". |
 
@@ -42,14 +43,38 @@ orchestrator hop and each specialist), `cache_hit_rate`, `tool_errors_<tool>_<co
 
 Each agent has a version made of its prompt and its tool allowlist (`assistant/assistant/rollout.py`).
 
-1. Add the new version and start a canary at a small percent with `Rollout.start_canary(agent, version, percent)`. A session is bucketed by a hash of its session id, so a session sees one version for its whole life.
-2. Watch `agent_runs` (filter by `agent` and `agent_version`) and the alerts above for the canary.
-3. `promote(agent)` to make it stable, or `rollback(agent)` to drop the canary. After a promotion, `rollback(agent)` restores the previous stable version.
-4. Other agents are never touched. The kill switch `disable(agent)` stops one agent without a deploy of the others: the orchestrator tells the patient that flow is temporarily unavailable and offers a handoff or the clinic phone number. `enable(agent)` restores it.
+Operate it with the agent operator role (`agent_operator`, see `docs/admin-access.md`) through
+`/admin/agent-rollout`. No other role can use these routes, and each change is audited.
 
-Rollout and kill-switch state is held in memory in the Assistant API process (`app.state.rollout`).
-It resets on restart and is not shared between workers. There is no admin control surface yet;
-adding one is a follow-up.
+- `GET /admin/agent-rollout`: each agent's stable version, previous version, canary version and
+  percent, and whether it is disabled.
+- `POST /admin/agent-rollout/{agent}/canary` with `{"version": "v2", "percent": 10}`: start a
+  canary. A session is bucketed by a hash of its session id, so it sees one version for its life.
+- `POST .../promote`: make the canary stable. `POST .../rollback`: drop the canary, or after a
+  promotion restore the previous stable version.
+- `POST .../disable` and `POST .../enable`: the kill switch for one agent. Other agents are never
+  touched.
+
+Versions are chosen from the candidates registered in `assistant/assistant/rollout.py`
+(`CANDIDATES`). A new version is added there in a reviewed change, never typed in by an operator.
+An unknown version, a percent outside 0 to 100, promoting with no canary, or rolling back with
+nothing to roll back is refused (`422` or `409`).
+
+1. Add the candidate version in code and deploy it. Start a canary at a small percent.
+2. Watch `agent_runs` (filter by `agent` and `agent_version`) and the alerts above for the canary.
+3. Promote it, or roll it back.
+4. In an incident, disable the agent. The patient is told that flow is unavailable and is offered
+   the clinic phone number and a handoff. The urgent pre-screen runs before the orchestrator and
+   keeps working with every agent disabled.
+
+State lives in Postgres (table `agent_rollout`), so it survives restarts and is shared by every
+worker. Each worker re-reads it at most every `ROLLOUT_REFRESH_SECONDS` (default 5), so a disable
+or rollback is in force on every worker within that many seconds. If the state cannot be read, a
+worker does not guess and does not serve from an old copy: the patient gets the "unavailable, call
+the clinic" message with the clinic phone and a handoff offer, and the `rollout_state_unreadable`
+alert fires. Each change is audited (`rollout.<action>`: who, agent, versions before and after) and
+counted (`rollout_<action>`). If the audit or metrics write fails the failure is logged by
+exception type only and the change still stands.
 
 CI scope follows the same fingerprints: `python -m assistant.ci_scope --base origin/main` prints
 what must run. A changed prompt or allowlist adds that agent's evals plus routing and end-to-end;

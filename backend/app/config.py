@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     # Signs slot tokens (plan section 7). A secret: set it in the environment, never in the repo.
     slot_token_secret: str = DEV_SLOT_TOKEN_SECRET
     email_provider: str = "fake"
+    # How long an API worker may keep its copy of the shared agent rollout state before it reads
+    # PostgreSQL again. A disable or rollback is in effect on every worker within this many
+    # seconds (issue #113, docs/runbook.md). Lower is faster and costs one small query per worker.
+    rollout_refresh_seconds: float = Field(5, gt=0, le=300)
 
     # Keys the HMAC that hides phones, IPs and OTP codes in the database. Set it in hosted
     # environments (see .env.example); the default only exists so local runs work.
