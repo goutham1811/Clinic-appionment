@@ -351,3 +351,20 @@ def test_one_worker_opens_another_recovers_and_a_new_outage_alerts_and_inserts_a
     a.flush()
     b.flush()
     assert [(r[2] is not None) for r in rows(db)] == [True, False]
+
+
+def test_affected_sessions_stay_readable_after_recovery_and_are_cleared_at_the_next_outage(
+    settings, db, redis_client
+):
+    storage = shared(settings, db)
+    screen, _ = screen_on(storage, [FAIL, False, FAIL])
+    screen.screen(NOT_BOOKING, session_id="s1")
+    storage.flush()
+    [first_outage] = storage.affected_sessions()
+    screen.screen(NOT_BOOKING, session_id="s2")  # recovery
+    storage.flush()
+    assert storage.affected_sessions() == [first_outage]
+    screen.screen(NOT_BOOKING, session_id="s3")  # a new outage opens
+    storage.flush()
+    [second_outage] = storage.affected_sessions()
+    assert second_outage != first_outage

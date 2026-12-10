@@ -150,26 +150,29 @@ class PgOutageWriter:
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
-        self._queue: queue.Queue[Callable[[Connection], object]] = queue.Queue(_WRITE_QUEUE_SIZE)
+        self._queue: queue.Queue[tuple[bool, Callable[..., object]]] = queue.Queue(_WRITE_QUEUE_SIZE)
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
-    def _submit(self, work: Callable[[Connection], object]) -> None:
+    def _submit(self, work: Callable[[Connection], object], *, database: bool = True) -> None:
         with self._lock:
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, daemon=True, name="prescreen-pg")
                 self._thread.start()
         try:
-            self._queue.put_nowait(work)
+            self._queue.put_nowait((database, work))
         except queue.Full:
             log.warning("outage write dropped: queue full")
 
     def _run(self) -> None:
         while True:
-            work = self._queue.get()
+            database, work = self._queue.get()
             try:
-                with self._engine.begin() as conn:
-                    work(conn)
+                if database:
+                    with self._engine.begin() as conn:
+                        work(conn)
+                else:
+                    work()
             except Exception as exc:  # noqa: BLE001  (a failed outage write must not matter)
                 log.warning("outage write failed: %s", type(exc).__name__)
             finally:
@@ -178,16 +181,22 @@ class PgOutageWriter:
     def flush(self) -> None:
         self._queue.join()
 
-    def open(self, now: datetime) -> None:
+    def then(self, work: Callable[[], object]) -> None:
+        """Run non-database work in queue order, after the writes queued before it."""
+        self._submit(work, database=False)
+
+    def open(self, now: datetime, on_new: Callable[[], object] | None = None) -> None:
         def work(conn: Connection) -> None:
-            conn.execute(
+            inserted = conn.execute(
                 text(
                     "INSERT INTO outage_records (kind, started_at) SELECT :kind, :now "
                     "WHERE NOT EXISTS "
                     "(SELECT 1 FROM outage_records WHERE kind = :kind AND ended_at IS NULL)"
                 ),
                 {"kind": OUTAGE_KIND, "now": now},
-            )
+            ).rowcount
+            if inserted and on_new is not None:
+                on_new()
 
         self._submit(work)
 
@@ -222,7 +231,8 @@ class SharedPrescreenStorage:
 
     PostgreSQL owns the outage row and Redis never decides whether an outage is open. Any process
     closes whatever row is open on a success, so another worker or a restart cannot leave one
-    open. Healthy traffic queues that close at most once per retry period. ``app.state.prescreen_storage`` wraps this in one
+    open. Healthy traffic queues that close at most once per retry period. The affected-session list
+    stays readable after recovery and is cleared when the next outage opens. ``app.state.prescreen_storage`` wraps this in one
     long-lived ``FallbackStorage``.
     """
 
@@ -253,6 +263,9 @@ class SharedPrescreenStorage:
             log.warning("outage state in redis unavailable: %s", type(exc).__name__)
             return None
 
+    def _clear_sessions(self) -> None:
+        self._redis_outage(self._redis.clear_outage_sessions)
+
     @classmethod
     def create(cls, settings: Settings, engine: Engine, **redis_options) -> SharedPrescreenStorage:
         state = RedisPrescreenState(make_prescreen_redis(settings), **redis_options)
@@ -275,7 +288,7 @@ class SharedPrescreenStorage:
 
     def open_outage(self, now: datetime) -> bool | None:
         self._dirty = True
-        self._outages.open(now)  # idempotent: PostgreSQL keeps one open row at a time
+        self._outages.open(now, self._clear_sessions)
         return None  # the alert gate is this process's own; the row is PostgreSQL's
 
     def close_outage(self, now: datetime) -> None:
@@ -285,11 +298,12 @@ class SharedPrescreenStorage:
         self._dirty = False
         self._next_close_at = self._monotonic() + self._retry_after_s
         self._outages.close(now)  # PostgreSQL closes whatever row is open, whoever opened it
-        self._redis_outage(self._redis.clear_outage_sessions)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self._outages.add_unscreened(now)
-        self._redis_outage(lambda: self._redis.add_unscreened(session_hash, now, card))
+        self._outages.then(
+            lambda: self._redis_outage(lambda: self._redis.add_unscreened(session_hash, now, card))
+        )
 
     def affected_sessions(self) -> list[str]:
         return self._redis.affected_sessions()
