@@ -188,7 +188,7 @@ def _upcoming(conn: Connection, now: datetime, column: str, entity_id: int) -> i
     return conn.execute(
         text(
             f"SELECT count(*) FROM appointments WHERE {column} = :id "
-            "AND status = 'confirmed' AND start_at >= :now"
+            "AND status = 'confirmed' AND end_at > :now"
         ),
         {"id": entity_id, "now": now},
     ).scalar_one()
