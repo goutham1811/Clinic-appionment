@@ -293,7 +293,7 @@ def get_availability(
                 start_local=local,
                 end_local=end_utc.astimezone(tz),
                 label=_label(local),
-                expires_at=now + token_ttl,
+                expires_at=datetime.fromtimestamp(int((now + token_ttl).timestamp()), UTC),
                 slot_token=token,
             )
         )
