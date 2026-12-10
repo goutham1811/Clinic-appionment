@@ -136,12 +136,12 @@ _PHRASES = (
 
 # The interim plain-phrase list (issue #83, plan D8). It is exactly the approved phrases and is
 # reviewed and extended by the clinician under #24, Hinglish included. ``tokenize`` has already
-# dropped apostrophes, so "can't", "cant" and "can’t" all arrive here as "cant". Bare "breathing"
-# is deliberately not a trigger.
+# dropped apostrophes, so "can't", "cant" and "can’t" all arrive here as "cant"; "can not" is
+# listed as its own spelling (#115). Bare "breathing" is deliberately not a trigger.
 _PLAIN_PHRASES = (
     (
         "breathing_phrase",
-        r"\b(not breathing|stopped breathing|(cant|cannot) breathe|trouble breathing"
+        r"\b(not breathing|stopped breathing|(cant|cannot|can not) breathe|trouble breathing"
         r"|difficulty breathing|struggling to breathe|gasping)\b",
     ),
     (

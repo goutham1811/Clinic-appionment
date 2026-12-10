@@ -26,6 +26,7 @@ PLAIN_PHRASES = [
     "not breathing", "stopped breathing", "can't breathe", "cannot breathe", "trouble breathing",
     "difficulty breathing", "struggling to breathe", "gasping", "unconscious", "unresponsive",
     "not responding", "passed out", "collapsed", "fainted", "won't wake up",
+    "can not breathe", "cant breathe",
 ]  # fmt: skip
 BRIEF = {"agent": "booking", "intent": "book_appointment", "entities": {"branch": "Riverside"}}
 

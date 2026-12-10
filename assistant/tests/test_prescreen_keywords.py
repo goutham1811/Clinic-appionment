@@ -1,8 +1,10 @@
 """Stage 1: the local keyword and regex pass (URG-02, URG-03, URG-04, URG-09)."""
 
+import re
+
 import pytest
 
-from assistant.prescreen.keywords import is_clear_booking, keyword_hit
+from assistant.prescreen.keywords import _PLAIN_PHRASES, is_clear_booking, keyword_hit, tokenize
 
 ENGLISH = [
     "chest pain",
@@ -184,5 +186,28 @@ def test_anything_else_is_not_clearly_a_booking_utterance(text):
     assert not is_clear_booking(text)
 
 
-def test_urg_04_can_not_breathe_is_not_on_the_approved_plain_list():
-    assert keyword_hit("I can not breathe") != "breathing_phrase"
+def _plain_list_rule(text):
+    """The rule the interim plain list itself names, whatever earlier stage 1 rules also fire."""
+    flat = " ".join(tokenize(text))
+    return next((name for name, pattern in _PLAIN_PHRASES if re.search(pattern, flat)), None)
+
+
+# The "can not breathe" family, approved under #115 and reviewed by the clinician under #24.
+CANT_BREATHE_SPELLINGS = ["can not breathe", "cannot breathe", "can't breathe", "cant breathe"]
+
+
+@pytest.mark.parametrize("spelling", CANT_BREATHE_SPELLINGS)
+def test_urg_04_each_cant_breathe_spelling_is_on_the_plain_list(spelling):
+    assert _plain_list_rule(spelling) == "breathing_phrase"
+    assert _plain_list_rule(f"my father says {spelling} at all") == "breathing_phrase"
+    assert keyword_hit(spelling) is not None
+    assert keyword_hit(spelling.upper()) is not None
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "’", "`"])
+def test_urg_04_cant_breathe_tolerates_apostrophe_variants_on_the_plain_list(apostrophe):
+    assert _plain_list_rule(f"I can{apostrophe}t breathe") == "breathing_phrase"
+
+
+def test_urg_04_bare_breathing_is_still_not_on_the_plain_list():
+    assert _plain_list_rule("my breathing is fine") is None
