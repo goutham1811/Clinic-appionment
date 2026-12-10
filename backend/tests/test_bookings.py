@@ -445,6 +445,53 @@ def test_bkg_15_a_minor_profile_under_another_guardian_is_refused(client, clinic
     assert bob.hold(bob.token_for(clinic, TOMORROW, 10), profile_id=child).status_code == 201
 
 
+def _consent_missing(monkeypatch):
+    """The schema forbids a minor without consent, so the server's own check is exercised by
+    making the profile lookup report consent as withdrawn."""
+    import dataclasses
+
+    from app import bookings
+
+    real = bookings.get_profile
+
+    def without_consent(conn, account_id, profile_id, now):
+        profile = real(conn, account_id, profile_id, now)
+        return (
+            dataclasses.replace(profile, guardian_consent_at=None) if profile.is_minor else profile
+        )
+
+    monkeypatch.setattr(bookings, "get_profile", without_consent)
+
+
+def test_116_hold_slot_refuses_a_minor_without_guardian_consent(client, clinic, alice, monkeypatch):
+    with clinic.db.begin() as conn:
+        child = make_profile(
+            conn, alice.account_id, minor=True, consent_at=datetime(2026, 1, 1, tzinfo=UTC)
+        )
+    token = alice.token_for(clinic, TOMORROW, 10)
+    _consent_missing(monkeypatch)
+    response = alice.hold(token, profile_id=child)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "guardian_consent_required"
+    assert rows(clinic.db, "SELECT * FROM pending_actions") == []
+
+
+def test_116_hold_again_refuses_a_minor_without_guardian_consent(
+    client, clinic, alice, clock, monkeypatch
+):
+    with clinic.db.begin() as conn:
+        child = make_profile(
+            conn, alice.account_id, minor=True, consent_at=datetime(2026, 1, 1, tzinfo=UTC)
+        )
+    hold = alice.hold(alice.token_for(clinic, TOMORROW, 10), profile_id=child).json()
+    clock.advance(minutes=30)  # the hold lapses
+    _consent_missing(monkeypatch)
+    response = alice.hold_again(hold["id"], headers=alice.device())
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "guardian_consent_required"
+    assert len(rows(clinic.db, "SELECT * FROM pending_actions")) == 1  # only the lapsed hold
+
+
 # ---- BKG-09, BKG-11, BKG-29: concurrency ----
 
 
