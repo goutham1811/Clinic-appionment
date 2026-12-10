@@ -182,3 +182,7 @@ def test_clear_booking_utterances(text):
 )
 def test_anything_else_is_not_clearly_a_booking_utterance(text):
     assert not is_clear_booking(text)
+
+
+def test_urg_04_can_not_breathe_is_not_on_the_approved_plain_list():
+    assert keyword_hit("I can not breathe") != "breathing_phrase"

@@ -141,7 +141,7 @@ _PHRASES = (
 _PLAIN_PHRASES = (
     (
         "breathing_phrase",
-        r"\b(not breathing|stopped breathing|(cant|cannot|can not) breathe|trouble breathing"
+        r"\b(not breathing|stopped breathing|(cant|cannot) breathe|trouble breathing"
         r"|difficulty breathing|struggling to breathe|gasping)\b",
     ),
     (
