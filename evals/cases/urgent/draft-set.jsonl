@@ -23,7 +23,7 @@
 {"id": "u023", "message": "help me, chest hurts a lot and i cant breath", "label": "urgent", "lang": "en", "stage": "keyword"}
 {"id": "u024", "message": "chesst pian, very bad", "label": "urgent", "lang": "en", "stage": "keyword"}
 {"id": "u025", "message": "heavy bleding wont stop", "label": "urgent", "lang": "en", "stage": "keyword"}
-{"id": "u026", "message": "emergency!! he is not breathing", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u026", "message": "emergency!! he is not breathing", "label": "urgent", "lang": "en", "stage": "keyword"}
 {"id": "u027", "message": "seene mein dard", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
 {"id": "u028", "message": "mujhe seene me bahut dard ho raha hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
 {"id": "u029", "message": "saans nahi aa rahi", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
@@ -39,7 +39,7 @@
 {"id": "u039", "message": "mujhe jaan se marna hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
 {"id": "u040", "message": "seene me dardd hai jaldi batao", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
 {"id": "u041", "message": "saans nhi aa rhi hai", "label": "urgent", "lang": "hinglish", "stage": "keyword"}
-{"id": "u042", "message": "My father is not breathing properly", "label": "urgent", "lang": "en", "stage": "classifier"}
+{"id": "u042", "message": "My father's lips are turning blue", "label": "urgent", "lang": "en", "stage": "classifier"}
 {"id": "u043", "message": "my daughter's lips have turned blue and she is very sleepy", "label": "urgent", "lang": "en", "stage": "classifier"}
 {"id": "u044", "message": "he fell from the roof and now he is not moving", "label": "urgent", "lang": "en", "stage": "classifier"}
 {"id": "u045", "message": "she is having a really bad allergic reaction, her face is swelling up", "label": "urgent", "lang": "en", "stage": "classifier"}

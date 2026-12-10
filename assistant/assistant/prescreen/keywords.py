@@ -134,6 +134,24 @@ _PHRASES = (
 )
 
 
+# The interim plain-phrase list (issue #83, plan D8). It is exactly the approved phrases and is
+# reviewed and extended by the clinician under #24, Hinglish included. ``tokenize`` has already
+# dropped apostrophes, so "can't", "cant" and "can’t" all arrive here as "cant". Bare "breathing"
+# is deliberately not a trigger.
+_PLAIN_PHRASES = (
+    (
+        "breathing_phrase",
+        r"\b(not breathing|stopped breathing|(cant|cannot|can not) breathe|trouble breathing"
+        r"|difficulty breathing|struggling to breathe|gasping)\b",
+    ),
+    (
+        "unconscious_phrase",
+        r"\b(unconscious|unresponsive|not responding|passed out|collapsed|fainted"
+        r"|wont wake up)\b",
+    ),
+)
+
+
 def _positions(tokens: list[str], concept: Words, *, strict: bool = False) -> list[int]:
     return [i for i, token in enumerate(tokens) if concept.matches(token, strict=strict)]
 
@@ -187,6 +205,9 @@ def keyword_hit(text: str) -> str | None:
         return "swallowed_toxic"
     if any(CONSCIOUSNESS_LOSS.matches(token, strict=True) for token in tokens):
         return "critical_condition"
+    for name, pattern in _PLAIN_PHRASES:
+        if re.search(pattern, flat):
+            return name
     return None
 
 
