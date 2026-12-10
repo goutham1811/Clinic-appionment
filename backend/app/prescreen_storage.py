@@ -220,9 +220,9 @@ class PgOutageWriter:
 class SharedPrescreenStorage:
     """``PrescreenStorage`` for the backend: Redis for live state, PostgreSQL for the outage row.
 
-    PostgreSQL owns the outage row and Redis never decides whether an outage is open: a process
-    opens the row on its first failure and closes it on its next success, so healthy messages cost
-    no database or Redis work and a Redis flush or outage cannot leave a row open. ``app.state.prescreen_storage`` wraps this in one
+    PostgreSQL owns the outage row and Redis never decides whether an outage is open. Any process
+    closes whatever row is open on a success, so another worker or a restart cannot leave one
+    open. Healthy traffic queues that close at most once per retry period. ``app.state.prescreen_storage`` wraps this in one
     long-lived ``FallbackStorage``.
     """
 
@@ -236,7 +236,8 @@ class SharedPrescreenStorage:
     ) -> None:
         self._redis = redis_state
         self._outages = outages
-        self._pg_open = False
+        self._dirty = False
+        self._next_close_at = 0.0
         self._retry_after_s = retry_after_s
         self._monotonic = monotonic
         self._redis_skip_until = 0.0
@@ -273,16 +274,17 @@ class SharedPrescreenStorage:
         return self._redis.first_unscreened(session_hash)
 
     def open_outage(self, now: datetime) -> bool | None:
-        if not self._pg_open:
-            self._pg_open = True
-            self._outages.open(now)  # idempotent: one open row at a time
+        self._dirty = True
+        self._outages.open(now)  # idempotent: PostgreSQL keeps one open row at a time
         return None  # the alert gate is this process's own; the row is PostgreSQL's
 
     def close_outage(self, now: datetime) -> None:
-        if not self._pg_open:
+        """Queue the idempotent close. Healthy traffic queues it at most once per retry period."""
+        if not self._dirty and self._monotonic() < self._next_close_at:
             return
-        self._pg_open = False
-        self._outages.close(now)
+        self._dirty = False
+        self._next_close_at = self._monotonic() + self._retry_after_s
+        self._outages.close(now)  # PostgreSQL closes whatever row is open, whoever opened it
         self._redis_outage(self._redis.clear_outage_sessions)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:

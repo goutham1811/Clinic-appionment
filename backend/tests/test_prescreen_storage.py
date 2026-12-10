@@ -336,3 +336,18 @@ def test_redis_down_through_the_whole_outage_still_opens_and_closes_the_row(
     [first, second] = rows(db)
     assert first[2] is not None and first[3] == 1 and second[2] is None
     assert alerts.names == ["urgent_classifier_outage"] * 2
+
+
+def test_one_worker_opens_another_recovers_and_a_new_outage_alerts_and_inserts_a_row(
+    settings, db, redis_client
+):
+    alerts_a, alerts_b = RecordingAlerts(), RecordingAlerts()
+    a, b = shared(settings, db), shared(settings, db)
+    screen_a, _ = screen_on(a, [FAIL, FAIL], alerts_a)
+    screen_b, _ = screen_on(b, [False], alerts_b)
+    screen_a.screen(NOT_BOOKING, session_id="s1")
+    screen_b.screen(NOT_BOOKING, session_id="s2")  # B recovers; A never saw a success
+    screen_a.screen(NOT_BOOKING, session_id="s1")  # a new outage seen by A
+    a.flush()
+    b.flush()
+    assert [(r[2] is not None) for r in rows(db)] == [True, False]
