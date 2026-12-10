@@ -46,7 +46,7 @@ _WRITE_QUEUE_SIZE = 1000
 P = "prescreen:"
 BREAKER_KEY, PROBE_KEY = P + "breaker", P + "probe"
 SEEN_KEY = P + "seen"
-OUTAGE_KEY, OUTAGE_SESSIONS_KEY = P + "outage:open", P + "outage:sessions"
+OUTAGE_SESSIONS_KEY = P + "outage:sessions"
 
 
 def make_prescreen_redis(settings: Settings) -> Redis:
@@ -130,15 +130,9 @@ class RedisPrescreenState:
     def first_unscreened(self, session_hash: str) -> bool:
         return self._add_capped(SEEN_KEY, session_hash, only_new=True)
 
-    # --- classifier outage
-    def open_outage(self, now: datetime) -> bool:
-        opened = bool(self._r.set(OUTAGE_KEY, str(_epoch(now)), nx=True, ex=self._ttl_s))
-        if opened:
-            self._r.delete(OUTAGE_SESSIONS_KEY)
-        return opened
-
-    def close_outage(self, now: datetime) -> bool:
-        return bool(self._r.delete(OUTAGE_KEY))
+    # --- classifier outage: the affected sessions only; whether an outage is open lives in PostgreSQL
+    def clear_outage_sessions(self) -> None:
+        self._r.delete(OUTAGE_SESSIONS_KEY)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self._add_capped(OUTAGE_SESSIONS_KEY, session_hash, only_new=False)
@@ -226,8 +220,9 @@ class PgOutageWriter:
 class SharedPrescreenStorage:
     """``PrescreenStorage`` for the backend: Redis for live state, PostgreSQL for the outage row.
 
-    The PostgreSQL close is queued only when Redis reports an open outage (or cannot say), so
-    healthy messages cost no database work. ``app.state.prescreen_storage`` wraps this in one
+    PostgreSQL owns the outage row and Redis never decides whether an outage is open: a process
+    opens the row on its first failure and closes it on its next success, so healthy messages cost
+    no database or Redis work and a Redis flush or outage cannot leave a row open. ``app.state.prescreen_storage`` wraps this in one
     long-lived ``FallbackStorage``.
     """
 
@@ -278,15 +273,17 @@ class SharedPrescreenStorage:
         return self._redis.first_unscreened(session_hash)
 
     def open_outage(self, now: datetime) -> bool | None:
-        self._pg_open = True
-        self._outages.open(now)  # idempotent: one open row at a time
-        return self._redis_outage(lambda: self._redis.open_outage(now))
+        if not self._pg_open:
+            self._pg_open = True
+            self._outages.open(now)  # idempotent: one open row at a time
+        return None  # the alert gate is this process's own; the row is PostgreSQL's
 
     def close_outage(self, now: datetime) -> None:
-        was_open = self._redis_outage(lambda: self._redis.close_outage(now))
-        if was_open is True or self._pg_open:
-            self._pg_open = False
-            self._outages.close(now)
+        if not self._pg_open:
+            return
+        self._pg_open = False
+        self._outages.close(now)
+        self._redis_outage(self._redis.clear_outage_sessions)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self._outages.add_unscreened(now)

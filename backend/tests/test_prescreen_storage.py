@@ -111,17 +111,13 @@ def test_redis_entries_older_than_the_ttl_are_dropped(settings, redis_client):
     assert state.first_unscreened("old") is True  # it had aged out
 
 
-def test_redis_outage_gate_opens_once_and_close_reports_it(settings, redis_client):
+def test_redis_holds_only_the_affected_sessions_and_clears_them_on_demand(settings, redis_client):
     state = RedisPrescreenState(make_prescreen_redis(settings))
-    assert state.open_outage(NOW) is True
-    assert state.open_outage(NOW) is False
     state.add_unscreened("h1", NOW, "full")
     state.add_unscreened("h2", NOW, "reminder")
     assert sorted(state.affected_sessions()) == ["h1", "h2"]
-    assert state.close_outage(NOW) is True
-    assert state.close_outage(NOW) is False
-    assert state.open_outage(NOW) is True
-    assert state.affected_sessions() == []  # a new outage starts a new list
+    state.clear_outage_sessions()
+    assert state.affected_sessions() == []
 
 
 # ----------------------------------------------------- rule 5: outage rows hold counts only
@@ -308,3 +304,35 @@ def test_two_processes_agree_in_the_other_direction_and_share_one_outage_row(
     out = run_worker(settings, "session-z", 1)
     assert out["cards"] == ["full"]
     assert [(r[0], r[3]) for r in rows(db)] == [("urgent_classifier_outage", 5)]
+
+
+# ------------------------------------- PostgreSQL decides whether an outage is open, not Redis
+
+
+def test_a_flushed_redis_mid_outage_does_not_leave_the_row_open_or_hide_the_next_outage(
+    settings, db, redis_client
+):
+    alerts = RecordingAlerts()
+    storage = shared(settings, db)
+    screen, _ = screen_on(storage, [FAIL, False, FAIL], alerts)
+    screen.screen(NOT_BOOKING, session_id="s1")
+    redis_client.flushall()
+    screen.screen(NOT_BOOKING, session_id="s1")  # the classifier recovers
+    screen.screen(NOT_BOOKING, session_id="s1")  # and a new outage starts
+    storage.flush()
+    assert [(r[2] is not None) for r in rows(db)] == [True, False]
+    assert alerts.names == ["urgent_classifier_outage"] * 2
+
+
+def test_redis_down_through_the_whole_outage_still_opens_and_closes_the_row(
+    settings, db, redis_client
+):
+    alerts = RecordingAlerts()
+    storage = storage_at(settings, db, closed_port())
+    screen, _ = screen_on(storage, [FAIL, False, FAIL], alerts)
+    for _ in range(3):
+        screen.screen(NOT_BOOKING, session_id="s1")
+    storage.flush()
+    [first, second] = rows(db)
+    assert first[2] is not None and first[3] == 1 and second[2] is None
+    assert alerts.names == ["urgent_classifier_outage"] * 2
