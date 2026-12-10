@@ -266,6 +266,7 @@ def run_turn(
 ) -> TurnResult:
     if session.authenticated and backend.open_handoff(session):
         return _handoff_open_turn(backend, session, message)
+    _drop_stale_hold(backend, session)
     rollout = config.rollout or Rollout()
     versions = {a: rollout.resolve(a, session.session_id) for a in ALLOWLISTS}
     executor = ToolExecutor(backend, allowlists={a: v.allowlist for a, v in versions.items()})
@@ -385,6 +386,17 @@ def run_turn(
         outcomes=outcomes,
         unavailable_agent=None if sink.urgent else unavailable_agent,
     )
+
+
+def _drop_stale_hold(backend: Any, session: Session) -> None:
+    """The backend owns holds. One that expired (or was released elsewhere) is forgotten here,
+    so the orchestrator is not told a hold is pending."""
+    state = session.task_state
+    if not state.hold_id or not session.authenticated:
+        return
+    pending = backend.pending_action(session)
+    if not pending or pending["id"] != state.hold_id:
+        state.hold_id = None
 
 
 def _handoff_open_turn(backend: Any, session: Session, message: str) -> TurnResult:
