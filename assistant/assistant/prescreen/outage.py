@@ -5,8 +5,9 @@ that went out unscreened during it is flagged in the record so ops can list the 
 after recovery. The record is content-free: a hashed session id, a time and which card was shown.
 Never the message text.
 
-Storage is in memory here; the monitoring slice persists and charts it. ``summary`` is the shape
-the dashboard reads.
+The record kept here is this process's own view. The shared view goes through ``storage``
+(issue #118): the backend counts the messages and stores the outage row in PostgreSQL, and keeps
+the capped list of affected hashed sessions in Redis. ``summary`` is the shape the dashboard reads.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from threading import Lock
 from typing import Protocol
+
+from .storage import InMemoryStorage, PrescreenStorage
 
 log = logging.getLogger("assistant.prescreen")
 
@@ -62,8 +65,11 @@ class Outage:
 
 
 class OutageLog:
-    def __init__(self, alerts: Alerts | None = None) -> None:
+    def __init__(
+        self, alerts: Alerts | None = None, storage: PrescreenStorage | None = None
+    ) -> None:
         self._alerts = alerts or LogAlerts()
+        self._storage = storage or InMemoryStorage()
         self._lock = Lock()
         self.outages: list[Outage] = []
 
@@ -74,20 +80,26 @@ class OutageLog:
     def failure(self, now: datetime) -> None:
         """A classifier call failed. The first failure of a streak opens an outage and alerts."""
         with self._lock:
-            if self._current is not None:
-                return
-            self.outages.append(Outage(started_at=now))
-        self._alerts.raise_alert(OUTAGE_ALERT)
+            opened_here = self._current is None
+            if opened_here:
+                self.outages.append(Outage(started_at=now))
+        # Every worker sees its own first failure; the shared store says whether the outage is new
+        # to the fleet, so the alert goes out once. Unknown (storage down): this worker decides.
+        opened_shared = self._storage.open_outage(now)
+        if opened_shared if opened_shared is not None else opened_here:
+            self._alerts.raise_alert(OUTAGE_ALERT)
 
     def recovered(self, now: datetime) -> None:
         with self._lock:
             if self._current is not None:
                 self._current.ended_at = now
+        self._storage.close_outage(now)
 
     def unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         with self._lock:
             if self._current is not None:
                 self._current.unscreened.append(UnscreenedMessage(session_hash, now, card))
+        self._storage.add_unscreened(session_hash, now, card)
 
     def summary(self, now: datetime) -> dict[str, object]:
         """Outage count and total duration in seconds, an open outage counted up to ``now``."""

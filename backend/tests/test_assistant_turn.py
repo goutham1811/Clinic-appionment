@@ -107,7 +107,7 @@ class Rig:
 
 
 @pytest.fixture
-def rig_for(settings, db, clock, sms, clinic):
+def rig_for(settings, db, redis_client, clock, sms, clinic):
     """Build a rig with a model script and classifier script."""
     rigs: list[Rig] = []
 
@@ -406,6 +406,24 @@ def test_the_classifier_runs_on_a_non_keyword_message_and_can_flag_it(rig_for, c
     events = rig.events("my left arm feels strange and heavy")
     assert any(e["type"] == "emergency" for e in events)
     assert rig.model.requests == []
+
+
+def test_urg_21_with_redis_down_the_turn_still_screens_and_shows_the_full_emergency_card(
+    rig_for, clinic
+):
+    """Issue #118 rules 2, 3 and 8: the shared state is unreachable, the patient is not affected."""
+    from app.prescreen_storage import SharedPrescreenStorage
+
+    rig = rig_for([say("ok")] * 3, classifier=[ConnectionError("down")] * 3)
+    broken = rig.app.state.settings.model_copy(update={"redis_url": "redis://127.0.0.1:1/0"})
+    rig.app.state.prescreen_storage = SharedPrescreenStorage.create(broken, rig.db)
+    texts = []
+    for _ in range(3):
+        events = rig.events("what are your timings on Sunday")
+        texts += [e["text"] for e in events if e["type"] == "emergency"]
+        assert event_types(events)[-1] == "done"
+    assert len(texts) == 3 and len(set(texts)) == 1  # the same full card every time, no reminder
+    assert rig.events("I have chest pain")[0]["type"] == "emergency"  # keywords still catch it
 
 
 # ------------------------------------------------------------------ handoff (GAT-11)

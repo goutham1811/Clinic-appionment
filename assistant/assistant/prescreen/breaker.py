@@ -8,41 +8,46 @@ so tests move time without waiting.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from threading import Lock
+from dataclasses import replace
+from datetime import timedelta
 
 from ..clock import Clock
+from .storage import BreakerState, InMemoryStorage, PrescreenStorage
 
 
 class CircuitBreaker:
-    def __init__(self, clock: Clock, *, failure_threshold: int = 3, open_seconds: float = 60.0):
+    """The state lives in ``storage`` so every worker sees the same breaker (issue #118)."""
+
+    def __init__(
+        self,
+        clock: Clock,
+        *,
+        failure_threshold: int = 3,
+        open_seconds: float = 60.0,
+        storage: PrescreenStorage | None = None,
+    ):
         self._clock = clock
         self._threshold = failure_threshold
+        self._open_seconds = open_seconds
         self._open_for = timedelta(seconds=open_seconds)
-        self._lock = Lock()
-        self._failures = 0
-        self._opened_at: datetime | None = None
-        self._probing = False
+        self._storage = storage or InMemoryStorage()
 
     def allow(self) -> bool:
         """May the classifier be called now? Claims the probe when the open period is over."""
-        with self._lock:
-            if self._opened_at is None:
-                return True
-            if self._probing or self._clock.now() - self._opened_at < self._open_for:
-                return False
-            self._probing = True
+        state = self._storage.breaker_state()
+        if state.opened_at is None:
             return True
+        if state.probing or self._clock.now() - state.opened_at < self._open_for:
+            return False
+        return self._storage.claim_probe(self._open_seconds)
 
     def record_success(self) -> None:
-        with self._lock:
-            self._failures = 0
-            self._opened_at = None
-            self._probing = False
+        self._storage.save_breaker_state(BreakerState())
 
     def record_failure(self) -> None:
-        with self._lock:
-            self._failures += 1
-            if self._probing or self._failures >= self._threshold:
-                self._opened_at = self._clock.now()
-                self._probing = False
+        state = self._storage.breaker_state()
+        failures = state.failures + 1
+        if state.probing or failures >= self._threshold:
+            self._storage.save_breaker_state(BreakerState(failures, self._clock.now(), False))
+        else:
+            self._storage.save_breaker_state(replace(state, failures=failures))
