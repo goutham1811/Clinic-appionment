@@ -161,6 +161,14 @@ class FallbackStorage:
             log.warning("prescreen storage unavailable: %s", type(exc).__name__)
             return False, None
 
+    def _always(self, name: str, *args):
+        """Outage calls are never skipped: the store keeps its outage record apart from Redis."""
+        try:
+            return True, getattr(self._primary, name)(*args)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("prescreen storage unavailable: %s", type(exc).__name__)
+            return False, None
+
     def breaker_state(self) -> BreakerState:
         ok, state = self._try("breaker_state")
         return state if ok else self.local.breaker_state()
@@ -180,16 +188,16 @@ class FallbackStorage:
 
     def open_outage(self, now: datetime) -> bool | None:
         local_opened = self.local.open_outage(now)
-        ok, opened = self._try("open_outage", now)
-        return opened if ok else local_opened
+        ok, opened = self._always("open_outage", now)
+        return opened if ok and opened is not None else local_opened
 
     def close_outage(self, now: datetime) -> None:
         self.local.close_outage(now)
-        self._try("close_outage", now)
+        self._always("close_outage", now)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self.local.add_unscreened(session_hash, now, card)
-        self._try("add_unscreened", session_hash, now, card)
+        self._always("add_unscreened", session_hash, now, card)
 
     def affected_sessions(self) -> list[str]:
         ok, sessions = self._try("affected_sessions")

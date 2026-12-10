@@ -56,6 +56,15 @@ class DownStorage:
         self.calls = 0
         self._delay_s = delay_s
 
+    def open_outage(self, now):
+        return None  # the outage side swallows Redis errors itself and never raises
+
+    def close_outage(self, now):
+        return None
+
+    def add_unscreened(self, session_hash, now, card):
+        return None
+
     def __getattr__(self, name):
         def call(*args, **kwargs):
             self.calls += 1

@@ -231,9 +231,31 @@ class SharedPrescreenStorage:
     long-lived ``FallbackStorage``.
     """
 
-    def __init__(self, redis_state: RedisPrescreenState, outages: PgOutageWriter) -> None:
+    def __init__(
+        self,
+        redis_state: RedisPrescreenState,
+        outages: PgOutageWriter,
+        *,
+        retry_after_s: float = 5.0,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._redis = redis_state
         self._outages = outages
+        self._pg_open = False
+        self._retry_after_s = retry_after_s
+        self._monotonic = monotonic
+        self._redis_skip_until = 0.0
+
+    def _redis_outage(self, call: Callable[[], object]) -> object | None:
+        """An outage-side Redis call: None when Redis is skipped or fails. The PG row never waits."""
+        if self._monotonic() < self._redis_skip_until:
+            return None
+        try:
+            return call()
+        except Exception as exc:  # noqa: BLE001
+            self._redis_skip_until = self._monotonic() + self._retry_after_s
+            log.warning("outage state in redis unavailable: %s", type(exc).__name__)
+            return None
 
     @classmethod
     def create(cls, settings: Settings, engine: Engine, **redis_options) -> SharedPrescreenStorage:
@@ -256,21 +278,19 @@ class SharedPrescreenStorage:
         return self._redis.first_unscreened(session_hash)
 
     def open_outage(self, now: datetime) -> bool | None:
+        self._pg_open = True
         self._outages.open(now)  # idempotent: one open row at a time
-        return self._redis.open_outage(now)
+        return self._redis_outage(lambda: self._redis.open_outage(now))
 
     def close_outage(self, now: datetime) -> None:
-        try:
-            was_open = self._redis.close_outage(now)
-        except Exception:
-            self._outages.close(now)  # Redis cannot say: close the row to be safe
-            raise
-        if was_open:
+        was_open = self._redis_outage(lambda: self._redis.close_outage(now))
+        if was_open is True or self._pg_open:
+            self._pg_open = False
             self._outages.close(now)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self._outages.add_unscreened(now)
-        self._redis.add_unscreened(session_hash, now, card)
+        self._redis_outage(lambda: self._redis.add_unscreened(session_hash, now, card))
 
     def affected_sessions(self) -> list[str]:
         return self._redis.affected_sessions()
