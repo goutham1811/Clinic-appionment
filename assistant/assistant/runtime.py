@@ -152,14 +152,15 @@ class TurnResult:
 
 def orchestrator_context(session: Session, message: str, now_label: str) -> str:
     state = session.task_state
-    waiting = f' waiting_for_answer_to="{state.last_question}"' if state.last_question else ""
     summary = (
-        f"active_agent={state.active_agent or 'none'};{waiting}"
+        f"active_agent={state.active_agent or 'none'};"
         f" offered_times={len(state.offered_slots)}; hold_pending={bool(state.hold_id)}"
     )
+    # The last question was written by a model, so it is data: fenced, never part of the prose.
+    waiting = fence("last_question", state.last_question) if state.last_question else ""
     return (
         f'<session verified="{str(session.authenticated).lower()}"/>\n'
-        f"<task_state>{summary}</task_state>\n"
+        f"<task_state>{summary}{waiting}</task_state>\n"
         f"<today>{now_label}</today>\n"
         f"{fence('patient_message', message)}"
     )
@@ -176,11 +177,11 @@ def specialist_context(
     offered = "; ".join(f"{i}. {s['slot_token']} ({s['label']})" for i, s in enumerate(
         state.offered_slots, start=1)) or "none"  # fmt: skip
     return (
-        f"<brief agent={brief.agent!r} intent={brief.intent!r}>"
-        f"{json.dumps(entities, sort_keys=True)}</brief>\n"
+        f"<brief agent={brief.agent!r}>{fence('intent', brief.intent)}"
+        f"{fence('entities', json.dumps(entities, sort_keys=True))}</brief>\n"
         f"{fence('saved_preferences', json.dumps(preferences or {}, sort_keys=True))}\n"
         f"<task_state>offered_times: {offered}; hold_id: {state.hold_id or 'none'};"
-        f" last_question: {state.last_question or 'none'}</task_state>\n"
+        f" {fence('last_question', state.last_question or 'none')}</task_state>\n"
         f"<today>{now_label}</today>\n"
         f"{fence('patient_message', message)}"
     )

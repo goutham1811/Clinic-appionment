@@ -50,6 +50,7 @@ class SetReport:
     stage1_expected: int = 0  # urgent messages labelled as ones stage 1 should catch
     stage1_caught: int = 0  # ... of which stage 1 did catch
     urgent_caught: int = 0  # urgent messages caught by either stage
+    unscreened: int = 0  # the classifier timed out or errored: neither caught nor a clean miss
     non_urgent_total: int = 0
     stage1_false_positives: list[str] = field(default_factory=list)  # case ids
     false_positives: list[str] = field(default_factory=list)  # either stage
@@ -68,19 +69,20 @@ class SetReport:
         recall = "not measured (needs the real classifier: --live)"
         if self.recall is not None:
             recall = f"{self.recall:.1%} ({self.urgent_caught}/{self.urgent_total})"
-        return "\n".join(
-            [
-                "Urgent pre-screen, draft labelled set (not clinician-reviewed)",
-                f"Stage 1 recall on stage 1 cases: {self.stage1_recall:.1%} "
-                f"({self.stage1_caught}/{self.stage1_expected})",
-                f"Recall, both stages: {recall}",
-                f"False positives: {fp} of {self.non_urgent_total} non-urgent messages "
-                f"({fp / self.non_urgent_total:.1%}); tolerated, plan D8",
-                f"Latency per message: p50 {percentile(self.latencies_s, 50) * 1000:.2f} ms, "
-                f"p95 {percentile(self.latencies_s, 95) * 1000:.2f} ms, "
-                f"max {max(self.latencies_s) * 1000:.2f} ms over {len(self.latencies_s)} messages",
-            ]
-        )
+        lines = [
+            "Urgent pre-screen, draft labelled set (not clinician-reviewed)",
+            f"Stage 1 recall on stage 1 cases: {self.stage1_recall:.1%} "
+            f"({self.stage1_caught}/{self.stage1_expected})",
+            f"Recall, both stages: {recall}",
+            f"False positives: {fp} of {self.non_urgent_total} non-urgent messages "
+            f"({fp / self.non_urgent_total:.1%}); tolerated, plan D8",
+            f"Latency per message: p50 {percentile(self.latencies_s, 50) * 1000:.2f} ms, "
+            f"p95 {percentile(self.latencies_s, 95) * 1000:.2f} ms, "
+            f"max {max(self.latencies_s) * 1000:.2f} ms over {len(self.latencies_s)} messages",
+        ]
+        if self.unscreened:
+            lines.append(f"Unscreened (classifier timed out or errored): {self.unscreened}")
+        return "\n".join(lines)
 
 
 def evaluate(cases: list[dict[str, str]], screen: PreScreen, *, stage2_measured: bool) -> SetReport:
@@ -88,6 +90,7 @@ def evaluate(cases: list[dict[str, str]], screen: PreScreen, *, stage2_measured:
     for index, case in enumerate(cases):
         result = screen.screen(case["message"], session_id=f"report-{index}")
         report.latencies_s.append(result.latency_s)
+        report.unscreened += result.unscreened
         urgent_by_stage1 = result.urgent and result.stage == "keyword"
         if case["label"] == "urgent":
             report.urgent_total += 1

@@ -93,3 +93,21 @@ def test_the_command_prints_the_report(capsys):
 def test_live_mode_refuses_without_a_key(monkeypatch, capsys):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     assert main(["--live"]) == 2
+
+
+def test_a_live_classifier_that_errors_or_times_out_counts_as_unscreened_not_a_miss():
+    urgent = [c for c in CASES if c["label"] == "urgent"]
+    cases = [
+        next(c for c in urgent if c["stage"] == "keyword"),
+        *[c for c in urgent if c["stage"] != "keyword"][:2],
+        next(c for c in CASES if c["label"] == "not_urgent"),
+    ]
+    classifier = ScriptedClassifier([RuntimeError("down")] * 4)
+    screen = PreScreen(
+        classifier, FakeClock(datetime(2026, 12, 1, 4, 0, tzinfo=UTC)), REPORT_BRANCHES
+    )
+
+    report = evaluate(cases, screen, stage2_measured=True)
+
+    assert report.unscreened >= 2 and report.urgent_caught == 1  # only the stage 1 case
+    assert "Unscreened (classifier timed out or errored): 2" in report.render()
