@@ -22,6 +22,7 @@ from app.availability import _label as full_date_label
 from app.bookings import _lock_account
 from app.consent import consents_to_sms
 from app.notifications.sms import SmsProvider
+from app.notifications.templates import render
 from app.profiles import GuardianConsentRequired, get_profile
 from app.reminders import _try_send
 from app.timeutil import to_branch_time
@@ -211,10 +212,7 @@ def offer_freed_time(engine: Engine, sms: SmsProvider, freed: FreedTime, now: da
             {"d": freed.doctor_id},
         ).one()
     when = full_date_label(to_branch_time(freed.start_at, place.timezone))
-    body = (
-        f"A time has opened with {place.display_name} at {place.branch_name} on {when}. "
-        "Open the chat to book it before someone else does."
-    )
+    body = render("waitlist_offer", doctor=place.display_name, branch=place.branch_name, when=when)
     for entry in waiting:
         if not consents_to_sms(entry.notification_channel, entry.consent_flags):
             continue  # no consent, no message: it keeps waiting

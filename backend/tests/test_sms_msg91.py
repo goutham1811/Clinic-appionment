@@ -15,7 +15,7 @@ from app.config import Settings
 from app.notifications.msg91 import Msg91SmsProvider, SmsDeliveryError, SmsRefused
 from app.notifications.sms import FakeSmsProvider, get_sms_provider
 from app.notifications.templates import CATALOG, TemplatedText, render
-from tests.test_bookings import alice, clinic, ist, make_patient  # noqa: F401  (fixtures)
+from tests.test_bookings import TOMORROW, alice, clinic, ist, make_patient  # noqa: F401  (fixtures)
 from tests.test_reschedule_cancel import book
 from tests.test_sms_reminders import consent
 
@@ -58,12 +58,62 @@ def provider(recorder: Recorder, **overrides) -> Msg91SmsProvider:
 # --- the catalog -----------------------------------------------------------------------------
 
 
-def test_catalog_text_is_identical_to_todays_text():
-    text = render("login_otp", code="123456", minutes=5)
-    assert text == "Your clinic verification code is 123456. It expires in 5 minutes."
+# The exact text each caller built itself before the catalog existed (variables are fakes).
+TODAYS_TEXT = {
+    "login_otp": (
+        {"code": "123456", "minutes": 5},
+        "Your clinic verification code is 123456. It expires in 5 minutes.",
+    ),
+    "staff_readback_otp": (
+        {"code": "123456", "minutes": 5},
+        "Your clinic verification code is 123456. Read it to the front desk. "
+        "It expires in 5 minutes.",
+    ),
+    "booking_confirmation": (
+        {"doctor": "Dr Fake", "when": "Tuesday 3 March 2026, 10:00"},
+        "Your appointment with Dr Fake is confirmed for Tuesday 3 March 2026, 10:00.",
+    ),
+    "reminder_24h": (
+        {"doctor": "Dr Fake", "when": "Tuesday 3 March 2026, 10:00"},
+        "Reminder: your appointment with Dr Fake is on Tuesday 3 March 2026, 10:00.",
+    ),
+    "handoff_nudge": (
+        {"link": "http://localhost:5173/"},
+        "You have a reply from the clinic. Open the chat to see it: http://localhost:5173/",
+    ),
+    "urgent_alert": (
+        {"branch": "Fake Branch"},
+        "Urgent: a patient message at Fake Branch needs staff attention now. Open the staff inbox.",
+    ),
+    "staff_cancelled": (
+        {"doctor": "Dr Fake", "when": "Tuesday 3 March 2026, 10:00"},
+        "Your appointment with Dr Fake on Tuesday 3 March 2026, 10:00 was cancelled by the "
+        "clinic. Please contact the clinic or use the chat to book another time.",
+    ),
+    "staff_moved": (
+        {"doctor": "Dr Fake", "when": "Tuesday 3 March 2026, 10:00"},
+        "The clinic moved your appointment. It is now with Dr Fake on Tuesday 3 March 2026, 10:00.",
+    ),
+    "waitlist_offer": (
+        {"doctor": "Dr Fake", "branch": "Fake Branch", "when": "Tuesday 3 March 2026, 10:00"},
+        "A time has opened with Dr Fake at Fake Branch on Tuesday 3 March 2026, 10:00. "
+        "Open the chat to book it before someone else does.",
+    ),
+}
+
+
+def test_every_catalog_key_has_its_previous_text_pinned():
+    assert set(TODAYS_TEXT) == set(CATALOG)
+
+
+@pytest.mark.parametrize("key", sorted(CATALOG))
+def test_catalog_text_is_identical_to_todays_text(key):
+    variables, expected = TODAYS_TEXT[key]
+    text = render(key, **variables)
+    assert text == expected
     assert isinstance(text, str)
-    assert text.template_key == "login_otp"
-    assert text.variables == {"code": "123456", "minutes": "5"}
+    assert text.template_key == key
+    assert text.variables == {name: str(value) for name, value in variables.items()}
 
 
 def test_catalog_covers_the_message_kinds():
@@ -76,6 +126,7 @@ def test_catalog_covers_the_message_kinds():
         "urgent_alert",
         "staff_cancelled",
         "staff_moved",
+        "waitlist_offer",
     }
 
 
@@ -181,6 +232,13 @@ def test_msg91_needs_its_credentials_and_every_template(missing):
     assert AUTH_KEY not in str(caught.value)
 
 
+def test_a_template_variable_cannot_override_the_recipient():
+    recorder = Recorder()
+    provider(recorder).send(PHONE, render("login_otp", code="1", minutes=5, mobiles="919999999999"))
+    (recipient,) = json.loads(recorder.requests[0].content)["recipients"]
+    assert recipient["mobiles"] == "910000000001"
+
+
 # --- SMS-06: the notification service works unchanged behind the interface -------------------
 
 
@@ -214,3 +272,18 @@ def test_sms_06_the_fake_provider_still_takes_templated_text():
     assert fake.sent[0].body == (
         "You have a reply from the clinic. Open the chat to see it: http://localhost:5173/"
     )
+
+
+def test_a_waitlist_offer_goes_through_the_real_adapter_as_a_template(
+    client, clinic, alice, sms, sms_recorder
+):
+    from app.waitlist import offer_freed_time
+    from tests.test_waitlist import freed_at, join
+
+    assert consent(alice).status_code == 200
+    join(alice, clinic)
+    assert offer_freed_time(clinic.db, sms, freed_at(clinic, 10), ist(TOMORROW, 0)) is True
+    (request,) = sms_recorder.requests
+    payload = json.loads(request.content)
+    assert payload["template_id"] == TEMPLATE_IDS["waitlist_offer"]
+    assert set(payload["recipients"][0]) == {"mobiles", "doctor", "branch", "when"}

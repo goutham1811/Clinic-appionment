@@ -41,7 +41,7 @@ class Msg91SmsProvider:
         payload = {
             "template_id": self._template_ids[key],
             "sender": self._sender,
-            "recipients": [{"mobiles": to.lstrip("+"), **body.variables}],
+            "recipients": [{**body.variables, "mobiles": to.lstrip("+")}],
         }
         try:
             response = self._client.post(

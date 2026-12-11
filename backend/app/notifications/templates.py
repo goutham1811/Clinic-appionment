@@ -23,6 +23,10 @@ CATALOG: dict[str, str] = {
         "Your appointment with {doctor} on {when} was cancelled by the clinic. "
         "Please contact the clinic or use the chat to book another time."
     ),
+    "waitlist_offer": (
+        "A time has opened with {doctor} at {branch} on {when}. "
+        "Open the chat to book it before someone else does."
+    ),
     "staff_moved": "The clinic moved your appointment. It is now with {doctor} on {when}.",
 }
 
