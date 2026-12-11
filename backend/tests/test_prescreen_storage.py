@@ -464,3 +464,14 @@ def test_redis_down_gives_a_local_marked_alert_id_and_the_message_still_flows(
     assert alerts.names == ["urgent_classifier_outage"]
     assert alerts.outage_ids[0].startswith("local:")
     storage.flush()  # no background write may still run when the database is reset
+
+
+def test_an_earlier_open_behind_a_later_outages_open_row_is_recorded_closed(db):
+    a, b = writer_pair(db)
+    b.open(T2)
+    b.flush()
+    a.open(T0)
+    a.flush()
+    a.close(T1)
+    a.flush()
+    assert [(r[1], r[2]) for r in rows(db)] == [(T2, None), (T0, T1)]

@@ -289,7 +289,19 @@ class PgOutageWriter:
                     text("UPDATE outage_markers SET pending_open_at = NULL WHERE kind = :kind"),
                     params,
                 )
-                if pending > now:
+                if pending <= now:
+                    # An open skipped behind a later outage's row: record it up to this close
+                    # unless a row already covers it.
+                    conn.execute(
+                        text(
+                            "INSERT INTO outage_records (kind, started_at, ended_at) "
+                            "SELECT :kind, :pending, :now WHERE NOT EXISTS "
+                            "(SELECT 1 FROM outage_records WHERE kind = :kind "
+                            "AND started_at <= :now AND ended_at >= :pending)"
+                        ),
+                        {**params, "pending": pending},
+                    )
+                else:
                     # An open skipped while the earlier outage looked open began after this close.
                     conn.execute(
                         text(
