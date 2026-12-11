@@ -2,7 +2,7 @@
 
 from ipaddress import ip_network
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 HOSTED_ENVIRONMENTS = {"staging", "production"}
@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     database_sslrootcert: str | None = None
     redis_url: str = "redis://localhost:6379/0"
     sms_provider: str = "fake"
+    # MSG91 (sms_provider="msg91"). All three come from the environment, never the repo. The auth
+    # key is a secret. Template ids are the DLT-approved ids, keyed by catalog key
+    # (app/notifications/templates.py), e.g. MSG91_TEMPLATE_IDS='{"login_otp": "..."}'.
+    msg91_auth_key: SecretStr | None = None
+    msg91_sender_id: str | None = None
+    msg91_template_ids: dict[str, str] = {}
     # Signs slot tokens (plan section 7). A secret: set it in the environment, never in the repo.
     slot_token_secret: str = DEV_SLOT_TOKEN_SECRET
     email_provider: str = "fake"
@@ -67,6 +73,21 @@ class Settings(BaseSettings):
         for entry in value:
             ip_network(entry, strict=False)  # raises ValueError on anything else
         return value
+
+    @model_validator(mode="after")
+    def msg91_is_fully_configured(self) -> "Settings":
+        if self.sms_provider != "msg91":
+            return self
+        from app.notifications.templates import CATALOG
+
+        if self.msg91_auth_key is None or not self.msg91_auth_key.get_secret_value():
+            raise ValueError("msg91_auth_key is required when sms_provider is msg91")
+        if not self.msg91_sender_id:
+            raise ValueError("msg91_sender_id is required when sms_provider is msg91")
+        missing = sorted(set(CATALOG) - {k for k, v in self.msg91_template_ids.items() if v})
+        if missing:
+            raise ValueError(f"msg91_template_ids has no id for: {', '.join(missing)}")
+        return self
 
     @model_validator(mode="after")
     def hosted_environments_are_secured(self) -> "Settings":

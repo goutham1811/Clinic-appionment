@@ -19,6 +19,7 @@ from app.auth.sessions import HARD_CAP, IDLE_TIMEOUT, utc_iso
 from app.config import Settings
 from app.metrics import Metrics
 from app.notifications.sms import SmsProvider
+from app.notifications.templates import render
 from app.staffed_hours import desk_is_staffed, next_desk_opening
 from app.timeutil import to_branch_time
 
@@ -41,14 +42,9 @@ SOURCE_AGENTS = get_args(SourceAgent)
 PRIORITIES = get_args(Priority)
 OPEN_STATUSES = ("open", "claimed")
 
-NUDGE_TEXT = "You have a reply from the clinic. Open the chat to see it: {link}"
 EMERGENCY_LINE = "112 or 108"
 # Staff see the summary plus this many of the latest messages, in the one ticket (D33).
 STAFF_VIEW_MESSAGES = 10
-# To the branch emergency contact on an escalation. No patient, no message text (section 12).
-ALERT_TEXT = (
-    "Urgent: a patient message at {branch} needs staff attention now. Open the staff inbox."
-)
 # What a ticket opened by an urgent message says. The patient's own words go only in the thread.
 URGENT_ALERT_PENDING_RETRY_SECONDS = 120
 URGENT_SUMMARY = "Urgent message from the patient. See the thread."
@@ -548,7 +544,7 @@ def staff_reply(
 
 def _send_nudge(sms: SmsProvider, settings: Settings, phone: str) -> str:
     try:
-        sms.send(phone, NUDGE_TEXT.format(link=settings.chat_url))
+        sms.send(phone, render("handoff_nudge", link=settings.chat_url))
     except Exception:
         log.warning("handoff reply nudge could not be sent")  # never log the number or the text
         return "failed"
@@ -739,7 +735,7 @@ def escalate_urgent(
 
 def _send_alert(sms: SmsProvider, branch: Any) -> str:
     try:
-        sms.send(branch.emergency_contact, ALERT_TEXT.format(branch=branch.name))
+        sms.send(branch.emergency_contact, render("urgent_alert", branch=branch.name))
     except Exception:
         log.warning("urgent alert could not be sent")  # never log the number or any text
         return "failed"

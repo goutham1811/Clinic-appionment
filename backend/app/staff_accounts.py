@@ -23,6 +23,7 @@ from app.auth.otp import SmsFailed
 from app.auth.staff_sessions import StaffSession
 from app.config import Settings
 from app.notifications.sms import SmsProvider
+from app.notifications.templates import render
 from app.profiles import MinorMustBeDependent, is_minor
 
 WINDOW = timedelta(hours=1)
@@ -133,8 +134,7 @@ class StaffAccountService:
                 try:
                     self._sms.send(
                         phone,
-                        f"Your clinic verification code is {code}. Read it to the front desk. "
-                        f"It expires in {s.otp_ttl_minutes} minutes.",
+                        render("staff_readback_otp", code=code, minutes=s.otp_ttl_minutes),
                     )
                 except Exception as exc:  # a code nobody received must not count
                     raise SmsFailed from exc
