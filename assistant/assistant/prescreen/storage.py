@@ -63,7 +63,9 @@ class PrescreenStorage(Protocol):
     def close_outage(self, now: datetime) -> None: ...
 
     def outage_id(self, now: datetime) -> str:
-        """A content-free label shared by every process in one outage. ``local:`` marks one that is not."""
+        """A content-free label shared by every process in one outage.
+
+        ``local:`` marks one that is not."""
         ...
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None: ...

@@ -132,7 +132,8 @@ class RedisPrescreenState:
     def first_unscreened(self, session_hash: str) -> bool:
         return self._add_capped(SEEN_KEY, session_hash, only_new=True)
 
-    # --- classifier outage: the affected sessions only; whether an outage is open lives in PostgreSQL
+    # --- classifier outage: the affected sessions only; whether an outage is open lives in
+    # PostgreSQL
     def clear_outage_sessions(self) -> None:
         self._r.delete(OUTAGE_SESSIONS_KEY)
 
@@ -162,7 +163,9 @@ class PgOutageWriter:
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
-        self._queue: queue.Queue[tuple[bool, Callable[..., object]]] = queue.Queue(_WRITE_QUEUE_SIZE)
+        self._queue: queue.Queue[tuple[bool, Callable[..., object]]] = queue.Queue(
+            _WRITE_QUEUE_SIZE
+        )
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
@@ -244,7 +247,8 @@ class SharedPrescreenStorage:
     PostgreSQL owns the outage row and Redis never decides whether an outage is open. Any process
     closes whatever row is open on a success, so another worker or a restart cannot leave one
     open. Healthy traffic queues that close at most once per retry period. The affected-session list
-    stays readable after recovery and is cleared when the next outage opens. ``app.state.prescreen_storage`` wraps this in one
+    stays readable after recovery and is cleared when the next outage opens.
+    ``app.state.prescreen_storage`` wraps this in one
     long-lived ``FallbackStorage``.
     """
 
@@ -265,7 +269,10 @@ class SharedPrescreenStorage:
         self._redis_skip_until = 0.0
 
     def _redis_outage(self, call: Callable[[], object]) -> object | None:
-        """An outage-side Redis call: None when Redis is skipped or fails. The PG row never waits."""
+        """An outage-side Redis call: None when Redis is skipped or fails.
+
+        The PG row never waits.
+        """
         if self._monotonic() < self._redis_skip_until:
             return None
         try:

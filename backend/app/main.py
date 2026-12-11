@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+from assistant.prescreen.storage import FallbackStorage
 from fastapi import FastAPI
 
 from app.api import (
@@ -35,8 +36,6 @@ from app.metrics import Metrics
 from app.monitoring import Monitor, Thresholds
 from app.notifications.email import EmailProvider, get_email_provider
 from app.notifications.sms import SmsProvider, get_sms_provider
-from assistant.prescreen.storage import FallbackStorage
-
 from app.prescreen_storage import SharedPrescreenStorage
 from app.rollout_store import PgRolloutStore, RolloutControl
 from app.staff_accounts import StaffAccountService
