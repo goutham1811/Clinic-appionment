@@ -100,9 +100,7 @@ def test_redis_first_unscreened_then_not_and_the_list_is_capped_and_expires(sett
     assert redis_client.zcard("prescreen:seen") == 3  # capped
     assert state.first_unscreened("a") is True  # the oldest was evicted: full card again
     assert 0 < redis_client.ttl("prescreen:seen") <= 3600
-    assert redis_client.zrange("prescreen:seen", 0, -1) == ["c", "d", "a"] or (
-        redis_client.zcard("prescreen:seen") == 3
-    )
+    assert redis_client.zrange("prescreen:seen", 0, -1) == ["c", "d", "a"]
 
 
 def test_redis_entries_older_than_the_ttl_are_dropped(settings, redis_client):
