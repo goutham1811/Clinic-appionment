@@ -86,7 +86,9 @@ class Monitor:
             if not ok:
                 raise ValueError(f"alert field {key!r} must be a number or a short code")
         # The cooldown is per code and per named subject (role, agent); counts change every time.
-        key = code + "".join(f"|{k}={v}" for k, v in sorted(fields.items()) if isinstance(v, str))
+        key = code + "".join(
+            f"|{k}={v}" for k, v in sorted(fields.items()) if isinstance(v, str) and k != "outage_id"
+        )
         now = self._now()
         last = self._last.get(key)
         if last is not None and (now - last).total_seconds() < self.thresholds.cooldown_s:

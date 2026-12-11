@@ -48,7 +48,7 @@ BREAKER_KEY, PROBE_KEY = P + "breaker", P + "probe"
 SEEN_KEY = P + "seen"
 OUTAGE_SESSIONS_KEY = P + "outage:sessions"
 OUTAGE_ID_KEY = P + "outage:id"
-OUTAGE_ID_TTL_S = 3600  # a label for alerts only; it gates nothing
+OUTAGE_ID_TTL_S = 300  # a label for alerts only; it gates nothing
 
 
 def make_prescreen_redis(settings: Settings) -> Redis:
