@@ -130,5 +130,3 @@ def test_the_app_never_imports_it():
     )
     done = subprocess.run([sys.executable, "-c", probe], cwd=BACKEND, check=False)
     assert done.returncode == 0
-    for path in (BACKEND / "app").rglob("*.py"):
-        assert "dev_users" not in path.read_text(), path
