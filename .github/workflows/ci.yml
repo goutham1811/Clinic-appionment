@@ -43,7 +43,23 @@ jobs:
       - run: ruff format --check .
       - run: pytest
       - name: Build the backend image
-        run: docker build -t clinic-backend .
+        working-directory: .
+        run: docker build -f backend/Dockerfile -t clinic-backend .
+      - name: Start the image and call /health
+        # Catches an image that builds but cannot start (a missing package, a missing file).
+        working-directory: .
+        run: |
+          docker run -d --name clinic-backend --network host \
+            -e ENVIRONMENT=local -e SMS_PROVIDER=fake \
+            -e DATABASE_URL=postgresql+psycopg://clinic:clinic@localhost:5432/clinic_test \
+            -e REDIS_URL=redis://localhost:6379/0 \
+            clinic-backend sh -c "alembic upgrade head && uvicorn app.main:app_factory --factory --host 0.0.0.0 --port 8000"
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8000/health && exit 0
+            sleep 1
+          done
+          docker logs clinic-backend
+          exit 1
 
   assistant:
     runs-on: ubuntu-latest
