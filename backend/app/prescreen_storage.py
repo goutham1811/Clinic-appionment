@@ -200,17 +200,54 @@ class PgOutageWriter:
         """Run non-database work in queue order, after the writes queued before it."""
         self._submit(work, database=False)
 
+    @staticmethod
+    def _lock_marker(conn: Connection):
+        """Lock this kind's marker row (creating it) so opens and closes apply one at a time."""
+        conn.execute(
+            text("INSERT INTO outage_markers (kind) VALUES (:kind) ON CONFLICT DO NOTHING"),
+            {"kind": OUTAGE_KIND},
+        )
+        return conn.execute(
+            text(
+                "SELECT last_closed_at, pending_open_at FROM outage_markers "
+                "WHERE kind = :kind FOR UPDATE"
+            ),
+            {"kind": OUTAGE_KIND},
+        ).one()
+
     def open(self, now: datetime, on_new: Callable[[], object] | None = None) -> None:
         def work(conn: Connection) -> None:
-            inserted = conn.execute(
-                text(
-                    "INSERT INTO outage_records (kind, started_at) SELECT :kind, :now "
-                    "WHERE NOT EXISTS "
-                    "(SELECT 1 FROM outage_records WHERE kind = :kind AND ended_at IS NULL)"
-                ),
-                {"kind": OUTAGE_KIND, "now": now},
-            ).rowcount
-            if inserted and on_new is not None:
+            last_closed, pending = self._lock_marker(conn)
+            params = {"kind": OUTAGE_KIND, "now": now}
+            is_open = conn.execute(
+                text("SELECT 1 FROM outage_records WHERE kind = :kind AND ended_at IS NULL"),
+                params,
+            ).first()
+            if is_open:
+                # Same outage, or a new one whose earlier close has not landed yet: remember it.
+                if pending is None or now > pending:
+                    conn.execute(
+                        text("UPDATE outage_markers SET pending_open_at = :now WHERE kind = :kind"),
+                        params,
+                    )
+                return
+            if last_closed is not None and last_closed > now:
+                # A late open: a close after it landed first. Record it already closed, unless
+                # a row already covers it.
+                conn.execute(
+                    text(
+                        "INSERT INTO outage_records (kind, started_at, ended_at) "
+                        "SELECT :kind, :now, :closed WHERE NOT EXISTS "
+                        "(SELECT 1 FROM outage_records WHERE kind = :kind AND ended_at >= :now)"
+                    ),
+                    {**params, "closed": last_closed},
+                )
+                return
+            conn.execute(
+                text("INSERT INTO outage_records (kind, started_at) VALUES (:kind, :now)"),
+                params,
+            )
+            if on_new is not None:
                 on_new()
 
         self._submit(work)
@@ -230,13 +267,38 @@ class PgOutageWriter:
 
     def close(self, now: datetime) -> None:
         def work(conn: Connection) -> None:
+            _, pending = self._lock_marker(conn)
+            params = {"kind": OUTAGE_KIND, "now": now}
+            conn.execute(
+                text(
+                    "UPDATE outage_markers SET last_closed_at = "
+                    "GREATEST(COALESCE(last_closed_at, :now), :now) WHERE kind = :kind"
+                ),
+                params,
+            )
+            # Only an outage that started at or before this close ends with it.
             conn.execute(
                 text(
                     "UPDATE outage_records SET ended_at = :now "
-                    "WHERE kind = :kind AND ended_at IS NULL"
+                    "WHERE kind = :kind AND ended_at IS NULL AND started_at <= :now"
                 ),
-                {"kind": OUTAGE_KIND, "now": now},
+                params,
             )
+            if pending is not None:
+                conn.execute(
+                    text("UPDATE outage_markers SET pending_open_at = NULL WHERE kind = :kind"),
+                    params,
+                )
+                if pending > now:
+                    # An open skipped while the earlier outage looked open began after this close.
+                    conn.execute(
+                        text(
+                            "INSERT INTO outage_records (kind, started_at) SELECT :kind, :pending "
+                            "WHERE NOT EXISTS (SELECT 1 FROM outage_records "
+                            "WHERE kind = :kind AND ended_at IS NULL)"
+                        ),
+                        {**params, "pending": pending},
+                    )
 
         self._submit(work)
 
