@@ -123,6 +123,20 @@ def test_an_alert_refuses_a_field_that_could_carry_free_text(db, clock):
     assert monitor.alert("handoff_spike", count=3, reason="complaint")
 
 
+def test_the_outage_id_label_never_changes_the_alert_cooldown(db, clock):
+    from app.metrics import Metrics
+
+    monitor = Monitor(db, Metrics(clock.now), clock.now)
+    assert monitor.raise_alert("urgent_classifier_outage", "1700000000000") is None
+    assert monitor.alert("urgent_classifier_outage", outage_id="1700000000001") is False
+    assert monitor.alert("urgent_classifier_outage") is False
+    clock.advance(hours=2)
+    monitor.raise_alert("urgent_classifier_outage", "1700000000000")
+    fired = [a for a in monitor.recent if a["code"] == "urgent_classifier_outage"]
+    assert len(fired) == 2
+    assert fired[-1]["outage_id"] == "1700000000000"
+
+
 def test_every_alert_code_is_in_the_runbook():
     from pathlib import Path
 

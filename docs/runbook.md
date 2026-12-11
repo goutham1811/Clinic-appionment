@@ -25,7 +25,7 @@ not repeated for 15 minutes. Starting points, to be tuned with real traffic.
 | `otp_ip_cap_hits` | 3 or more per-IP cap refusals in an hour | One address is hammering the endpoint. Block it at the proxy. A shared clinic network may be a false alarm. |
 | `otp_phone_cap_hits` | 10 or more per-phone cap refusals in an hour | Someone is targeting a number or a bot retries. Reported apart from IP hits. |
 | `staff_lockout` | Any staff, admin or privacy-officer lockout (field `role`) | Confirm the owner of the account. The account unlocks on its own after 15 minutes. |
-| `urgent_classifier_outage` | The urgent classifier fails | Messages fall back to keyword screening and emergency guidance still shows. Restore the classifier. See the outage list below. |
+| `urgent_classifier_outage` | The urgent classifier fails | Messages fall back to keyword screening and emergency guidance still shows. Restore the classifier. Each server process raises its own alert, so one outage gives one alert per process. They share one `outage_id`: group on it. An id starting `local:` came from a process that could not reach Redis. See the outage list below. |
 | `allowlist_violation` | An agent called a tool outside its allowlist (should be zero) | Treat as a bug or a prompt-injection attempt. Fields: agent, tool, hashed session. Roll the agent back or disable it. |
 | `delegation_timeout_spike` | 5 or more model timeouts in an hour | The model provider is slow. Check provider status, then disable the failing specialist if it persists. |
 | `rollout_state_unreadable` | A worker cannot read the shared rollout state | Patients get the unavailable message with the clinic phone and a handoff. Check Postgres and the `agent_rollout` table. Nothing is served from an old copy. |
@@ -105,3 +105,8 @@ disposable cache. Restore Redis and no data needs repair.
 
 Alert `urgent_classifier_outage`. Messages are screened by keywords only and the emergency card
 always shows. Restore the classifier and check `assistant_urgent_turns_anonymous` for the period.
+
+One alert per server process is expected for a single outage. Every alert carries an `outage_id`
+(the outage's start time in milliseconds, set by the first process to fail and held in Redis).
+Alerts with the same `outage_id` belong to one outage. An id starting `local:` came from a process
+that could not reach Redis; treat it as that process's own outage.

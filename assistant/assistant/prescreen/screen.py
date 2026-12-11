@@ -24,7 +24,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from threading import Lock, Thread
+from threading import Thread
 from typing import Literal
 
 from ..clock import Clock
@@ -33,6 +33,7 @@ from .classifier import UrgencyClassifier
 from .guidance import BranchContact, emergency_card, unscreened_reminder
 from .keywords import is_clear_booking, keyword_hit
 from .outage import Alerts, OutageLog
+from .storage import FallbackStorage, InMemoryStorage, PrescreenStorage
 
 Stage = Literal["keyword", "classifier"]
 Card = Literal["full", "reminder"]
@@ -111,6 +112,7 @@ class PreScreen:
         alerts: Alerts | None = None,
         hash_session: Callable[[str], str] = default_hash_session,
         timer: Callable[[], float] = time.perf_counter,
+        storage: PrescreenStorage | None = None,
     ):
         self._classifier = classifier
         self._clock = clock
@@ -118,12 +120,22 @@ class PreScreen:
         self._config = config
         self._hash_session = hash_session
         self._timer = timer
-        self._breaker = CircuitBreaker(
-            clock, failure_threshold=config.breaker_failures, open_seconds=config.breaker_open_s
+        # Shared state (breaker, who saw the full card, the outage record) lives in ``storage``.
+        # A storage failure falls back to this process's memory and never reaches the patient.
+        self._storage: PrescreenStorage = (
+            storage
+            if isinstance(storage, FallbackStorage)
+            else FallbackStorage(storage)
+            if storage is not None
+            else InMemoryStorage()
         )
-        self.outages = OutageLog(alerts)
-        self._unscreened_sessions: set[str] = set()
-        self._lock = Lock()
+        self._breaker = CircuitBreaker(
+            clock,
+            failure_threshold=config.breaker_failures,
+            open_seconds=config.breaker_open_s,
+            storage=self._storage,
+        )
+        self.outages = OutageLog(alerts, self._storage)
 
     def screen(
         self, text: str, *, session_id: str, branch_id: str | None = None
@@ -185,16 +197,15 @@ class PreScreen:
         classifier_latency_s: float | None = None,
     ) -> PrescreenResult:
         """Fail safe: guidance shown, routing continues, the message flagged in the outage log."""
-        with self._lock:
-            first = session_id not in self._unscreened_sessions
-            self._unscreened_sessions.add(session_id)
+        session_hash = self._hash_session(session_id)
+        first = self._storage.first_unscreened(session_hash)
         card: Card = "full" if first else "reminder"
         notice = (
             emergency_card(self._branches, branch_id)
             if first
             else unscreened_reminder(self._branches, branch_id)
         )
-        self.outages.unscreened(self._hash_session(session_id), self._clock.now(), card)
+        self.outages.unscreened(session_hash, self._clock.now(), card)
         return finish(
             urgent=False, stage=None, rule=None, unscreened=True, card=card, notice=notice,
             classifier_called=classifier_called, classifier_latency_s=classifier_latency_s,

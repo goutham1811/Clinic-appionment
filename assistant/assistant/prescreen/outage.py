@@ -5,8 +5,9 @@ that went out unscreened during it is flagged in the record so ops can list the 
 after recovery. The record is content-free: a hashed session id, a time and which card was shown.
 Never the message text.
 
-Storage is in memory here; the monitoring slice persists and charts it. ``summary`` is the shape
-the dashboard reads.
+The record kept here is this process's own view. The shared view goes through ``storage``
+(issue #118): the backend counts the messages and stores the outage row in PostgreSQL, and keeps
+the capped list of affected hashed sessions in Redis. ``summary`` is the shape the dashboard reads.
 """
 
 from __future__ import annotations
@@ -17,20 +18,22 @@ from datetime import datetime
 from threading import Lock
 from typing import Protocol
 
+from .storage import InMemoryStorage, PrescreenStorage
+
 log = logging.getLogger("assistant.prescreen")
 
 OUTAGE_ALERT = "urgent_classifier_outage"
 
 
 class Alerts(Protocol):
-    def raise_alert(self, name: str) -> None: ...
+    def raise_alert(self, name: str, outage_id: str | None = None) -> None: ...
 
 
 class LogAlerts:
     """Default: a warning in the log. The name carries no patient data."""
 
-    def raise_alert(self, name: str) -> None:
-        log.warning("alert raised: %s", name)
+    def raise_alert(self, name: str, outage_id: str | None = None) -> None:
+        log.warning("alert raised: %s outage_id=%s", name, outage_id)
 
 
 class RecordingAlerts:
@@ -38,9 +41,11 @@ class RecordingAlerts:
 
     def __init__(self) -> None:
         self.names: list[str] = []
+        self.outage_ids: list[str | None] = []
 
-    def raise_alert(self, name: str) -> None:
+    def raise_alert(self, name: str, outage_id: str | None = None) -> None:
         self.names.append(name)
+        self.outage_ids.append(outage_id)
 
 
 @dataclass(frozen=True)
@@ -62,8 +67,11 @@ class Outage:
 
 
 class OutageLog:
-    def __init__(self, alerts: Alerts | None = None) -> None:
+    def __init__(
+        self, alerts: Alerts | None = None, storage: PrescreenStorage | None = None
+    ) -> None:
         self._alerts = alerts or LogAlerts()
+        self._storage = storage or InMemoryStorage()
         self._lock = Lock()
         self.outages: list[Outage] = []
 
@@ -74,20 +82,22 @@ class OutageLog:
     def failure(self, now: datetime) -> None:
         """A classifier call failed. The first failure of a streak opens an outage and alerts."""
         with self._lock:
-            if self._current is not None:
-                return
-            self.outages.append(Outage(started_at=now))
-        self._alerts.raise_alert(OUTAGE_ALERT)
+            if self._current is None:
+                self.outages.append(Outage(started_at=now))
+        if self._storage.open_outage(now):
+            self._alerts.raise_alert(OUTAGE_ALERT, self._storage.outage_id(now))
 
     def recovered(self, now: datetime) -> None:
         with self._lock:
             if self._current is not None:
                 self._current.ended_at = now
+        self._storage.close_outage(now)
 
     def unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         with self._lock:
             if self._current is not None:
                 self._current.unscreened.append(UnscreenedMessage(session_hash, now, card))
+        self._storage.add_unscreened(session_hash, now, card)
 
     def summary(self, now: datetime) -> dict[str, object]:
         """Outage count and total duration in seconds, an open outage counted up to ``now``."""

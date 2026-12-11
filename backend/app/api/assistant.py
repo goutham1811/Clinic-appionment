@@ -175,7 +175,13 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
 
     session = _session_for(request)
     monitor = state.monitor
-    prescreen = PreScreen(classifier, state.clock, _branch_contacts(state.engine), alerts=monitor)
+    prescreen = PreScreen(
+        classifier,
+        state.clock,
+        _branch_contacts(state.engine),
+        alerts=monitor,
+        storage=state.prescreen_storage,
+    )
     backend = state.assistant_backend
     backend.set_turn_branch(session, body.branch_id)
     holder: dict[str, Any] = {}

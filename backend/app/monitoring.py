@@ -86,7 +86,11 @@ class Monitor:
             if not ok:
                 raise ValueError(f"alert field {key!r} must be a number or a short code")
         # The cooldown is per code and per named subject (role, agent); counts change every time.
-        key = code + "".join(f"|{k}={v}" for k, v in sorted(fields.items()) if isinstance(v, str))
+        key = code + "".join(
+            f"|{k}={v}"
+            for k, v in sorted(fields.items())
+            if isinstance(v, str) and k != "outage_id"
+        )
         now = self._now()
         last = self._last.get(key)
         if last is not None and (now - last).total_seconds() < self.thresholds.cooldown_s:
@@ -97,9 +101,9 @@ class Monitor:
         log.error("ALERT %s %s", code, " ".join(f"{k}={v}" for k, v in sorted(fields.items())))
         return True
 
-    def raise_alert(self, name: str) -> None:
+    def raise_alert(self, name: str, outage_id: str | None = None) -> None:
         """The pre-screen's alert sink (``prescreen.outage.Alerts``)."""
-        self.alert(name)
+        self.alert(name, **({} if outage_id is None else {"outage_id": outage_id}))
 
     def _on_metric(self, name: str) -> None:
         t, m = self.thresholds, self.metrics
