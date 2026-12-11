@@ -30,6 +30,7 @@ from app.bookings import REMINDER_LEAD, _find_open_slot, _lock_account
 from app.changes import _drop_reminders
 from app.consent import consents_to_sms
 from app.notifications.sms import SmsProvider
+from app.notifications.templates import render
 from app.timeutil import to_branch_time
 from app.waitlist import FreedTime, offer_freed_time
 
@@ -556,8 +557,7 @@ def cancel_appointment(
         appointment.account_id,
         appointment_id,
         "staff_cancelled",
-        f"Your appointment with {appointment.doctor_name} on {label} was cancelled by the clinic. "
-        "Please contact the clinic or use the chat to book another time.",
+        render("staff_cancelled", doctor=appointment.doctor_name, when=label),
         now,
     )
     offer_freed_time(
@@ -649,7 +649,7 @@ def move_appointment(
         appointment.account_id,
         appointment_id,
         "staff_moved",
-        f"The clinic moved your appointment. It is now with {new_doctor} on {label}.",
+        render("staff_moved", doctor=new_doctor, when=label),
         now,
     )
     still_taken = (

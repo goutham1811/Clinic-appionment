@@ -21,6 +21,7 @@ from app.config import Settings
 from app.metrics import Metrics
 from app.notifications.email import EmailProvider
 from app.notifications.sms import SmsProvider
+from app.notifications.templates import render
 
 log = logging.getLogger(__name__)
 
@@ -149,8 +150,7 @@ class OtpService:
         try:
             self._sms.send(
                 phone,
-                f"Your clinic verification code is {code}. "
-                f"It expires in {s.otp_ttl_minutes} minutes.",
+                render("login_otp", code=code, minutes=s.otp_ttl_minutes),
             )
         except Exception as exc:  # a code nobody received must not count
             with self._engine.begin() as conn:

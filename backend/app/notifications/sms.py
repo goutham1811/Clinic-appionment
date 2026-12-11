@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+import httpx
+
 from app.clock import Clock, SystemClock
 from app.config import Settings
 
@@ -41,7 +43,13 @@ class FakeSmsProvider:
         self.sent.clear()
 
 
-def get_sms_provider(settings: Settings, clock: Clock | None = None) -> SmsProvider:
+def get_sms_provider(
+    settings: Settings, clock: Clock | None = None, http_client: httpx.Client | None = None
+) -> SmsProvider:
     if settings.sms_provider == "fake":
         return FakeSmsProvider(clock)
+    if settings.sms_provider == "msg91":
+        from app.notifications.msg91 import Msg91SmsProvider
+
+        return Msg91SmsProvider(settings, http_client)
     raise ValueError(f"unknown SMS provider: {settings.sms_provider!r}")

@@ -16,6 +16,7 @@ from sqlalchemy import Connection, Engine, text
 from app.availability import _label as full_date_label
 from app.consent import consents_to_sms
 from app.notifications.sms import SmsProvider
+from app.notifications.templates import render
 from app.timeutil import to_branch_time
 
 log = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ def send_confirmation(engine: Engine, sms: SmsProvider, appointment_id: int, now
             return False
         if not _has_phone(row):  # a walk-in profile may have no number: nothing to send to
             return False
-        body = f"Your appointment with {row.doctor_name} is confirmed for {_when(row)}."
+        body = render("booking_confirmation", doctor=row.doctor_name, when=_when(row))
         account_id = conn.execute(
             text("SELECT account_id FROM appointments WHERE id = :ap"), {"ap": appointment_id}
         ).scalar_one()
@@ -116,7 +117,7 @@ def _send_one(engine: Engine, sms: SmsProvider, notification_id: int, account_id
         if not _has_phone(row):  # no number will appear by retrying
             _close(conn, notification_id, "skipped", None)
             return False
-        body = f"Reminder: your appointment with {row.doctor_name} is on {_when(row)}."
+        body = render("reminder_24h", doctor=row.doctor_name, when=_when(row))
         if not _try_send(sms, row.phone, body):
             return False  # stays scheduled; the next run retries
         _close(conn, notification_id, "sent", now)
