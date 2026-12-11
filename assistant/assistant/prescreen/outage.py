@@ -26,14 +26,14 @@ OUTAGE_ALERT = "urgent_classifier_outage"
 
 
 class Alerts(Protocol):
-    def raise_alert(self, name: str) -> None: ...
+    def raise_alert(self, name: str, outage_id: str | None = None) -> None: ...
 
 
 class LogAlerts:
     """Default: a warning in the log. The name carries no patient data."""
 
-    def raise_alert(self, name: str) -> None:
-        log.warning("alert raised: %s", name)
+    def raise_alert(self, name: str, outage_id: str | None = None) -> None:
+        log.warning("alert raised: %s outage_id=%s", name, outage_id)
 
 
 class RecordingAlerts:
@@ -41,9 +41,11 @@ class RecordingAlerts:
 
     def __init__(self) -> None:
         self.names: list[str] = []
+        self.outage_ids: list[str | None] = []
 
-    def raise_alert(self, name: str) -> None:
+    def raise_alert(self, name: str, outage_id: str | None = None) -> None:
         self.names.append(name)
+        self.outage_ids.append(outage_id)
 
 
 @dataclass(frozen=True)
@@ -83,7 +85,7 @@ class OutageLog:
             if self._current is None:
                 self.outages.append(Outage(started_at=now))
         if self._storage.open_outage(now):
-            self._alerts.raise_alert(OUTAGE_ALERT)
+            self._alerts.raise_alert(OUTAGE_ALERT, self._storage.outage_id(now))
 
     def recovered(self, now: datetime) -> None:
         with self._lock:

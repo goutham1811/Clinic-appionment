@@ -47,6 +47,8 @@ P = "prescreen:"
 BREAKER_KEY, PROBE_KEY = P + "breaker", P + "probe"
 SEEN_KEY = P + "seen"
 OUTAGE_SESSIONS_KEY = P + "outage:sessions"
+OUTAGE_ID_KEY = P + "outage:id"
+OUTAGE_ID_TTL_S = 3600  # a label for alerts only; it gates nothing
 
 
 def make_prescreen_redis(settings: Settings) -> Redis:
@@ -133,6 +135,16 @@ class RedisPrescreenState:
     # --- classifier outage: the affected sessions only; whether an outage is open lives in PostgreSQL
     def clear_outage_sessions(self) -> None:
         self._r.delete(OUTAGE_SESSIONS_KEY)
+
+    def outage_id(self, now: datetime) -> str:
+        """The label the first process to ask set; every other process reads the same one."""
+        pipe = self._r.pipeline(transaction=False)
+        pipe.set(OUTAGE_ID_KEY, str(int(now.timestamp() * 1000)), nx=True, ex=OUTAGE_ID_TTL_S)
+        pipe.get(OUTAGE_ID_KEY)
+        return pipe.execute()[1]
+
+    def clear_outage_id(self) -> None:
+        self._r.delete(OUTAGE_ID_KEY)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self._add_capped(OUTAGE_SESSIONS_KEY, session_hash, only_new=False)
@@ -298,6 +310,11 @@ class SharedPrescreenStorage:
         self._dirty = False
         self._next_close_at = self._monotonic() + self._retry_after_s
         self._outages.close(now)  # PostgreSQL closes whatever row is open, whoever opened it
+        self._outages.then(lambda: self._redis_outage(self._redis.clear_outage_id))
+
+    def outage_id(self, now: datetime) -> str:
+        label = self._redis.outage_id(now)
+        return label if label is not None else str(int(now.timestamp() * 1000))
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self._outages.add_unscreened(now)

@@ -368,3 +368,34 @@ def test_affected_sessions_stay_readable_after_recovery_and_are_cleared_at_the_n
     storage.flush()
     [second_outage] = storage.affected_sessions()
     assert second_outage != first_outage
+
+
+def test_alerts_from_two_processes_in_one_outage_share_an_id_and_a_new_outage_gets_another(
+    settings, db, redis_client
+):
+    alerts = [RecordingAlerts() for _ in range(3)]
+    a, b, c, d = (shared(settings, db) for _ in range(4))
+    screen_a, _ = screen_on(a, [FAIL], alerts[0], FakeClock(NOW))
+    screen_c, _ = screen_on(c, [FAIL], alerts[1], FakeClock(NOW + timedelta(seconds=2)))
+    screen_a.screen(NOT_BOOKING, session_id="s1")
+    screen_c.screen(NOT_BOOKING, session_id="s2")
+    screen_b, _ = screen_on(b, [False], RecordingAlerts())
+    screen_b.screen(NOT_BOOKING, session_id="s3")  # recovery
+    for storage in (a, b, c):
+        storage.flush()
+    screen_d, _ = screen_on(d, [FAIL], alerts[2], FakeClock(NOW + timedelta(minutes=10)))
+    screen_d.screen(NOT_BOOKING, session_id="s4")
+    [first], [second], [third] = (x.outage_ids for x in alerts)
+    assert first == second and not first.startswith("local:")
+    assert third != first and not third.startswith("local:")
+
+
+def test_redis_down_gives_a_local_marked_alert_id_and_the_message_still_flows(
+    settings, db, redis_client
+):
+    alerts = RecordingAlerts()
+    storage = storage_at(settings, db, closed_port())
+    screen, _ = screen_on(storage, [FAIL], alerts)
+    screen.screen(NOT_BOOKING, session_id="s1")
+    assert alerts.names == ["urgent_classifier_outage"]
+    assert alerts.outage_ids[0].startswith("local:")

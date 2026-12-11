@@ -201,6 +201,7 @@ def test_a_hung_storage_is_skipped_and_the_breaker_and_alert_span_per_request_pr
     assert calls_after_first_window == 1  # one timeout, then skipped for the window
     assert len(classifier.texts) == 3  # local breaker reached its threshold
     assert alerts.names == ["urgent_classifier_outage"]  # not re-fired per request
+    assert [i.startswith("local:") for i in alerts.outage_ids] == [True]  # Redis was out
 
 
 def test_healthy_messages_do_not_write_to_storage():

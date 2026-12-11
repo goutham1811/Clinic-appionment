@@ -62,6 +62,10 @@ class PrescreenStorage(Protocol):
 
     def close_outage(self, now: datetime) -> None: ...
 
+    def outage_id(self, now: datetime) -> str:
+        """A content-free label shared by every process in one outage. ``local:`` marks one that is not."""
+        ...
+
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None: ...
 
     def affected_sessions(self) -> list[str]: ...
@@ -81,6 +85,7 @@ class InMemoryStorage:
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._affected: OrderedDict[str, None] = OrderedDict()
         self._outage_open = False
+        self._outage_label: str | None = None
 
     def breaker_state(self) -> BreakerState:
         with self._lock:
@@ -112,11 +117,19 @@ class InMemoryStorage:
         with self._lock:
             opened = not self._outage_open
             self._outage_open = True
+            if opened:
+                self._outage_label = None
             return opened
 
     def close_outage(self, now: datetime) -> None:
         with self._lock:
             self._outage_open = False
+
+    def outage_id(self, now: datetime) -> str:
+        with self._lock:
+            if self._outage_label is None:
+                self._outage_label = f"local:{int(now.timestamp() * 1000)}"
+            return self._outage_label
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         with self._lock:
@@ -194,6 +207,10 @@ class FallbackStorage:
     def close_outage(self, now: datetime) -> None:
         self.local.close_outage(now)
         self._always("close_outage", now)
+
+    def outage_id(self, now: datetime) -> str:
+        ok, label = self._try("outage_id", now)
+        return label if ok else self.local.outage_id(now)
 
     def add_unscreened(self, session_hash: str, now: datetime, card: str) -> None:
         self.local.add_unscreened(session_hash, now, card)
