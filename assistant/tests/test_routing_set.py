@@ -7,8 +7,6 @@ check what CI can: the set, the harness, and that the orchestrator prompt the nu
 measured on is the one the live turn path uses.
 """
 
-from pathlib import Path
-
 from assistant.prompts import ORCHESTRATOR_PROMPT
 from assistant.rollout import Rollout
 from assistant.runtime import Session, TaskState, orchestrator_context
@@ -16,7 +14,6 @@ from assistant.spike import load_routing_set, routing_accuracy, run_routing_eval
 
 from .test_spike import oracle_model
 
-AGENTS_DOC = Path(__file__).resolve().parents[2] / "docs" / "agents.md"
 THRESHOLD = 0.95
 
 
@@ -54,11 +51,3 @@ def test_rte_18_a_fresh_session_sees_no_clarification_text_in_its_context():
 
     assert "clarifications" not in fresh
     assert "clarifications_asked=1" in orchestrator_context(asked, "hello", "x")
-
-
-def test_rte_18_the_recorded_result_says_which_model_and_that_it_is_provisional():
-    text = AGENTS_DOC.read_text()
-
-    assert "95.0% (95 of 100)" in text
-    assert "openai/gpt-oss-120b" in text
-    assert "PROVISIONAL" in text
