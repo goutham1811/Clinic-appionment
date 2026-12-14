@@ -510,7 +510,7 @@ A trigger (section 8.6) fires in the orchestrator or any specialist, then `creat
 Log in with email, password and TOTP; view day or week calendar for their branch; block time off and edit working hours (refused while confirmed appointments exist in the window, with a list of conflicts to move or cancel first); create or edit bookings by hand, including walk-ins (an unverified patient profile keyed on phone, verified at creation with a read-back code or kept staff-only without a phone, merged on the patient's first OTP login); change a patient's phone number only after an in-person check; work the handoff inbox, seeing only the ticket summary plus the last 10 messages, with every view audited.
 
 ### 9.8 Admin
-Log in with MFA. Admin is a configuration role with no patient-level data. Manage branches (a new branch is added in the portal with name, address, phone, staffed hours, staff, doctors and shifts, and the assistant offers it once it is activated, with no code change), services, prices (including per-doctor overrides), doctors, shifts, policy values and users, and view aggregate reports (counts and rates, never patient identity) by branch and overall: bookings, utilization, cancellation and no-show rates, handoff volume and reasons, and assistant containment rate (the share of verified-session conversations that reach a goal, meaning a confirmed booking, reschedule or cancellation or a completed FAQ answer, without opening a handoff; urgent and patient-requested handoffs and anonymous FAQ sessions are reported as separate lines). Patient-level access is a break-glass action by the named privacy officer with a logged reason.
+Log in with MFA. Admin is a configuration role with no patient-level data. Manage branches (a new branch is added in the portal with name, address, phone, staffed hours, staff, doctors and shifts, and the assistant offers it once it is activated, with no code change), services, prices (including per-doctor overrides), doctors, shifts, policy values and users, and view aggregate reports (counts and rates, never patient identity) by branch and overall: bookings, utilization, cancellation and no-show rates, handoff volume and reasons, and assistant containment rate (the share of verified-session conversations that reach a goal, meaning a confirmed booking, reschedule or cancellation or a completed FAQ answer, without opening a handoff; urgent and patient-requested handoffs and anonymous FAQ answers are reported as separate lines). Patient-level access is a break-glass action by the named privacy officer with a logged reason.
 
 ### 9.9 Reminders and no-shows
 Scheduled SMS reminders (24 hours before at launch; a 2-hour reminder later), sent only with consent. Staff mark no-shows; counts feed admin reports.
@@ -910,7 +910,7 @@ Each entry lists the decision and the sections it changed.
 | 34 | Admin is a configuration role with aggregate reports only; break-glass patient access by a named privacy officer with a logged reason | 3, 9.8, 12 |
 | 35 | Deletion request: immediate deletion of chats and memory, anonymization of identifiers, minimal appointment rows kept until retention ends, legal sign-off | 12 |
 | 36 | One branch per staff account in v1 | 3 |
-| 37 | Containment rate defined as verified-session conversations reaching a goal without a handoff; urgent, patient-requested and anonymous FAQ reported separately | 9.8 |
+| 37 | Containment rate defined as verified-session conversations reaching a goal without a handoff; urgent, patient-requested and anonymous FAQ answers reported separately | 9.8 |
 | 38 | Off-hours handoff message names the desk's next opening time; ticket queues for that shift; no further promise | 8.6 |
 | 39 | Staff lockout: 15 minutes after 5 consecutive failed logins; counter resets on success; same generic error as any failure; admin can unlock a staff account, audited (extended by D47) | 12 |
 | 40 | Per-IP OTP cap of 10 requests per hour (configurable), on top of 3 per phone per hour | 8.5 (gate 12), 12 |
@@ -1173,7 +1173,7 @@ The gaps found while writing the first version are resolved by decisions D39 to 
 |---|---|---|---|---|
 | REP-01 | P1 | Verified conversations: some reach a confirmed booking, reschedule, cancellation or completed FAQ answer without a handoff; others open a handoff | Containment rate = goal-reaching conversations without a handoff, divided by verified-session conversations | 9.8, D37 |
 | REP-02 | P1 | Urgent handoffs and patient-requested handoffs | Reported as separate lines; not counted against containment | 9.8, D37 |
-| REP-03 | P1 | Anonymous FAQ sessions | Reported as a separate line; not in the verified containment rate | 9.8, D37 |
+| REP-03 | P1 | Anonymous FAQ answers | Reported as a separate line; not in the verified containment rate | 9.8, D37 |
 | REP-04 | P1 | Reports for one branch and for all branches | Bookings, utilization, cancellation and no-show rates, handoff volume and reasons are correct per branch and overall | 9.8 |
 | REP-05 | P0 | Inspect every report payload | Counts and rates only; no patient identity | 9.8, D34 |
 
