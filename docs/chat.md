@@ -21,7 +21,7 @@ The patient chat is a second page of the front-end app: `frontend/chat.html`, co
 | `text` | `delta` | the assistant's reply (one event per turn today) |
 | `chips` | `items` | quick-reply buttons that send their text. Offered times become chips |
 | `ui` | `component` | `appointment` card (`kind` `hold`, `id` the hold id as a string, `doctor_name`, `label`, `profile_label`, `patient_name`, `actions`) |
-| `ui` | `component` | `handoff_offer` (`branch_id`, `reason_code` `agent_error`), sent with the unavailable message (the branch phone, never model wording) when the orchestrator or a specialist the turn needs is disabled, or the rollout state cannot be read |
+| `ui` | `component` | `handoff_offer` (`branch_id`, `reason_code` `agent_error`), sent with the unavailable message (the branch phone, never model wording) when the orchestrator or a specialist the turn needs is disabled, or the rollout state cannot be read; also `reason_code` `patient_request` for a signed-in patient whose non-English message no specialist acted on (the reply carries the branch phone; anonymous visitors get the phone only) |
 | `anon_session` | `token` | anonymous only, when the server issues a new session id; the page keeps it and sends it back in the `X-Anonymous-Session` header. Not shown |
 | `otp_required` | none | the verification step; after it, the same message is sent again with the new session |
 | `done` | none | end of the turn |
