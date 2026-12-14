@@ -220,6 +220,8 @@ def _open_handoff(conn: Connection, account_id: int, *, lock: bool = False) -> A
     ).one_or_none()
 
 
+# A repeat create_handoff call returns the open ticket before the branch is resolved, so a bad
+# branch_id on a repeat call is ignored: a ticket never moves branch (#76).
 def create_handoff(
     engine: Engine,
     account_id: int,
@@ -786,6 +788,9 @@ def staff_view_ticket(
 
     This is the only way staff reach a conversation. There is no search and no paging, and the
     view is audited in the same transaction as the read, with a count and no text (D33).
+
+    Staff may view a closed ticket of their own branch (decided by the captain, #76); every
+    view is audited.
     """
     with engine.begin() as conn:
         handoff = conn.execute(

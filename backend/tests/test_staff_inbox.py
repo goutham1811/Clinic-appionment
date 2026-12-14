@@ -363,6 +363,20 @@ def test_the_inbox_leaves_out_closed_tickets(seeded_db, client, sms, clock, sett
     assert client.get("/staff/handoffs", headers=staff).json()["handoffs"] == []
 
 
+def test_staff_can_view_a_closed_ticket_of_their_own_branch(
+    seeded_db, client, sms, clock, settings
+):
+    # Decided by the captain (#76): closed tickets of the own branch stay viewable, and audited.
+    patient = sign_in(client, sms)
+    branch_id = branches(seeded_db)[0].id
+    handoff_id = create(client, patient, branch_id).json()["handoff"]["id"]
+    client.post("/handoffs/current/never-mind", headers=patient.headers)
+    staff = staff_for(seeded_db, settings, client, clock, branch_id)
+
+    assert view(client, staff, handoff_id).status_code == 200
+    assert len(audit_rows(seeded_db, "handoff.staff_view")) == 1
+
+
 def test_the_inbox_puts_urgent_first_then_the_oldest(seeded_db, client, sms, clock, settings):
     branch_id = branches(seeded_db)[0].id
     first, _ = open_ticket(client, seeded_db, sms, n=1)

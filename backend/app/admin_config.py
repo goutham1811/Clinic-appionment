@@ -57,6 +57,22 @@ class AdminError(Exception):
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+MAX_SERVICE_MINUTES = 1440  # a service's duration plus buffer must fit in one day
+
+
+def _inactive_service(service_id: int) -> AdminError:
+    return AdminError(409, "service_inactive", f"Service {service_id} is not active.")
+
+
+def _check_service_length(duration_min: int, buffer_min: int) -> None:
+    if duration_min + buffer_min > MAX_SERVICE_MINUTES:
+        raise AdminError(
+            422,
+            "invalid_service",
+            f"Duration and buffer together cannot exceed {MAX_SERVICE_MINUTES} minutes.",
+        )
+
+
 def _not_found(what: str, key: object) -> AdminError:
     return AdminError(404, "not_found", f"No such {what}: {key}.")
 
@@ -369,6 +385,7 @@ def list_services(conn: Connection) -> list[dict[str, Any]]:
 
 
 def create_service(conn: Connection, actor: int, now: datetime, data: dict[str, Any]) -> dict:
+    _check_service_length(data["duration_min"], data["buffer_min"])
     if not conn.execute(
         text("SELECT 1 FROM specialties WHERE id = :id"), {"id": data["specialty_id"]}
     ).scalar():
@@ -395,6 +412,10 @@ def update_service(
     conn: Connection, actor: int, now: datetime, service_id: int, changes: dict[str, Any]
 ) -> dict:
     current = _service(conn, service_id, lock=True)
+    _check_service_length(
+        changes.get("duration_min", current["duration_min"]),
+        changes.get("buffer_min", current["buffer_min"]),
+    )
     old_price = Decimal(current["price"])
     columns = (*SERVICE_FIELDS, "prep_instructions", "active")
     shown = {k: (money(v) if k == "price" else v) for k, v in changes.items() if k in columns}
@@ -439,7 +460,8 @@ def set_doctor_service(
         text("SELECT 1 FROM doctors WHERE id = :id FOR UPDATE"), {"id": doctor_id}
     ).scalar():
         raise _not_found("doctor", doctor_id)
-    _service(conn, service_id)  # 404 for an unknown service
+    if not _service(conn, service_id)["active"]:  # 404 for an unknown service
+        raise _inactive_service(service_id)
     row = conn.execute(
         text("SELECT price_override FROM doctor_services WHERE doctor_id = :d AND service_id = :s"),
         {"d": doctor_id, "s": service_id},
@@ -519,7 +541,8 @@ def create_doctor(conn: Connection, actor: int, now: datetime, data: dict[str, A
     if shift is None:
         raise _not_found("shift", data["shift_id"])
     for service_id in data["service_ids"]:
-        _service(conn, service_id)
+        if not _service(conn, service_id)["active"]:
+            raise _inactive_service(service_id)
     doctor_id = conn.execute(
         text(
             "INSERT INTO doctors (branch_id, specialty_id, shift_id, display_name, bio) "

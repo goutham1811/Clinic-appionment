@@ -57,6 +57,13 @@ def transaction(request: Request) -> Iterator[Connection]:
         ) from None
 
 
+@contextmanager
+def read_only(request: Request) -> Iterator[Connection]:
+    """A plain connection for a route that changes nothing: no write transaction is opened."""
+    with request.app.state.engine.connect() as conn:
+        yield conn
+
+
 def _now(request: Request):
     return request.app.state.clock.now()
 
@@ -249,7 +256,7 @@ class UserCreate(Body):
 
 @router.get("/branches")
 def list_branches(_admin: Admin, request: Request) -> dict:
-    with transaction(request) as conn:
+    with read_only(request) as conn:
         return {"branches": config.list_branches(conn)}
 
 
@@ -287,7 +294,7 @@ def deactivate_branch(branch_id: int, admin: Admin, request: Request) -> dict:
 
 @router.get("/shifts")
 def list_shifts(_admin: Admin, request: Request) -> dict:
-    with transaction(request) as conn:
+    with read_only(request) as conn:
         return {"shifts": config.list_shifts(conn)}
 
 
@@ -319,7 +326,7 @@ def update_shift(shift_id: int, body: ShiftUpdate, admin: Admin, request: Reques
 
 @router.get("/services")
 def list_services(_admin: Admin, request: Request) -> dict:
-    with transaction(request) as conn:
+    with read_only(request) as conn:
         return {"services": config.list_services(conn)}
 
 
@@ -353,7 +360,7 @@ def set_doctor_service(
 def list_doctors(
     _admin: Admin, request: Request, branch_id: Annotated[int | None, Query()] = None
 ) -> dict:
-    with transaction(request) as conn:
+    with read_only(request) as conn:
         return {"doctors": config.list_doctors(conn, branch_id)}
 
 
@@ -374,7 +381,7 @@ def update_doctor(doctor_id: int, body: DoctorUpdate, admin: Admin, request: Req
 
 @router.get("/policies")
 def list_policies(_admin: Admin, request: Request) -> dict:
-    with transaction(request) as conn:
+    with read_only(request) as conn:
         return {"policies": config.list_policies(conn)}
 
 
@@ -390,7 +397,7 @@ def put_policy(key: str, body: PolicyChange, admin: Admin, request: Request) -> 
 
 @router.get("/users")
 def list_users(_admin: Admin, request: Request) -> dict:
-    with transaction(request) as conn:
+    with read_only(request) as conn:
         return {"users": config.list_users(conn, _now(request))}
 
 
