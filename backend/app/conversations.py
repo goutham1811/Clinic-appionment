@@ -2,7 +2,8 @@
 
 One row per patient session. A turn can add a goal (a completed FAQ answer) or a handoff kind;
 the confirm endpoints add the booking, reschedule or cancellation goal. The first goal and the
-first handoff kind stick. Rows hold no identity and no message text.
+first handoff kind stick; ``faq_answers`` adds up every completed FAQ answer. Rows hold no
+identity and no message text.
 """
 
 import logging
@@ -42,6 +43,7 @@ def record(
     now: datetime,
     goal: str | None = None,
     handoff_kind: str | None = None,
+    faq_answers: int = 0,
 ) -> None:
     """Upsert the session's row. Never raises: a report gap must not fail a patient's request."""
     try:
@@ -49,12 +51,14 @@ def record(
             conn.execute(
                 text(
                     "INSERT INTO conversation_outcomes "
-                    "(session_hash, branch_id, started_at, verified, goal, handoff_kind) "
-                    "VALUES (:h, :b, :t, :v, :g, :k) "
+                    "(session_hash, branch_id, started_at, verified, goal, handoff_kind, "
+                    "faq_answers) "
+                    "VALUES (:h, :b, :t, :v, :g, :k, :f) "
                     "ON CONFLICT (session_hash) DO UPDATE SET "
                     "goal = COALESCE(conversation_outcomes.goal, EXCLUDED.goal), "
                     "handoff_kind = COALESCE(conversation_outcomes.handoff_kind, "
-                    "EXCLUDED.handoff_kind)"
+                    "EXCLUDED.handoff_kind), "
+                    "faq_answers = conversation_outcomes.faq_answers + EXCLUDED.faq_answers"
                 ),
                 {
                     "h": session_hash,
@@ -63,6 +67,7 @@ def record(
                     "v": verified,
                     "g": goal,
                     "k": handoff_kind,
+                    "f": faq_answers,
                 },
             )
     except Exception as exc:

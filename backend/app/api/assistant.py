@@ -339,7 +339,8 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
         authenticated=session.authenticated,
     )
     goal, handoff_kind = conversations.turn_outcome(turn, urgent=result.urgent)
-    # Anonymous sessions are counted only when they got an FAQ answer (anonymous FAQ line).
+    # Anonymous sessions are counted only when they got an FAQ answer; each answer adds one to the
+    # session's faq_answers, so a visitor reusing one session token is still counted per answer.
     if session.authenticated or goal == "faq":
         conversations.record(
             state.engine,
@@ -349,6 +350,7 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
             now=state.clock.now(),
             goal=goal,
             handoff_kind=handoff_kind,
+            faq_answers=1 if goal == "faq" else 0,
         )
     # Metadata only: never the message, a name or a phone.
     log.info(

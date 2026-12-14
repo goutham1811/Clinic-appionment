@@ -7,7 +7,9 @@ A conversation is one patient session (D37): a returning patient on a later day 
 The row says only which branch, whether the session was verified, the goal it reached (a
 confirmed booking, reschedule or cancellation, or a completed FAQ answer) and the kind of handoff
 it opened. ``session_hash`` is the same short hash ``agent_runs`` uses, so one session upserts one
-row. No name, phone, account, profile or message text is stored.
+row. ``faq_answers`` counts the FAQ answers given in the session, so an anonymous visitor who
+keeps one session token and asks three questions is counted three times (the anonymous FAQ line
+counts answers). No name, phone, account, profile or message text is stored.
 """
 
 from alembic import op
@@ -28,7 +30,8 @@ def upgrade() -> None:
             started_at timestamptz NOT NULL,
             verified boolean NOT NULL,
             goal text CHECK (goal IN ('booking', 'reschedule', 'cancellation', 'faq')),
-            handoff_kind text CHECK (handoff_kind IN ('urgent', 'patient_requested', 'other'))
+            handoff_kind text CHECK (handoff_kind IN ('urgent', 'patient_requested', 'other')),
+            faq_answers integer NOT NULL DEFAULT 0 CHECK (faq_answers >= 0)
         );
         CREATE INDEX conversation_outcomes_started_idx
             ON conversation_outcomes (branch_id, started_at)

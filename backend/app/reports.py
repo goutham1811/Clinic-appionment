@@ -13,8 +13,8 @@ own midnight. Definitions:
   an urgent or patient-requested handoff, the share that reached a goal (a confirmed booking,
   reschedule or cancellation, or a completed FAQ answer) without opening any handoff. Urgent and
   patient-requested handoffs are reported on their own lines, as is anonymous FAQ, which is a
-  count of anonymous FAQ answers, not sessions: each anonymous turn gets a fresh random session
-  id, so one visitor asking three questions counts three.
+  count of anonymous FAQ answers, not sessions: one visitor asking three questions counts three,
+  whether or not they keep the same anonymous session token between messages.
 - All rates are None when the denominator is zero.
 """
 
@@ -117,8 +117,8 @@ def _branch_raw(conn, branch_id: int, tz: str, start: date, end: date) -> dict:
     ).one()
     anonymous = conn.execute(
         text(
-            "SELECT count(*) FROM conversation_outcomes WHERE branch_id = :b AND NOT verified "
-            "AND goal = 'faq' AND started_at >= :lo AND started_at < :hi"
+            "SELECT coalesce(sum(faq_answers), 0) FROM conversation_outcomes "
+            "WHERE branch_id = :b AND NOT verified AND started_at >= :lo AND started_at < :hi"
         ),
         p,
     ).scalar_one()
@@ -138,7 +138,7 @@ def _branch_raw(conn, branch_id: int, tz: str, start: date, end: date) -> dict:
             "urgent_handoffs": verified.urgent,
             "patient_requested_handoffs": verified.requested,
         },
-        # answers, not sessions: anonymous turns carry a fresh random session id per request
+        # answers, not sessions: each answer adds one to its session's faq_answers
         "anonymous_faq": {"answers": anonymous},
     }
 

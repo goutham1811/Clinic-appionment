@@ -69,14 +69,24 @@ def admin(client, db, settings, clock):
     return bearer(login(client, clock, make_staff(db, settings, role="admin")))
 
 
-def convo(conn, n, branch, *, verified=True, goal=None, handoff=None):
+def convo(conn, n, branch, *, verified=True, goal=None, handoff=None, answers=None):
+    if answers is None:
+        answers = 1 if goal == "faq" else 0
     conn.execute(
         text(
             "INSERT INTO conversation_outcomes "
-            "(session_hash, branch_id, started_at, verified, goal, handoff_kind) "
-            "VALUES (:h, :b, :t, :v, :g, :k)"
+            "(session_hash, branch_id, started_at, verified, goal, handoff_kind, faq_answers) "
+            "VALUES (:h, :b, :t, :v, :g, :k, :f)"
         ),
-        {"h": f"s{n:011d}", "b": branch, "t": DAY, "v": verified, "g": goal, "k": handoff},
+        {
+            "h": f"s{n:011d}",
+            "b": branch,
+            "t": DAY,
+            "v": verified,
+            "g": goal,
+            "k": handoff,
+            "f": answers,
+        },
     )
 
 
@@ -122,9 +132,9 @@ def test_rep03_anonymous_faq_answers_are_a_separate_line(client, db, world, admi
     with db.begin() as conn:
         convo(conn, 1, world.a, goal="booking")
         convo(conn, 2, world.a, goal="faq", verified=False)
-        convo(conn, 3, world.a, goal="faq", verified=False)
+        convo(conn, 3, world.a, goal="faq", verified=False, answers=3)
     body = report(client, admin)["overall"]
-    assert body["anonymous_faq"]["answers"] == 2
+    assert body["anonymous_faq"]["answers"] == 4  # one session with three answers, one with one
     assert body["containment"]["verified_conversations"] == 1
     assert body["containment"]["rate"] == 1.0
 
