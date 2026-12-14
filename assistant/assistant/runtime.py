@@ -404,14 +404,14 @@ ANONYMOUS_UNCLEAR_REPLY = (
     "number so I can pass this to the team."
 )
 INTERNAL_ID = re.compile(
-    r"\s*\(?\b(?:svc|doc|slot|hold|appt|wait|branch|profile|req|account)-[A-Za-z0-9-]*\w\)?"
+    r"\s*\(?\b(?:svc|doc|slot|hold|appt|wait|branch|profile|req|account)-(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]*\w\)?"
 )
 
 
 def _scrub_ids(text: str, returned_ids: set[str]) -> str:
     """Gate 15: internal ids and tokens are for tools, never for the patient's eyes."""
     for value in sorted(returned_ids, key=len, reverse=True):
-        text = text.replace(value, "")
+        text = re.sub(rf"(?<![\w-]){re.escape(value)}(?![\w-])", "", text)
     text = INTERNAL_ID.sub("", text)
     return re.sub(r"[ \t]{2,}", " ", text).strip()
 

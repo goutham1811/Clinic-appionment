@@ -477,3 +477,15 @@ def test_the_appointment_card_shows_doctor_date_and_time_only():
 
 def test_a_session_without_a_user_still_builds():
     assert Session(session_id="s", authenticated=False).task_state.clarifications == 0
+
+
+def test_scrub_removes_internal_ids_but_not_ordinary_hyphenated_words():
+    from assistant.runtime import _scrub_ids
+
+    text = "You are wait-listed for a profile-based, branch-wise check, ref slot-12 and hold-3."
+    assert _scrub_ids(text, set()) == (
+        "You are wait-listed for a profile-based, branch-wise check, ref and."
+    )
+    assert _scrub_ids("Use abc123 now, not abc1234 or xabc123x.", {"abc123"}) == (
+        "Use now, not abc1234 or xabc123x."
+    )
