@@ -76,6 +76,9 @@ class Rig:
 
     def __exit__(self, *exc):
         self._client.__exit__(*exc)
+        # Healthy turns queue an outage close on a background thread; let it land before the
+        # fixture truncates the tables, or its UPDATE deadlocks with the TRUNCATE.
+        self.app.state.prescreen_storage._primary.flush()
 
     def patient(self, phone: str = PHONE, *, child: bool = False) -> SimpleNamespace:
         with self.db.begin() as conn:

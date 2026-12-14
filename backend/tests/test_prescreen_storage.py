@@ -233,6 +233,7 @@ def test_urg_21_redis_down_the_message_is_screened_and_the_full_card_shows_every
     urgent = screen_on(storage, [True])[0].screen(NOT_BOOKING, session_id="s2")
     assert urgent.urgent is True  # screening itself is untouched
     assert screen_on(storage, [])[0].screen("I have chest pain", session_id="s3").stage == "keyword"
+    storage.flush()  # no background write may still run when the database is reset
 
 
 @pytest.mark.parametrize("kind", ["down", "slow"])
@@ -248,6 +249,7 @@ def test_redis_down_or_slow_costs_at_most_one_timeout_not_one_per_message(
     assert cards == ["full"] * 8
     # the first call(s) pay up to the fixed timeout; the failure window then skips Redis
     assert elapsed < REDIS_TIMEOUT_S * 12 + 1.0
+    storage.flush()
 
 
 def test_a_redis_call_to_a_hung_server_raises_within_the_fixed_timeout(settings, blackhole):
@@ -344,11 +346,75 @@ def test_one_worker_opens_another_recovers_and_a_new_outage_alerts_and_inserts_a
     screen_a, _ = screen_on(a, [FAIL, FAIL], alerts_a)
     screen_b, _ = screen_on(b, [False], alerts_b)
     screen_a.screen(NOT_BOOKING, session_id="s1")
+    a.flush()  # the first outage has landed before B recovers
     screen_b.screen(NOT_BOOKING, session_id="s2")  # B recovers; A never saw a success
+    b.flush()  # and the close has landed before A's next outage
     screen_a.screen(NOT_BOOKING, session_id="s1")  # a new outage seen by A
     a.flush()
-    b.flush()
     assert [(r[2] is not None) for r in rows(db)] == [True, False]
+
+
+# ---------------- a late or out-of-order open or close loses no record and leaves none open
+
+T0 = NOW
+T1 = NOW + timedelta(seconds=10)
+T2 = NOW + timedelta(seconds=20)
+
+
+def writer_pair(db):
+    return PgOutageWriter(db), PgOutageWriter(db)
+
+
+def test_a_close_that_lands_before_its_open_leaves_the_outage_closed(db):
+    a, b = writer_pair(db)
+    b.close(T1)  # worker B's recovery reaches Postgres first
+    b.flush()
+    a.open(T0)  # worker A's earlier open arrives late
+    a.flush()
+    assert [(r[1], r[2]) for r in rows(db)] == [(T0, T1)]
+
+
+def test_a_late_open_is_not_doubled_when_its_outage_was_already_recorded_and_closed(db):
+    a, b = writer_pair(db)
+    a.open(T0)
+    a.flush()
+    b.close(T1)
+    b.flush()
+    b.open(T0 + timedelta(seconds=1))  # another worker's late open of the same outage
+    b.flush()
+    assert [(r[1], r[2]) for r in rows(db)] == [(T0, T1)]
+
+
+def test_a_second_open_that_lands_before_the_earlier_close_still_records_its_outage(db):
+    a, b = writer_pair(db)
+    a.open(T0)
+    a.flush()
+    a.open(T2)  # the new outage's open arrives while the old row still looks open
+    a.flush()
+    b.close(T1)  # the earlier close, late
+    b.flush()
+    got = [(r[1], r[2]) for r in rows(db)]
+    assert got == [(T0, T1), (T2, None)]
+
+
+def test_a_close_does_not_end_an_outage_that_started_after_it(db):
+    a, b = writer_pair(db)
+    a.open(T2)
+    a.flush()
+    b.close(T1)
+    b.flush()
+    assert [(r[1], r[2]) for r in rows(db)] == [(T2, None)]
+
+
+def test_a_skipped_open_of_the_same_outage_does_not_create_a_row_on_close(db):
+    a, b = writer_pair(db)
+    a.open(T0)
+    a.flush()
+    b.open(T0 + timedelta(seconds=1))
+    b.flush()
+    a.close(T1)
+    a.flush()
+    assert [(r[1], r[2]) for r in rows(db)] == [(T0, T1)]
 
 
 def test_affected_sessions_stay_readable_after_recovery_and_are_cleared_at_the_next_outage(
@@ -397,3 +463,15 @@ def test_redis_down_gives_a_local_marked_alert_id_and_the_message_still_flows(
     screen.screen(NOT_BOOKING, session_id="s1")
     assert alerts.names == ["urgent_classifier_outage"]
     assert alerts.outage_ids[0].startswith("local:")
+    storage.flush()  # no background write may still run when the database is reset
+
+
+def test_an_earlier_open_behind_a_later_outages_open_row_is_recorded_closed(db):
+    a, b = writer_pair(db)
+    b.open(T2)
+    b.flush()
+    a.open(T0)
+    a.flush()
+    a.close(T1)
+    a.flush()
+    assert [(r[1], r[2]) for r in rows(db)] == [(T2, None), (T0, T1)]
