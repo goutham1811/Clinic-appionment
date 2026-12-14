@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import bookings, changes, waitlist
+from app import bookings, changes, conversations, waitlist
 from app.api.bookings import Patient, PendingActionOut, _hold_errors, _out, _refuse
 from app.auth.sessions import utc_iso
 
@@ -126,6 +126,13 @@ def confirm_change(pending_id: int, request: Request, patient: Patient) -> Chang
             pending_action_id=pending.id,
         )
     assert result.appointment_id is not None
+    conversations.record_goal(
+        state.engine,
+        patient.session_id,
+        pending.branch_id,
+        "cancellation" if pending.type == "cancel" else "reschedule",
+        state.clock.now(),
+    )
     return ChangeConfirmOut(
         status="confirmed",
         type=pending.type,

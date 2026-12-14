@@ -7,7 +7,7 @@ builds the small clinic it needs (one branch, one doctor, one 30-minute service)
 
 import json
 import logging
-from datetime import date, time
+from datetime import date, time, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -28,6 +28,7 @@ from tests.factories import (
     make_shift,
     make_specialty,
 )
+from tests.staff_helpers import bearer, login, make_staff
 
 TODAY = date(2026, 3, 2)
 CHILD_NAME = "Zaphod Beeblebrox"
@@ -452,6 +453,72 @@ def test_an_open_handoff_sends_the_message_to_staff_and_runs_no_agent(rig_for, c
     assert len(rig.model.requests) == before  # the AI stays out of the thread
     assert event_types(events)[-1] == "done"
     assert count(db, "SELECT count(*) FROM handoff_messages WHERE sender = 'patient'") >= 1
+
+
+# ------------------------------------------------------- conversation outcomes (issue #52)
+
+
+def _outcomes(db):
+    with db.connect() as conn:
+        return conn.execute(
+            text("SELECT verified, goal, handoff_kind FROM conversation_outcomes")
+        ).all()
+
+
+def test_a_confirmed_booking_is_recorded_as_a_goal_for_the_session(rig_for, clinic, db):
+    rig = rig_for(booking_script(clinic))
+    patient = rig.patient()
+    [card] = cards(rig.events("book me", patient.headers))
+    assert [tuple(r) for r in _outcomes(db)] == [(True, None, None)]  # the turn alone: no goal yet
+
+    assert rig.post(f"/holds/{card['id']}/confirm", patient.headers).status_code == 200
+    assert [tuple(r) for r in _outcomes(db)] == [(True, "booking", None)]
+
+
+def test_a_handoff_turn_is_recorded_with_its_kind(rig_for, clinic, db):
+    rig = rig_for(
+        [
+            calls(("create_handoff", {"reason_code": "complaint", "summary": "A complaint."})),
+            say("I have passed this to the branch team."),
+        ]
+    )
+    rig.events("I want to complain", rig.patient().headers)
+    assert [tuple(r) for r in _outcomes(db)] == [(True, None, "other")]
+
+
+def test_an_anonymous_turn_without_an_faq_answer_leaves_no_outcome_row(rig_for, clinic, db):
+    rig = rig_for([say("Hello! How can I help?")])
+    rig.events("hi")
+    assert _outcomes(db) == []
+
+
+def test_three_anonymous_faq_answers_in_one_session_are_reported_as_three(
+    rig_for, clinic, db, settings
+):
+    faq = {"agent": "faq", "intent": "ask_hours"}
+    script = []
+    for _ in range(3):
+        script += [
+            calls(("delegate", faq)),
+            calls(("submit_result", {"status": "done", "facts": ["Open 24 hours."]})),
+            say("We are open 24 hours."),
+        ]
+    rig = rig_for(script)
+    visitor = Anon(rig)
+    for question in ("when are you open", "are you open at night", "and on Sunday"):
+        assert event_types(visitor.say(question))[-1] == "done"
+    assert visitor.token  # the same session token was sent back each time
+    with db.connect() as conn:
+        rows = conn.execute(text("SELECT faq_answers FROM conversation_outcomes")).all()
+    assert [tuple(r) for r in rows] == [(3,)]  # still one row per session
+
+    admin = bearer(login(rig._client, rig.clock, make_staff(db, settings, role="admin")))
+    today = rig.clock.now().date()
+    response = rig.get(
+        f"/admin/reports?start={today - timedelta(days=1)}&end={today + timedelta(days=2)}", admin
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["overall"]["anonymous_faq"]["answers"] == 3
 
 
 # ------------------------------------------------------------------ privacy of logs and audit

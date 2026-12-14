@@ -6,7 +6,7 @@ The admin role is a configuration role: nothing here returns patient data.
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import time
+from datetime import date, time
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from app import admin_config as config
 from app.auth.staff import MIN_PASSWORD_LENGTH
 from app.auth.staff_deps import StaffSession, require_roles
+from app.reports import build_report
 from app.staffed_hours import WEEKDAYS
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -444,3 +445,18 @@ def monitoring(request: Request, staff: Admin) -> dict[str, Any]:
     data = state.monitor.snapshot()
     data["agents"] = _agent_state(state.rollout)
     return data
+
+
+@router.get("/reports")
+def reports(
+    request: Request,
+    staff: Admin,
+    start: Annotated[date, Query()],
+    end: Annotated[date, Query()],
+    branch_id: Annotated[int | None, Query()] = None,
+) -> dict[str, Any]:
+    """Aggregate reports per branch and overall for branch-local dates [start, end) (plan 9.8).
+    Counts and rates only: no patient, profile or message data is in the response."""
+    if end <= start or (end - start).days > 366:
+        raise HTTPException(422, "The period must run from one date up to a later date.")
+    return build_report(request.app.state.engine, start, end, branch_id)
