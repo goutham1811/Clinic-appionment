@@ -64,6 +64,9 @@ def local_client(clinic, redis_client):
     app = create_app(settings=local_settings(), clock=clock, sms=FakeSmsProvider(clock))
     with TestClient(app) as client:
         yield client, app, clinic
+    # Healthy turns queue an outage close on a background thread; let it land before the
+    # fixture truncates the tables, or its UPDATE deadlocks with the TRUNCATE.
+    app.state.prescreen_storage._primary.flush()
 
 
 @pytest.mark.parametrize("environment", ["test", "staging", "production"])
