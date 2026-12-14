@@ -260,7 +260,12 @@ class StaffAuthService:
                         login = self._open_session(conn, user, step, now)
                         audit(f"user:{user.id}", user.id, "success")
                     else:
-                        reason = "bad_password" if not password_ok else "bad_code"
+                        if password_ok:
+                            reason = "bad_code"
+                        elif step is None:
+                            reason = "bad_password_and_code"
+                        else:
+                            reason = "bad_password"
                         audit(f"user:{user.id}", user.id, "failed", reason)
                         alert_to = self._record_failure(conn, user, now)
         if login is None:

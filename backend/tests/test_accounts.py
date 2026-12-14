@@ -335,6 +335,35 @@ def test_a_phone_without_any_code_is_refused(client, db, desk):
     assert count(db, "SELECT count(*) FROM patient_accounts") == 0
 
 
+def test_a_code_sent_without_a_phone_is_refused(client, db, desk):
+    response = create_walk_in(client, desk, read_back_code="123456")
+
+    assert response.status_code == 422
+    assert count(db, "SELECT count(*) FROM patient_accounts") == 0
+
+
+@pytest.mark.parametrize("code", ["12345", "1234567", "12345a", "", "   "])
+def test_a_read_back_code_must_be_six_digits(client, sms, db, desk, code):
+    request_read_back(client, desk, sms)
+
+    response = create_walk_in(client, desk, phone=WALK_IN_PHONE, read_back_code=code)
+
+    assert response.status_code == 422
+    # Refused as malformed input, before the read-back is looked up, so no attempt is spent.
+    assert isinstance(response.json()["detail"], list)
+    assert count(db, "SELECT count(*) FROM phone_read_backs WHERE attempts > 0") == 0
+    assert count(db, "SELECT count(*) FROM patient_accounts") == 0
+
+
+def test_a_read_back_code_is_stripped_before_it_is_checked(client, sms, db, desk):
+    code = request_read_back(client, desk, sms)
+
+    response = create_walk_in(client, desk, phone=WALK_IN_PHONE, read_back_code=f" {code} ")
+
+    assert response.status_code == 201
+    assert response.json()["phone_verified"] is True
+
+
 def test_a_code_works_once_and_only_for_the_staff_member_who_asked(
     client, clock, sms, db, settings, desk
 ):

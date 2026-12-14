@@ -21,7 +21,8 @@ Plan sections 6, 9.7 and 12 (D3, D10, D15, D23, D30). Rules live in `backend/app
 ## Front desk (role `staff`; admins are refused)
 
 - Walk-in: `POST /staff/walk-ins/read-back` texts a code to the number; the person reads it out
-  and staff send it with `POST /staff/walk-ins`. A code belongs to the staff member who asked, works
+  and staff send it with `POST /staff/walk-ins`. The code is six digits and needs a phone; anything
+  else is a `422`. A code belongs to the staff member who asked, works
   once, expires after the OTP lifetime, and locks after the OTP attempt limit. Without a phone the
   profile is staff-only: no phone, not verified. A wrong code creates nothing. A minor is never a
   walk-in; they are added as a dependent under a guardian's verified account.
