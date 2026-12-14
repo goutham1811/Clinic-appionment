@@ -454,6 +454,43 @@ def test_an_open_handoff_sends_the_message_to_staff_and_runs_no_agent(rig_for, c
     assert count(db, "SELECT count(*) FROM handoff_messages WHERE sender = 'patient'") >= 1
 
 
+# ------------------------------------------------------- conversation outcomes (issue #52)
+
+
+def _outcomes(db):
+    with db.connect() as conn:
+        return conn.execute(
+            text("SELECT verified, goal, handoff_kind FROM conversation_outcomes")
+        ).all()
+
+
+def test_a_confirmed_booking_is_recorded_as_a_goal_for_the_session(rig_for, clinic, db):
+    rig = rig_for(booking_script(clinic))
+    patient = rig.patient()
+    [card] = cards(rig.events("book me", patient.headers))
+    assert [tuple(r) for r in _outcomes(db)] == [(True, None, None)]  # the turn alone: no goal yet
+
+    assert rig.post(f"/holds/{card['id']}/confirm", patient.headers).status_code == 200
+    assert [tuple(r) for r in _outcomes(db)] == [(True, "booking", None)]
+
+
+def test_a_handoff_turn_is_recorded_with_its_kind(rig_for, clinic, db):
+    rig = rig_for(
+        [
+            calls(("create_handoff", {"reason_code": "complaint", "summary": "A complaint."})),
+            say("I have passed this to the branch team."),
+        ]
+    )
+    rig.events("I want to complain", rig.patient().headers)
+    assert [tuple(r) for r in _outcomes(db)] == [(True, None, "other")]
+
+
+def test_an_anonymous_turn_without_an_faq_answer_leaves_no_outcome_row(rig_for, clinic, db):
+    rig = rig_for([say("Hello! How can I help?")])
+    rig.events("hi")
+    assert _outcomes(db) == []
+
+
 # ------------------------------------------------------------------ privacy of logs and audit
 
 

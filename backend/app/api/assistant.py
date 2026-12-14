@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
+from app import conversations
 from app.audit import write_audit
 from app.auth.deps import _bearer_token
 from app.auth.sessions import SessionExpired, Unauthenticated, resolve_session
@@ -260,6 +261,18 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
         urgent=result.urgent,
         authenticated=session.authenticated,
     )
+    goal, handoff_kind = conversations.turn_outcome(turn, urgent=result.urgent)
+    # Anonymous sessions are counted only when they got an FAQ answer (anonymous FAQ line).
+    if session.authenticated or goal == "faq":
+        conversations.record(
+            state.engine,
+            session_hash=session_hash(session.session_id),
+            branch_id=body.branch_id,
+            verified=session.authenticated,
+            now=state.clock.now(),
+            goal=goal,
+            handoff_kind=handoff_kind,
+        )
     # Metadata only: never the message, a name or a phone.
     log.info(
         "assistant_turn route=%s urgent=%s authenticated=%s",
