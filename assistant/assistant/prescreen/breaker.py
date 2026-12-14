@@ -32,14 +32,14 @@ class CircuitBreaker:
         self._open_seconds = open_seconds
         self._open_for = timedelta(seconds=open_seconds)
         self._storage = storage or InMemoryStorage()
-        self._seen = BreakerState()
-        # Whether this thread's current call is the probe. A call that was already running when
-        # the breaker opened must not close or reopen it while the probe is out.
+        # What this thread's current call saw at allow() time, and whether it is the probe. A call
+        # that was already running when the breaker opened must not change it afterwards.
         self._local = threading.local()
 
     def allow(self) -> bool:
         """May the classifier be called now? Claims the probe when the open period is over."""
-        state = self._seen = self._storage.breaker_state()
+        state = self._storage.breaker_state()
+        self._local.seen = state
         self._local.probe = False
         if state.opened_at is None:
             return True
@@ -48,22 +48,27 @@ class CircuitBreaker:
         self._local.probe = self._storage.claim_probe(self._open_seconds)
         return self._local.probe
 
-    def _stale(self) -> bool:
-        """A probe is out and this call is not it: its outcome is old news."""
+    def _stale(self, current: BreakerState) -> bool:
+        """The breaker opened or went probing since this call began: its outcome is old news."""
         probe = getattr(self._local, "probe", False)
+        seen = getattr(self._local, "seen", None)
         self._local.probe = False
-        return self._storage.breaker_state().probing and not probe
+        self._local.seen = None
+        if probe:
+            return False
+        return current.probing or (seen is not None and current.opened_at != seen.opened_at)
 
     def record_success(self) -> None:
-        if self._stale():
+        state = self._storage.breaker_state()
+        if self._stale(state):
             return
-        if self._seen != BreakerState():
+        if state != BreakerState():
             self._storage.save_breaker_state(BreakerState())
 
     def record_failure(self) -> None:
-        if self._stale():
-            return
         state = self._storage.breaker_state()
+        if self._stale(state):
+            return
         failures = state.failures + 1
         if state.probing or failures >= self._threshold:
             self._storage.save_breaker_state(BreakerState(failures, self._clock.now(), False))

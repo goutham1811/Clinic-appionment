@@ -122,3 +122,23 @@ def test_a_model_cannot_name_the_patient_in_a_tool_call():
 
     assert last_tool_result(model.requests[2]) == {"error": "invalid_arguments"}
     assert result.pending_action is None
+
+
+def test_get_availability_refuses_an_unknown_or_mismatched_doctor():
+    import pytest
+
+    from assistant.stub_backend import BackendError
+
+    _, backend, session = make_world()
+    wrong = (
+        "doctor-nope",
+        "",
+        backend._doctor_id("branch-2", "cardiology"),  # another branch's cardiologist
+        backend._doctor_id("branch-1", "dentistry"),  # the same branch, the wrong specialty
+    )
+    for doctor_id in wrong:
+        with pytest.raises(BackendError) as refused:
+            backend.get_availability(session, **AVAILABILITY, doctor_id=doctor_id)
+        assert refused.value.code == "unknown_doctor"
+    own = backend._doctor_id("branch-1", "cardiology")
+    assert backend.get_availability(session, **AVAILABILITY, doctor_id=own)["slots"]
