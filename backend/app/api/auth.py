@@ -34,7 +34,7 @@ class OtpRequestBody(BaseModel):
 class OtpVerifyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     phone: str
-    code: Annotated[str, ...]
+    code: str
 
     _phone = field_validator("phone")(normalise_phone)
 

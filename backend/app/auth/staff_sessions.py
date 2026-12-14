@@ -51,7 +51,9 @@ def resolve_staff_session(engine: Engine, token: str, now: datetime) -> StaffSes
         if row.locked_until is not None and row.locked_until > now:
             raise Unauthenticated
         expired = now - row.last_seen_at >= IDLE_TIMEOUT
-        if not expired:
+        if expired:
+            conn.execute(text("DELETE FROM staff_sessions WHERE id = :id"), {"id": row.id})
+        else:
             conn.execute(
                 text("UPDATE staff_sessions SET last_seen_at = :now WHERE id = :id"),
                 {"now": now, "id": row.id},

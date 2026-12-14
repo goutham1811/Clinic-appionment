@@ -4,11 +4,12 @@ Front desk only: admins hold no patient-level access (plan section 3), so ``admi
 The acting staff member comes from the session, never from the request.
 """
 
+import re
 from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.api.auth import normalise_phone
 from app.auth.otp import SmsFailed
@@ -40,7 +41,7 @@ class WalkInBody(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=100)]
     date_of_birth: date
     phone: str | None = None
-    read_back_code: Annotated[str, Field(max_length=16)] | None = None
+    read_back_code: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -54,6 +55,22 @@ class WalkInBody(BaseModel):
     @classmethod
     def phone_is_valid(cls, value: str | None) -> str | None:
         return None if value is None else normalise_phone(value)
+
+    @field_validator("read_back_code")
+    @classmethod
+    def code_is_six_digits(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not re.fullmatch(r"\d{6}", value):
+            raise ValueError("the code is six digits")
+        return value
+
+    @model_validator(mode="after")
+    def code_needs_a_phone(self) -> "WalkInBody":
+        if self.read_back_code is not None and self.phone is None:
+            raise ValueError("a code can only be sent with a phone number")
+        return self
 
     @field_validator("date_of_birth")
     @classmethod

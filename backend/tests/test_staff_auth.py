@@ -114,6 +114,15 @@ def test_auth13_a_staff_session_expires_after_30_idle_minutes(client, db, settin
     assert client.get("/staff/auth/session", headers=bearer(session)).status_code == 401
 
 
+def test_an_idle_expired_staff_session_row_is_deleted(client, db, settings, clock):
+    user = make_staff(db, settings)
+    session = login(client, clock, user)
+    clock.advance(minutes=31)
+    assert client.get("/staff/auth/session", headers=bearer(session)).status_code == 401
+    with db.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM staff_sessions")).scalar_one() == 0
+
+
 def test_a_staff_session_reports_who_is_signed_in(client, db, settings, clock):
     user = make_staff(db, settings, role="admin")
     session = login(client, clock, user)
@@ -154,6 +163,16 @@ def test_auth14_every_login_attempt_is_audited(client, db, settings, clock):
     assert rows[0].entity == "user" and rows[0].entity_id == str(user.id)
     assert rows[2].entity_id is None  # an unknown email names no account
     assert all(row.at == clock.now() for row in rows)
+
+
+def test_the_audit_reason_names_what_was_wrong(client, db, settings, clock):
+    user = make_staff(db, settings)
+    attempt_login(client, clock, user, password=WRONG_PASSWORD)
+    attempt_login(client, clock, user, code=wrong_code(user, clock))
+    attempt_login(client, clock, user, password=WRONG_PASSWORD, code=wrong_code(user, clock))
+
+    reasons = [row.after["reason"] for row in audit_rows(db, "staff.login")]
+    assert reasons == ["bad_password", "bad_code", "bad_password_and_code"]
 
 
 def test_the_audit_log_holds_no_secrets_or_addresses(client, db, settings, clock):
