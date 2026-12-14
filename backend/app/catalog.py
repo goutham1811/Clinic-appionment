@@ -73,6 +73,7 @@ def resolve_price(conn: Connection, service_id: int, doctor_id: int | None = Non
             "SELECT COALESCE(ds.price_override, s.price) FROM services s "
             "JOIN doctor_services ds ON ds.service_id = s.id AND ds.doctor_id = :d "
             "JOIN doctors d ON d.id = ds.doctor_id AND d.active "
+            "JOIN branches b ON b.id = d.branch_id AND b.active "
             "WHERE s.id = :s AND s.active"
         )
     price = conn.execute(text(sql), {"s": service_id, "d": doctor_id}).scalar_one_or_none()

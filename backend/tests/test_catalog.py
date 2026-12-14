@@ -8,7 +8,7 @@ from datetime import time
 import pytest
 from sqlalchemy import text
 
-from app.catalog import resolve_price
+from app.catalog import NotFoundError, resolve_price
 from tests.factories import make_branch, make_doctor, make_service, make_shift, make_specialty
 
 
@@ -51,6 +51,17 @@ def clinic(db):
         "special": special,
         "elsewhere": elsewhere,
     }
+
+
+def test_116_a_doctor_price_is_not_resolved_for_an_inactive_branch(clinic, db):
+    with db.begin() as conn:
+        conn.execute(
+            text("UPDATE branches SET active = false WHERE id = :b"), {"b": clinic["branch"]}
+        )
+    with db.connect() as conn:
+        with pytest.raises(NotFoundError):
+            resolve_price(conn, clinic["skin"], clinic["special"])
+        assert str(resolve_price(conn, clinic["skin"])) == "700.00"  # no doctor: service price
 
 
 def test_avl_16_a_per_doctor_override_is_the_price_for_that_doctor(client, clinic, db):
