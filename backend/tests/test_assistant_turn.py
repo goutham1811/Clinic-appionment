@@ -114,9 +114,9 @@ def rig_for(settings, db, redis_client, clock, sms, clinic):
     """Build a rig with a model script and classifier script."""
     rigs: list[Rig] = []
 
-    def build(script=(), classifier=()):
+    def build(script=(), classifier=(), **overrides):
         rig = Rig(
-            settings,
+            settings.model_copy(update=overrides) if overrides else settings,
             db,
             clock,
             sms,
@@ -586,3 +586,168 @@ def test_116_a_staged_cancellation_shows_its_card_again_when_a_booking_is_blocke
     assert card["kind"] == "cancel"
     assert card["id"] == str(staged.id)
     assert card["doctor_name"]
+
+
+# ------------------------------------------------------------------ anonymous caps (#49)
+
+ANON_HEADER = "X-Anonymous-Session"
+BRANCH_PHONE = "+91 00000 00009"
+
+
+class Anon:
+    """One anonymous visitor: keeps the server-issued session token between messages."""
+
+    def __init__(self, rig, token: str | None = None):
+        self.rig, self.token = rig, token
+
+    def say(self, message: str) -> list[dict]:
+        headers = {ANON_HEADER: self.token} if self.token else {}
+        events = self.rig.events(message, headers)
+        for event in events:
+            if event["type"] == "anon_session":
+                self.token = event["token"]
+        return events
+
+
+def assert_capped_reply(events):
+    reply = text_of(events)
+    assert BRANCH_PHONE in reply
+    assert "112" in reply and "108" in reply
+    assert event_types(events)[-1] == "done"
+
+
+def test_anonymous_cap_defaults_are_the_plan_values(settings):
+    assert settings.anonymous_messages_per_session == 20  # D41
+    assert settings.anonymous_messages_per_ip_per_hour == 100  # D49
+    assert settings.anonymous_daily_message_budget == 1000  # D49, placeholder
+
+
+def test_auth_19_the_21st_anonymous_message_gets_the_branch_phone_and_an_otp_offer(rig_for):
+    rig = rig_for([say("ok")] * 20)
+    visitor = Anon(rig)
+    for _ in range(20):
+        assert "otp_required" not in event_types(visitor.say("What are your visiting hours?"))
+    asked = len(rig.classifier.texts)
+    events = visitor.say("And on Sunday?")
+    assert_capped_reply(events)
+    assert "otp_required" in event_types(events)
+    assert len(rig.model.requests) == 20  # no orchestrator or FAQ call for the 21st
+    assert len(rig.classifier.texts) == asked  # and no classifier call
+
+
+def test_auth_19_a_session_without_a_valid_token_is_given_a_new_one(rig_for):
+    rig = rig_for([say("ok")] * 2)
+    visitor = Anon(rig, token="not-a-real-token")
+    visitor.say("Hello there")
+    assert visitor.token and visitor.token != "not-a-real-token"
+
+
+def test_auth_31_new_sessions_from_one_ip_share_the_hourly_ceiling(rig_for, clock):
+    rig = rig_for([say("ok")] * 100)
+    for _ in range(100):  # each message a fresh session: the per-session cap never trips
+        assert "Too many requests" not in text_of(Anon(rig).say("What are your visiting hours?"))
+    events = Anon(rig).say("What are your visiting hours?")
+    reply = text_of(events)
+    assert "Too many requests from this network" in reply
+    assert_capped_reply(events)
+    assert len(rig.model.requests) == 100
+    clock.advance(minutes=61)  # a new hour
+    rig.model._script.append(say("ok"))
+    assert "Too many requests" not in text_of(Anon(rig).say("What are your visiting hours?"))
+
+
+def test_auth_32_the_daily_budget_degrades_to_the_branch_number(rig_for, clinic):
+    rig = rig_for([say("ok")] * 6, anonymous_daily_message_budget=5)
+    for _ in range(5):
+        Anon(rig).say("What are your visiting hours?")
+    events = Anon(rig).say("What are your visiting hours?")  # the 6th of the day
+    assert_capped_reply(events)
+    assert len(rig.model.requests) == 5
+    # Verified sessions are unaffected.
+    patient = rig.patient()
+    assert "112" not in text_of(rig.events("What are your visiting hours?", patient.headers))
+    assert len(rig.model.requests) == 6
+    # Urgent keyword screening is unaffected.
+    urgent = rig.events("I have chest pain")
+    assert "emergency" in event_types(urgent)
+
+
+def test_auth_32_the_daily_budget_resets_the_next_day(rig_for, clock):
+    rig = rig_for([say("ok")] * 3, anonymous_daily_message_budget=2)
+    for _ in range(2):
+        Anon(rig).say("What are your visiting hours?")
+    assert BRANCH_PHONE in text_of(Anon(rig).say("What are your visiting hours?"))
+    clock.advance(hours=25)
+    assert BRANCH_PHONE not in text_of(Anon(rig).say("What are your visiting hours?"))
+
+
+def test_auth_33_an_urgent_keyword_over_the_cap_shows_the_full_card_and_is_not_counted(rig_for):
+    rig = rig_for([say("ok")] * 21, anonymous_messages_per_session=3)
+    visitor = Anon(rig)
+    for _ in range(3):
+        visitor.say("What are your visiting hours?")
+    urgent = visitor.say("I have chest pain")  # message 4, over the cap
+    assert "emergency" in event_types(urgent)
+    assert "112" in json.dumps(urgent)
+    assert len(rig.model.requests) == 3  # no orchestrator call for it
+    assert "otp_required" not in event_types(urgent)  # urgent card never offers OTP (D45)
+    for _ in range(3):  # urgent messages did not use up the cap, and neither do they raise it
+        assert "otp_required" in event_types(visitor.say("What are your visiting hours?"))
+
+
+def test_auth_33_urgent_messages_do_not_count_toward_the_cap(rig_for):
+    rig = rig_for([say("ok")] * 3, anonymous_messages_per_session=2)
+    visitor = Anon(rig)
+    for _ in range(5):
+        visitor.say("I have chest pain")
+    for _ in range(2):
+        assert BRANCH_PHONE not in text_of(visitor.say("What are your visiting hours?"))
+    assert BRANCH_PHONE in text_of(visitor.say("What are your visiting hours?"))
+
+
+def test_auth_34_over_the_cap_the_classifier_is_not_called_and_112_is_still_shown(rig_for):
+    rig = rig_for([say("ok")] * 2, classifier=[False] * 5, anonymous_messages_per_session=2)
+    visitor = Anon(rig)
+    visitor.say("What are your visiting hours?")
+    visitor.say("What are your visiting hours?")
+    before = len(rig.classifier.texts)
+    events = visitor.say("he looks very pale and sweaty and confused")  # stage 2 only
+    assert_capped_reply(events)
+    assert len(rig.classifier.texts) == before
+    assert len(rig.model.requests) == 2
+
+
+def test_verified_sessions_are_never_counted_against_the_anonymous_caps(rig_for):
+    rig = rig_for([say("ok")] * 6, anonymous_messages_per_session=1)
+    patient = rig.patient()
+    for _ in range(5):
+        assert "otp_required" not in event_types(rig.events("hello", patient.headers))
+
+
+def test_anonymous_caps_log_no_message_text(rig_for, caplog):
+    rig = rig_for([say("ok")], anonymous_messages_per_session=1)
+    visitor = Anon(rig)
+    visitor.say("What are your visiting hours?")
+    with caplog.at_level(logging.DEBUG):
+        visitor.say("secret-marker-text over the cap")
+    assert "secret-marker-text" not in caplog.text
+
+
+def test_rte_08_an_anonymous_booking_request_asks_for_otp_and_does_not_delegate(rig_for, db):
+    brief = {"agent": "booking", "intent": "book_appointment", "entities": {}}
+    rig = rig_for([calls(("delegate", brief)), say("Please verify your phone number first.")])
+    events = Anon(rig).say("book me a dentist tomorrow")
+    assert "otp_required" in event_types(events)
+    assert cards(events) == []
+    assert count(db, "SELECT count(*) FROM pending_actions") == 0
+    assert len(rig.model.requests) == 2  # orchestrator and its reply; no specialist ran
+
+
+def test_e2e_14_after_faq_questions_a_booking_request_asks_for_otp(rig_for):
+    brief = {"agent": "booking", "intent": "book_appointment", "entities": {}}
+    rig = rig_for(
+        [say("We are open 24 hours."), calls(("delegate", brief)), say("Please verify first.")]
+    )
+    visitor = Anon(rig)
+    assert "otp_required" not in event_types(visitor.say("Are you open at night?"))
+    assert "otp_required" in event_types(visitor.say("book me a dentist tomorrow"))

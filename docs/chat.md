@@ -22,6 +22,7 @@ The patient chat is a second page of the front-end app: `frontend/chat.html`, co
 | `chips` | `items` | quick-reply buttons that send their text. Offered times become chips |
 | `ui` | `component` | `appointment` card (`kind` `hold`, `id` the hold id as a string, `doctor_name`, `label`, `profile_label`, `patient_name`, `actions`) |
 | `ui` | `component` | `handoff_offer` (`branch_id`, `reason_code` `agent_error`), sent with the unavailable message (the branch phone, never model wording) when the orchestrator or a specialist the turn needs is disabled, or the rollout state cannot be read |
+| `anon_session` | `token` | anonymous only, when the server issues a new session id; the page keeps it and sends it back in the `X-Anonymous-Session` header. Not shown |
 | `otp_required` | none | the verification step; after it, the same message is sent again with the new session |
 | `done` | none | end of the turn |
 
@@ -34,6 +35,7 @@ Rules the endpoint keeps:
 - The urgent pre-screen runs on every message before the orchestrator. An urgent turn sends the `emergency` event and no booking action.
 - A booking or change is confirmed only by the Confirm button (`/holds/{id}/confirm`). Typed words never confirm. No confirm or discard tool is in any agent's list.
 - No token means an anonymous session, which reaches only the orchestrator and the FAQ Agent. A booking request from it gets `otp_required`.
+- Anonymous caps (plan D41, D48, D49), all configurable: 20 messages per anonymous session, 100 per client IP per hour across sessions, and a 1,000 per day budget for all anonymous chat (a placeholder). Over a cap the server answers by itself with no model call (no orchestrator, FAQ Agent or classifier): the branch phone and the 112 / 108 line, plus an OTP offer (`otp_required`) for the session cap. The IP cap says "Too many requests from this network". The urgent keyword stage runs first on every message: an urgent message gets the full emergency card, is not counted and is never capped. Verified sessions are not counted. A visitor who drops the session token only gets a new id; the IP and daily caps still bind. The counters live in Redis (in memory if Redis is down) and are separate from the OTP limits.
 - A token that is dead or unknown gets `401` with code `session_expired`.
 - `503` with code `assistant_unavailable` when the server has no model or classifier configured. Its `message` names the branch phone, and the chat page shows it. If the model call fails during a turn, the turn is a normal stream whose text gives the same phone number (and the emergency card, when urgent). A staged hold can still be confirmed with its button. See `docs/runbook.md`.
 - Logs hold metadata only (route, urgent, authenticated). No message text, name or phone. Each turn also writes `agent_runs` rows and counters; see `docs/runbook.md`.
