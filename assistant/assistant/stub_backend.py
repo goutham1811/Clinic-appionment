@@ -493,6 +493,8 @@ class StubBackend(HandoffDesk):
         slot = self._slot_for(session, slot_token)
         if appointment.status != "confirmed":
             raise BackendError("appointment_not_active")
+        if slot.service_id != appointment.service_id:
+            raise BackendError("slot_service_mismatch")
         if appointment.reschedule_count >= MAX_RESCHEDULES:
             raise BackendError("reschedule_limit_reached")
         if appointment.start_utc - self.now() < RESCHEDULE_CUTOFF:
@@ -567,6 +569,18 @@ class StubBackend(HandoffDesk):
             return {
                 "status": "appointment_changed",
                 "message": "That appointment has already changed, so nothing was done.",
+            }
+        too_late = (
+            appointment.start_utc <= self.now()
+            if request.kind == "cancellation"
+            else appointment.start_utc - self.now() < RESCHEDULE_CUTOFF
+            or appointment.reschedule_count >= MAX_RESCHEDULES
+        )
+        if too_late:
+            del self._requests[request_id]
+            return {
+                "status": "appointment_changed",
+                "message": "That appointment can no longer be changed, so nothing was done.",
             }
         old_label = local_label(appointment.start_utc)
         template = "appointment_cancelled"
