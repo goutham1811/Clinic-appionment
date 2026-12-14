@@ -342,11 +342,16 @@ def test_a_code_sent_without_a_phone_is_refused(client, db, desk):
     assert count(db, "SELECT count(*) FROM patient_accounts") == 0
 
 
-@pytest.mark.parametrize("code", ["12345", "1234567", "12345a", ""])
-def test_a_read_back_code_must_be_six_digits(client, db, desk, code):
+@pytest.mark.parametrize("code", ["12345", "1234567", "12345a", "", "   "])
+def test_a_read_back_code_must_be_six_digits(client, sms, db, desk, code):
+    request_read_back(client, desk, sms)
+
     response = create_walk_in(client, desk, phone=WALK_IN_PHONE, read_back_code=code)
 
     assert response.status_code == 422
+    # Refused as malformed input, before the read-back is looked up, so no attempt is spent.
+    assert isinstance(response.json()["detail"], list)
+    assert count(db, "SELECT count(*) FROM phone_read_backs WHERE attempts > 0") == 0
     assert count(db, "SELECT count(*) FROM patient_accounts") == 0
 
 
