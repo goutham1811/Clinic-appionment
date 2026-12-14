@@ -22,6 +22,7 @@ from .delegation import (
     parse_submitted,
 )
 from .executor import Rejection, RunSink, ToolExecutor
+from .language import ENGLISH_ONLY_NOTE, LANGUAGE_FALLBACK, LANGUAGE_FALLBACK_PHONE, is_non_english
 from .memory import remember, safe_preferences
 from .model import Model, ModelCallFailed, ModelReply, ModelRequest, RunLimitReached, Usage
 from .privacy import Redactor, redact_request
@@ -102,6 +103,7 @@ class TaskState:
     last_question: str | None = None
     clarifications: int = 0  # clarifying questions in a row; the third failure is a handoff (8.2)
     consecutive_errors: int = 0  # specialist failures in a row; two means a handoff (plan 8.6)
+    language_note_shown: bool = False  # the English-only note is said once (LNG-04)
 
 
 @dataclass
@@ -393,6 +395,9 @@ def run_turn(
     else:
         reply_text = _scrub_ids(reply_text, sink.returned_ids)
         reply_text = _count_clarification(executor, session, sink, route or "reply", reply_text)
+        reply_text = _language_reply(
+            executor, session, sink, message, reply_text, followed=delegations > 0
+        )
         remember(backend, session, message, enabled=config.memory_enabled)  # plan 8.7
     return TurnResult(
         reply=reply_text,
@@ -458,6 +463,41 @@ def _count_clarification(
     if outcome.get("status") == "anonymous":
         return ANONYMOUS_UNCLEAR_REPLY.format(phone=outcome["branch_phone"])
     return HANDOFF_REPLY
+
+
+def _language_reply(
+    executor: ToolExecutor,
+    session: Session,
+    sink: RunSink,
+    message: str,
+    reply: str,
+    *,
+    followed: bool,
+) -> str:
+    """Plan 8.1, D25: replies stay English. The first non-English message gets a one-line note;
+    one the assistant did not act on gets the branch phone (or a handoff button) as well. The
+    urgent path never reaches here, so emergency guidance is never diluted or delayed."""
+    if not is_non_english(message):
+        return reply
+    state = session.task_state
+    if not state.language_note_shown:
+        state.language_note_shown = True
+        reply = f"{ENGLISH_ONLY_NOTE}\n\n{reply}"
+    if followed or sink.handoff is not None:
+        return reply
+    reply = f"{reply}\n\n{LANGUAGE_FALLBACK}"
+    if not session.authenticated:
+        outcome = executor.call(
+            ORCHESTRATOR,
+            session,
+            "create_handoff",
+            {"reason_code": "patient_request", "summary": "The patient wrote in another language."},
+            sink,
+        )
+        if outcome.get("branch_phone"):
+            reply += LANGUAGE_FALLBACK_PHONE.format(phone=outcome["branch_phone"])
+    sink.ui.append({"type": "handoff_offer", "reason_code": "patient_request"})
+    return reply
 
 
 def _drop_stale_hold(backend: Any, session: Session) -> None:
