@@ -5,7 +5,7 @@ from assistant.executor import Rejection
 from assistant.model import ScriptedModel, calls, say
 from assistant.runtime import run_turn
 
-from .helpers import last_tool_result, make_world, tool_names
+from .helpers import FAQ_STUBBED, last_tool_result, make_world, tool_names
 from .test_turn_booking import BOOK_SATURDAY_MORNING, booking_script
 
 
@@ -68,7 +68,13 @@ def test_anonymous_session_can_reach_the_faq_agent():
         ]
     )
 
-    result = run_turn(model=model, backend=backend, session=session, message="skin consult cost?")
+    result = run_turn(
+        model=model,
+        backend=backend,
+        session=session,
+        message="skin consult cost?",
+        config=FAQ_STUBBED,
+    )
 
     assert result.route == "faq"
     assert result.rejections == []

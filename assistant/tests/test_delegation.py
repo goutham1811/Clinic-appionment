@@ -5,7 +5,7 @@ import re
 from assistant.model import ScriptedModel, calls, say
 from assistant.runtime import Config, run_turn
 
-from .helpers import last_tool_result, make_world
+from .helpers import FAQ_STUBBED, last_tool_result, make_world
 from .test_turn_booking import BOOK_SATURDAY_MORNING, booking_script
 
 
@@ -129,7 +129,9 @@ def test_at_most_three_delegations_per_message():
     faq = ("delegate", {"agent": "faq", "intent": "ask"})
     model = ScriptedModel([calls(faq, faq, faq, faq), say("Here you go.")])
 
-    result = run_turn(model=model, backend=backend, session=session, message="hours? price?")
+    result = run_turn(
+        model=model, backend=backend, session=session, message="hours? price?", config=FAQ_STUBBED
+    )
 
     assert result.delegations == 3
     results = model.requests[1].messages[-1]["content"]
@@ -237,27 +239,7 @@ def test_a_turn_scoped_slot_choice_is_not_carried_into_a_later_brief():
     assert "Cardiology" in first_user_text(later.requests[1])
 
 
-def test_a_faq_question_during_booking_leaves_the_booking_flow_in_place():
-    # RTE-12 / plan 9.10: the policy question is answered, task state is kept, booking resumes.
-    _, backend, session = make_world()
-    run_turn(
-        model=ScriptedModel(booking_script()),
-        backend=backend,
-        session=session,
-        message="cardiologist Saturday",
-    )
-    faq = ScriptedModel(
-        [
-            calls(("delegate", {"agent": "faq", "intent": "ask_policy"})),
-            say("Holds last 5 minutes."),
-        ]
-    )
-
-    result = run_turn(model=faq, backend=backend, session=session, message="how long is a hold?")
-
-    assert result.route == "faq"
-    assert session.task_state.active_agent == "booking"
-    assert len(session.task_state.offered_slots) == 3
+# RTE-12 (a FAQ question during booking leaves the flow in place) is in test_faq_agent.py.
 
 
 # ------------------------------------------------ #115: every free-text field is fenced (#79)

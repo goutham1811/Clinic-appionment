@@ -11,7 +11,7 @@ from assistant.executor import RunSink, ToolExecutor
 from assistant.model import ModelCallFailed, ScriptedModel, calls, say
 from assistant.runtime import Config, Session, run_turn
 
-from .helpers import last_tool_result, make_world
+from .helpers import FAQ_STUBBED, last_tool_result, make_world
 from .test_gates import AVAILABILITY, hold_with
 from .test_turn_booking import BOOK_SATURDAY_MORNING
 
@@ -316,7 +316,9 @@ def test_gat_10_the_faq_agent_still_answers_with_a_hold_pending():
         [calls(("delegate", {"agent": "faq", "intent": "ask_hours"})), say("We are open 24 hours.")]
     )
 
-    result = run_turn(model=model, backend=backend, session=session, message="are you open?")
+    result = run_turn(
+        model=model, backend=backend, session=session, message="are you open?", config=FAQ_STUBBED
+    )
 
     assert result.reply == "We are open 24 hours." and result.rejections == []
 
@@ -405,7 +407,9 @@ def test_gat_16_a_delegation_to_a_fourth_specialist_is_refused():
     _, backend, session = make_world()
     faq = {"agent": "faq", "intent": "ask_hours"}
     model = ScriptedModel([calls(*[("delegate", faq)] * 4), say("ok")])
-    result = run_turn(model=model, backend=backend, session=session, message="hours?")
+    result = run_turn(
+        model=model, backend=backend, session=session, message="hours?", config=FAQ_STUBBED
+    )
     assert result.delegations == 3
     fenced = raw_results(model.requests[1])[-1]
     payload = fenced.removeprefix("<tool_result>").removesuffix("</tool_result>")
@@ -533,7 +537,7 @@ def test_gat_18_a_specialist_that_times_out_twice_opens_exactly_one_handoff():
 
 def test_gat_19_a_disabled_agent_is_unavailable_and_the_others_still_work():
     _, backend, session = make_world()
-    config = Config(disabled_agents=frozenset({"booking"}))
+    config = Config(disabled_agents=frozenset({"booking"}), live_agents=FAQ_STUBBED.live_agents)
     model = ScriptedModel(
         [
             calls(("delegate", BOOK_SATURDAY_MORNING)),

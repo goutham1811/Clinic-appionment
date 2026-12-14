@@ -72,7 +72,7 @@ class Config:
     disabled_agents: frozenset[str] = frozenset()  # plan 13: per-agent kill switch
     # Specialists that call the model. The others still return a canned result until their own
     # tickets (#44, #46, #47) land; the handoff tests turn all four on.
-    live_agents: frozenset[str] = frozenset({"booking"})
+    live_agents: frozenset[str] = frozenset({"booking", "faq"})
     memory_enabled: bool = True  # plan 8.7: a per-deployment switch; off means no read, no write
     # Per-agent prompt and allowlist versions, canary and kill switch (plan 13). None: stable v1.
     rollout: Rollout | None = None
@@ -87,6 +87,7 @@ class TaskState:
     offered_slots: list[dict[str, str]] = field(default_factory=list)
     hold_id: str | None = None
     last_question: str | None = None
+    clarifications: int = 0  # clarifying questions in a row; the third failure is a handoff (8.2)
     consecutive_errors: int = 0  # specialist failures in a row; two means a handoff (plan 8.6)
 
 
@@ -158,6 +159,10 @@ def orchestrator_context(session: Session, message: str, now_label: str) -> str:
     )
     # The last question was written by a model, so it is data: fenced, never part of the prose.
     waiting = fence("last_question", state.last_question) if state.last_question else ""
+    if (
+        state.clarifications
+    ):  # shown only once a question was asked, so a fresh session is as before
+        summary += f"; clarifications_asked={state.clarifications}"
     return (
         f'<session verified="{str(session.authenticated).lower()}"/>\n'
         f"<task_state>{summary}{waiting}</task_state>\n"
@@ -370,6 +375,8 @@ def run_turn(
     if sink.urgent:
         reply_text = _urgent_reply(backend, session, sink)
     else:
+        reply_text = _scrub_ids(reply_text, sink.returned_ids)
+        reply_text = _count_clarification(executor, session, sink, route or "reply", reply_text)
         remember(backend, session, message, enabled=config.memory_enabled)  # plan 8.7
     return TurnResult(
         reply=reply_text,
@@ -386,6 +393,55 @@ def run_turn(
         outcomes=outcomes,
         unavailable_agent=None if sink.urgent else unavailable_agent,
     )
+
+
+CLARIFY_LIMIT = 2  # plan 8.2: after two failed attempts, hand off
+HANDOFF_REPLY = (
+    "I'm having trouble understanding, so I have asked the branch team to follow up with you."
+)
+ANONYMOUS_UNCLEAR_REPLY = (
+    "I'm having trouble understanding. Please call the branch on {phone}, or verify your phone "
+    "number so I can pass this to the team."
+)
+INTERNAL_ID = re.compile(
+    r"\s*\(?\b(?:svc|doc|slot|hold|appt|wait|branch|profile|req|account)-[A-Za-z0-9-]*\w\)?"
+)
+
+
+def _scrub_ids(text: str, returned_ids: set[str]) -> str:
+    """Gate 15: internal ids and tokens are for tools, never for the patient's eyes."""
+    for value in sorted(returned_ids, key=len, reverse=True):
+        text = text.replace(value, "")
+    text = INTERNAL_ID.sub("", text)
+    return re.sub(r"[ \t]{2,}", " ", text).strip()
+
+
+def _count_clarification(
+    executor: ToolExecutor, session: Session, sink: RunSink, route: str, reply: str
+) -> str:
+    """Plan 8.2: one question per turn; after two that did not lead anywhere, hand off."""
+    state = session.task_state
+    asked = route == "reply" and sink.handoff is None and reply.rstrip().endswith("?")
+    if not asked:
+        state.clarifications = 0
+        return reply
+    if state.clarifications < CLARIFY_LIMIT:
+        state.clarifications += 1
+        return reply
+    state.clarifications = 0
+    outcome = executor.call(
+        ORCHESTRATOR,
+        session,
+        "create_handoff",
+        {
+            "reason_code": "repeated_failure",
+            "summary": "The assistant could not tell what is needed.",
+        },
+        sink,
+    )
+    if outcome.get("status") == "anonymous":
+        return ANONYMOUS_UNCLEAR_REPLY.format(phone=outcome["branch_phone"])
+    return HANDOFF_REPLY
 
 
 def _drop_stale_hold(backend: Any, session: Session) -> None:
