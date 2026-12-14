@@ -118,13 +118,13 @@ def test_rep02_urgent_and_patient_requested_handoffs_are_separate_and_not_counte
     assert block["rate"] == 1.0  # the three separate-line conversations are not in the rate
 
 
-def test_rep03_anonymous_faq_sessions_are_a_separate_line(client, db, world, admin):
+def test_rep03_anonymous_faq_answers_are_a_separate_line(client, db, world, admin):
     with db.begin() as conn:
         convo(conn, 1, world.a, goal="booking")
         convo(conn, 2, world.a, goal="faq", verified=False)
         convo(conn, 3, world.a, goal="faq", verified=False)
     body = report(client, admin)["overall"]
-    assert body["anonymous_faq"]["sessions"] == 2
+    assert body["anonymous_faq"]["answers"] == 2
     assert body["containment"]["verified_conversations"] == 1
     assert body["containment"]["rate"] == 1.0
 
