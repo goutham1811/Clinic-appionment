@@ -222,9 +222,14 @@ def _present_slots(backend: Any, session: Session, args: dict[str, Any], sink: R
 
 
 def _present_appointment(backend: Any, session: Session, args: dict[str, Any], sink: RunSink):
-    described = backend.describe_hold(session, str(args.get("hold_id", "")))
-    if described is None:
-        return {"error": "unknown_hold"}
+    if args.get("request_id"):  # a staged cancel or reschedule has its own card
+        described = backend.describe_request(session, str(args["request_id"]))
+        if described is None:
+            return {"error": "unknown_request"}
+    else:
+        described = backend.describe_hold(session, str(args.get("hold_id", "")))
+        if described is None:
+            return {"error": "unknown_hold"}
     # Doctor, service, date and time only: no patient name or health detail (plan 8.4).
     sink.ui.append({"type": "appointment", "actions": ["confirm", "discard"], **described})
     return {"presented": True}

@@ -122,6 +122,7 @@ class _Appointment:
     start_utc: datetime
     status: str = "confirmed"
     profile_id: str | None = None
+    reschedule_count: int = 0
 
 
 @dataclass
@@ -142,6 +143,8 @@ POLICIES = {
     "cancellation": "Cancellation is free. An appointment that has started cannot be cancelled.",
     "reschedule": "An appointment can be moved up to 2 times, at least 2 hours before it starts.",
 }
+MAX_RESCHEDULES = 2
+RESCHEDULE_CUTOFF = timedelta(hours=2)
 
 
 def local_label(start_utc: datetime) -> str:
@@ -476,16 +479,27 @@ class StubBackend(HandoffDesk):
     def request_cancel(self, session: Session, appointment_id: str):
         self._require_verified(session)
         self._require_listed(session, appointment_id)
-        self._owned(session, appointment_id)
+        appointment = self._owned(session, appointment_id)
+        if appointment.status != "confirmed":
+            raise BackendError("appointment_not_active")
+        if appointment.start_utc <= self.now():
+            raise BackendError("appointment_started")
         return self._stage(session, "cancellation", appointment_id, None)
 
     def request_reschedule(self, session: Session, appointment_id: str, slot_token: str):
         self._require_verified(session)
         self._require_listed(session, appointment_id)
-        self._owned(session, appointment_id)
-        return self._stage(
-            session, "reschedule", appointment_id, self._slot_for(session, slot_token)
-        )
+        appointment = self._owned(session, appointment_id)
+        slot = self._slot_for(session, slot_token)
+        if appointment.status != "confirmed":
+            raise BackendError("appointment_not_active")
+        if slot.service_id != appointment.service_id:
+            raise BackendError("slot_service_mismatch")
+        if appointment.reschedule_count >= MAX_RESCHEDULES:
+            raise BackendError("reschedule_limit_reached")
+        if appointment.start_utc - self.now() < RESCHEDULE_CUTOFF:
+            raise BackendError("too_late_to_reschedule")
+        return self._stage(session, "reschedule", appointment_id, slot)
 
     # ------------------------- host-only: the Confirm button's side, never an agent tool
 
@@ -534,6 +548,79 @@ class StubBackend(HandoffDesk):
             "local_label": local_label(slot.start_utc),
         }
 
+    def confirm_request(self, session: Session, request_id: str) -> dict[str, Any]:
+        """Apply a staged cancel or reschedule. Only the Confirm button reaches this (plan 9.1).
+
+        An expired request changes nothing. A move re-checks that the new time is still free;
+        the old time is released by the same step (plan 9.3).
+        """
+        request = self._requests.get(request_id)
+        if request is None or request.account_id != session.account_id:
+            raise BackendError("unknown_request")
+        if request.expires_at <= self.now():
+            del self._requests[request_id]
+            return {
+                "status": "expired",
+                "message": "That request has expired, so nothing was changed.",
+            }
+        appointment = self._appointments[request.appointment_id]
+        if appointment.status != "confirmed":
+            del self._requests[request_id]
+            return {
+                "status": "appointment_changed",
+                "message": "That appointment has already changed, so nothing was done.",
+            }
+        too_late = (
+            appointment.start_utc <= self.now()
+            if request.kind == "cancellation"
+            else appointment.start_utc - self.now() < RESCHEDULE_CUTOFF
+            or appointment.reschedule_count >= MAX_RESCHEDULES
+        )
+        if too_late:
+            del self._requests[request_id]
+            return {
+                "status": "appointment_changed",
+                "message": "That appointment can no longer be changed, so nothing was done.",
+            }
+        old_label = local_label(appointment.start_utc)
+        template = "appointment_cancelled"
+        if request.kind == "reschedule":
+            slot = request.new_slot
+            if (
+                slot is None
+                or slot.start_utc <= self.now()
+                or self._taken(slot.doctor_id, slot.start_utc)
+            ):
+                del self._requests[request_id]
+                return {
+                    "status": "slot_taken",
+                    "message": "Sorry, that new time has been taken, so nothing was changed.",
+                }
+            appointment.doctor_id = slot.doctor_id
+            appointment.branch_id = slot.branch_id
+            appointment.start_utc = slot.start_utc
+            appointment.reschedule_count += 1
+            template = "appointment_rescheduled"
+        else:
+            appointment.status = "cancelled"
+        del self._requests[request_id]
+        if request.account_id in self.sms_consent:
+            self.sms_outbox.append(
+                {
+                    "account_id": request.account_id,
+                    "template": template,
+                    "appointment_id": request.appointment_id,
+                }
+            )
+        view = self._appointment_view(request.appointment_id, appointment)
+        return {
+            "status": "confirmed",
+            "kind": request.kind,
+            "doctor_name": view["doctor_name"],
+            "old_local_label": old_label,
+            "local_label": view["local_label"],
+        }
+
     def hold_again(self, session: Session, hold_id: str) -> dict[str, Any]:
         """The "Hold again" button: the same time if it is still open, never a different one.
 
@@ -566,6 +653,9 @@ class StubBackend(HandoffDesk):
         """The account's one pending hold or staged request, if any (plan 8.5 gates 4, 17)."""
         self._expire_holds()
         return self._pending_for(session.account_id)
+
+    def reschedule_count(self, appointment_id: str) -> int:
+        return self._appointments[appointment_id].reschedule_count
 
     def appointment_profile(self, appointment_id: str) -> str | None:
         return self._appointments[appointment_id].profile_id
