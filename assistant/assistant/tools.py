@@ -172,9 +172,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         ),
         _tool(
             "present_appointment",
-            "Show the held appointment with its Confirm button. Pass the hold id only.",
-            {"hold_id": STR},
-            ["hold_id"],
+            "Show the held or staged appointment with its Confirm button. Pass the hold id from "
+            "hold_slot, or the request id from request_cancel or request_reschedule, only.",
+            {"hold_id": STR, "request_id": STR},
+            [],
         ),
     ]
 }

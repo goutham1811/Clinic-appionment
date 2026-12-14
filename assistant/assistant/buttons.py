@@ -44,6 +44,32 @@ def press_confirm(backend: Any, session: Session, hold_id: str) -> ButtonResult:
     return ButtonResult("confirmed", message)
 
 
+def press_confirm_request(backend: Any, session: Session, request_id: str) -> ButtonResult:
+    """Confirm a staged cancel or reschedule. Host-only, like booking Confirm."""
+    state = session.task_state
+    try:
+        outcome = backend.confirm_request(session, request_id)
+    except BackendError as refusal:
+        return ButtonResult(refusal.code, "That request is no longer available.")
+    state.last_question = None
+    if outcome["status"] != "confirmed":
+        return ButtonResult(outcome["status"], outcome["message"])
+    state.active_agent = None
+    state.offered_slots = []
+    if outcome["kind"] == "cancellation":
+        message = (
+            f"Your appointment with {outcome['doctor_name']} on {outcome['old_local_label']} "
+            "is cancelled. There is no charge."
+        )
+    else:
+        message = (
+            f"Your appointment with {outcome['doctor_name']} is moved to "
+            f"{outcome['local_label']}. The earlier time on {outcome['old_local_label']} "
+            "is released."
+        )
+    return ButtonResult("confirmed", message)
+
+
 def press_hold_again(backend: Any, session: Session, hold_id: str) -> ButtonResult:
     try:
         outcome = backend.hold_again(session, hold_id)

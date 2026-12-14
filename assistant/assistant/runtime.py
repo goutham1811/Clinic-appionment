@@ -48,6 +48,19 @@ _NEGATED = re.compile(
     r"\b(?:not|never|\w+n't)\s+(?:yet\s+)?(?:been\s+)?(?:booked|confirmed|scheduled)\b", re.I
 )
 _CLAIM = re.compile(r"\b(?:booked|confirmed|scheduled)\b|\ball set\b", re.I)
+PENDING_REPLIES = {
+    "cancellation": (
+        "That appointment is not cancelled yet. Check the details and press Confirm to cancel it."
+    ),
+    "reschedule": (
+        "That appointment is not moved yet. Check the new time and press Confirm to move it."
+    ),
+}
+_CHANGE_NEGATED = re.compile(
+    r"\b(?:not|never|\w+n't)\s+(?:yet\s+)?(?:been\s+)?(?:cancell?ed|rescheduled|moved|changed)\b",
+    re.I,
+)
+_CHANGE_CLAIM = re.compile(r"\b(?:cancell?ed|rescheduled|moved|changed)\b|\ball set\b", re.I)
 SPECIALIST_PROMPTS = {
     "booking": BOOKING_PROMPT,
     "reschedule": RESCHEDULE_PROMPT,
@@ -70,9 +83,9 @@ class Config:
     specialist_time_budget_s: float = 30.0  # plan 8.5 gate 9: summed model time per specialist run
     timeouts_are_errors: bool = True  # a timed-out specialist is an error result (gate 9)
     disabled_agents: frozenset[str] = frozenset()  # plan 13: per-agent kill switch
-    # Specialists that call the model. The others still return a canned result until their own
-    # tickets (#44, #46, #47) land; the handoff tests turn all four on.
-    live_agents: frozenset[str] = frozenset({"booking", "faq"})
+    # Specialists that call the model. All four are live (#44, #46); a test that needs only "a
+    # delegation happened" can stub some of them (tests/helpers.py).
+    live_agents: frozenset[str] = frozenset({"booking", "reschedule", "cancellation", "faq"})
     memory_enabled: bool = True  # plan 8.7: a per-deployment switch; off means no read, no write
     # Per-agent prompt and allowlist versions, canary and kill switch (plan 13). None: stable v1.
     rollout: Rollout | None = None
@@ -359,8 +372,11 @@ def run_turn(
         messages.append({"role": "assistant", "content": reply.raw_content})
         if not reply.tool_uses:
             reply_text = reply.text or FALLBACK_REPLY
-            if _booking_pending(backend, session) and claims_booked(reply_text):
+            pending_type = _pending_type(backend, session)
+            if pending_type == "booking" and claims_booked(reply_text):
                 reply_text = PENDING_REPLY  # gate: never say booked before the backend confirms
+            elif pending_type in PENDING_REPLIES and claims_changed(reply_text):
+                reply_text = PENDING_REPLIES[pending_type]  # same gate for a cancel or a move
             break
         results = []
         for use in reply.tool_uses:
@@ -516,9 +532,18 @@ def claims_booked(text: str) -> bool:
     return bool(_CLAIM.search(_NEGATED.sub("", text)))
 
 
-def _booking_pending(backend: Any, session: Session) -> bool:
+def claims_changed(text: str) -> bool:
+    """A reply that says a cancellation or move is done."""
+    return bool(_CHANGE_CLAIM.search(_CHANGE_NEGATED.sub("", text)))
+
+
+def _pending_type(backend: Any, session: Session) -> str | None:
     pending = backend.pending_action(session) if session.authenticated else None
-    return bool(pending and pending["type"] == "booking")
+    return pending["type"] if pending else None
+
+
+def _booking_pending(backend: Any, session: Session) -> bool:
+    return _pending_type(backend, session) == "booking"
 
 
 def _pending_block(backend: Any, session: Session, sink: RunSink) -> dict[str, Any] | None:
@@ -695,6 +720,6 @@ def _update_task_state(state: TaskState, brief: Brief, result: AgentResult, sink
     state.entities |= brief.entities.model_dump(exclude_none=True, exclude={"slot_choice"})
     if sink.shown_slots:
         state.offered_slots = sink.shown_slots
-    if result.pending_action:
+    if result.pending_action and result.pending_action.type == "booking":
         state.hold_id = result.pending_action.id
     state.last_question = result.question
