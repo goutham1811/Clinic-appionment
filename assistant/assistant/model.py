@@ -155,6 +155,17 @@ class ScriptedModel:
 # ---------------------------------------------------------------- Messages API adapter
 
 
+CACHE = {"type": "ephemeral"}
+
+
+def _cached_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Cache the system prompt and tool list, which repeat on every call, so NFR-02/03 timings
+    match production. The mark goes on the last tool and the caller's list is left alone."""
+    if not tools:
+        return tools
+    return [*tools[:-1], {**tools[-1], "cache_control": CACHE}]
+
+
 class AnthropicModel:
     """Calls the Anthropic Messages API. Needs credentials in the environment."""
 
@@ -169,8 +180,8 @@ class AnthropicModel:
         response = self._client.messages.create(
             model=self._model,
             max_tokens=request.max_tokens,
-            system=request.system,
-            tools=request.tools,
+            system=[{"type": "text", "text": request.system, "cache_control": CACHE}],
+            tools=_cached_tools(request.tools),
             messages=request.messages,
             **extra,
         )

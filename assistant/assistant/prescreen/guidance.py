@@ -39,4 +39,6 @@ def unscreened_reminder(branches: list[BranchContact], branch_id: str | None) ->
     contacts = " or ".join(
         f"{b.name} on {b.emergency_contact}" for b in _contacts(branches, branch_id)
     )
+    if not contacts:  # no branch is configured: the emergency numbers alone
+        return f"If anyone needs urgent help, call {EMERGENCY_NUMBERS}."
     return f"If anyone needs urgent help, call {EMERGENCY_NUMBERS}, or call {contacts}."

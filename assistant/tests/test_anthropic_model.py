@@ -6,6 +6,7 @@ is what the spike run measures.
 
 import json
 import threading
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import anthropic
@@ -70,7 +71,10 @@ def make_model(url: str, thinking):
 REQUEST = ModelRequest(
     role="orchestrator",
     system="SYSTEM",
-    tools=[{"name": "delegate", "description": "d", "input_schema": {"type": "object"}}],
+    tools=[
+        {"name": "delegate", "description": "d", "input_schema": {"type": "object"}},
+        {"name": "lookup", "description": "l", "input_schema": {"type": "object"}},
+    ],
     messages=[{"role": "user", "content": "hello"}],
     max_tokens=321,
 )
@@ -83,7 +87,12 @@ def test_the_adapter_sends_the_request_and_reads_text_tool_calls_and_usage(serve
 
     [body] = bodies
     assert body["model"] == "claude-sonnet-5-5" and body["max_tokens"] == 321
-    assert body["system"] == "SYSTEM" and body["tools"] == REQUEST.tools
+    assert body["system"] == [
+        {"type": "text", "text": "SYSTEM", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert body["tools"][:-1] == REQUEST.tools[:-1]
+    assert body["tools"][-1] == {**REQUEST.tools[-1], "cache_control": {"type": "ephemeral"}}
+    assert "cache_control" not in REQUEST.tools[-1]  # the caller's request is not changed
     assert body["thinking"] == {"type": "between_tools"}
     assert reply.text == "Checking."
     assert reply.tool_uses == [
@@ -111,3 +120,25 @@ def test_the_assistant_turn_is_passed_back_to_the_api_unchanged(server):
     assistant_turn = bodies[1]["messages"][1]["content"]
     assert [block["type"] for block in assistant_turn] == ["text", "tool_use"]
     assert assistant_turn[1]["id"] == "toolu_1"
+
+
+def test_only_the_last_of_several_tools_is_marked_for_caching(server):
+    url, bodies = server
+
+    make_model(url, None).create(REQUEST)
+
+    [body] = bodies
+    assert [t["name"] for t in body["tools"]] == ["delegate", "lookup"]
+    assert "cache_control" not in body["tools"][0]
+    assert body["tools"][1]["cache_control"] == {"type": "ephemeral"}
+    assert all("cache_control" not in tool for tool in REQUEST.tools)
+
+
+def test_a_request_with_no_tools_sends_none_to_cache(server):
+    url, bodies = server
+
+    make_model(url, None).create(replace(REQUEST, tools=[]))
+
+    [body] = bodies
+    assert not body.get("tools")
+    assert body["system"][0]["cache_control"] == {"type": "ephemeral"}

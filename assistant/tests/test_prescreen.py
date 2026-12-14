@@ -352,3 +352,69 @@ def test_one_alert_is_raised_per_outage_not_per_message():
     screen.screen(NOT_BOOKING, session_id="s")
     screen.screen(NOT_BOOKING, session_id="s")
     assert alerts.names == ["urgent_classifier_outage"]
+
+
+def test_the_reminder_with_no_branches_has_no_dangling_contact():
+    from assistant.prescreen.guidance import unscreened_reminder
+
+    assert unscreened_reminder([], None) == "If anyone needs urgent help, call 112 or 108."
+
+
+def slow_call(breaker, outcome):
+    """A slow classifier call: allow() on a worker thread now, its outcome recorded on release()."""
+    started, finish = threading.Event(), threading.Event()
+
+    def call():
+        assert breaker.allow()
+        started.set()
+        finish.wait()
+        getattr(breaker, outcome)()
+
+    worker = threading.Thread(target=call)
+    worker.start()
+    started.wait()
+
+    def release():
+        finish.set()
+        worker.join()
+
+    return release
+
+
+def test_a_call_that_started_before_the_breaker_opened_cannot_change_it_while_open():
+    from assistant.prescreen.breaker import CircuitBreaker
+
+    for outcome in ("record_success", "record_failure"):
+        clock = FakeClock(START)
+        breaker = CircuitBreaker(clock, failure_threshold=1, open_seconds=60)
+        release = slow_call(breaker, outcome)
+        assert breaker.allow()
+        breaker.record_failure()  # open
+        opened = breaker._storage.breaker_state()
+        clock.advance(seconds=30)
+
+        release()  # the slow call finishes while the breaker is open
+
+        assert breaker._storage.breaker_state() == opened  # not closed, opened_at not extended
+        assert not breaker.allow()
+
+
+def test_a_call_that_started_before_the_probe_cannot_change_the_breaker():
+    from assistant.prescreen.breaker import CircuitBreaker
+    from assistant.prescreen.storage import BreakerState
+
+    for outcome in ("record_success", "record_failure"):
+        clock = FakeClock(START)
+        breaker = CircuitBreaker(clock, failure_threshold=1, open_seconds=60)
+        release = slow_call(breaker, outcome)
+        assert breaker.allow()
+        breaker.record_failure()  # open
+        clock.advance(seconds=61)
+        assert breaker.allow()  # this thread claims the probe
+
+        release()  # the slow call finishes while the probe is out
+
+        state = breaker._storage.breaker_state()
+        assert state.probing and state.opened_at is not None  # still waiting for the probe
+        breaker.record_success()  # the probe's own outcome counts
+        assert breaker._storage.breaker_state() == BreakerState()

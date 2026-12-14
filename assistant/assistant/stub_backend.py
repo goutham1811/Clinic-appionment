@@ -316,7 +316,10 @@ class StubBackend(HandoffDesk):
         slug = service_id.removeprefix("svc-")
         if slug not in {s[0] for s in SPECIALTIES}:
             raise BackendError("unknown_service")
-        doctor_id = doctor_id or self._doctor_id(branch_id, slug)
+        if doctor_id is None:
+            doctor_id = self._doctor_id(branch_id, slug)
+        elif doctor_id != self._doctor_id(branch_id, slug):  # unknown, or not this branch's
+            raise BackendError("unknown_doctor")
         try:
             first, last = date.fromisoformat(date_from), date.fromisoformat(date_to)
         except ValueError:
