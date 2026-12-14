@@ -403,3 +403,12 @@ The FAQ Agent is a separate specialist, live behind the orchestrator. The fold o
 ## Issue #46: Reschedule and Cancellation agents live
 
 The Reschedule and Cancellation Agents are separate specialists, live behind the orchestrator. Folding Cancellation into the orchestrator stays a PROVISIONAL GO from the spike and is not applied here. The routing and fold figures were measured on the stand-in model openai/gpt-oss-120b, not the production model, and stay PROVISIONAL. Staged requests are confirmed only by the Confirm button (`press_confirm_request`), which is in no agent's tool list. The stub backend now enforces the move limit (2), the 2-hour cutoff and a same-service slot check when staging, re-checks started, cutoff and limit at Confirm, releases the old time on a move, and records the reschedule count. A cancellation the patient would rather turn into a move is reported by the Cancellation Agent in `facts`, and the orchestrator then routes to Reschedule (RTE-17).
+
+**Orchestrator prompt changed in #46, routing re-measured.** #46 adds one routing line to `ORCHESTRATOR_PROMPT`: "Move my appointment" is always reschedule, never a cancellation plus a new booking. The earlier 95.0% (95 of 100) figure was for the prompt without it, so it no longer describes this prompt. The routing set was re-run on the stand-in model openai/gpt-oss-120b (Groq free tier, 1 repeat, 2026-12-14), not the production model:
+
+| Orchestrator prompt | Routing accuracy |
+|---|---|
+| Unchanged prompt from `main`, re-run | 89.0% (89 of 100) |
+| With the "Move my appointment" line | 89.0% (89 of 100) |
+
+The unchanged prompt also scored 89%, so the drop from 95% is run-to-run noise on this model and not caused by the new line. Nearly all misses in both runs are the model answering directly instead of delegating (7 of 11 in the new-prompt run were reschedule messages). Routing is still below the 95% NFR-01 threshold on this stand-in model. The fold of Cancellation (and FAQ) into the orchestrator stays PROVISIONAL and is not applied. A run on the production model is still needed before NFR-04 is settled.
