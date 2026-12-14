@@ -396,7 +396,12 @@ def run_turn(
         reply_text = _scrub_ids(reply_text, sink.returned_ids)
         reply_text = _count_clarification(executor, session, sink, route or "reply", reply_text)
         reply_text = _language_reply(
-            executor, session, sink, message, reply_text, followed=delegations > 0
+            backend,
+            session,
+            sink,
+            message,
+            reply_text,
+            followed=any(status in ("done", "needs_input") for _, status in outcomes),
         )
         remember(backend, session, message, enabled=config.memory_enabled)  # plan 8.7
     return TurnResult(
@@ -466,7 +471,7 @@ def _count_clarification(
 
 
 def _language_reply(
-    executor: ToolExecutor,
+    backend: Any,
     session: Session,
     sink: RunSink,
     message: str,
@@ -475,8 +480,10 @@ def _language_reply(
     followed: bool,
 ) -> str:
     """Plan 8.1, D25: replies stay English. The first non-English message gets a one-line note;
-    one the assistant did not act on gets the branch phone (or a handoff button) as well. The
-    urgent path never reaches here, so emergency guidance is never diluted or delayed."""
+    one no specialist acted on gets the branch phone as well, and a signed-in patient a handoff
+    button (an anonymous visitor cannot open a ticket). The phone is read, never a handoff, so
+    no ticket or handoff counter is touched. The urgent path never reaches here, so emergency
+    guidance is never diluted or delayed."""
     if not is_non_english(message):
         return reply
     state = session.task_state
@@ -486,17 +493,11 @@ def _language_reply(
     if followed or sink.handoff is not None:
         return reply
     reply = f"{reply}\n\n{LANGUAGE_FALLBACK}"
-    if not session.authenticated:
-        outcome = executor.call(
-            ORCHESTRATOR,
-            session,
-            "create_handoff",
-            {"reason_code": "patient_request", "summary": "The patient wrote in another language."},
-            sink,
-        )
-        if outcome.get("branch_phone"):
-            reply += LANGUAGE_FALLBACK_PHONE.format(phone=outcome["branch_phone"])
-    sink.ui.append({"type": "handoff_offer", "reason_code": "patient_request"})
+    phone = backend.branch_phones(session)
+    if phone:
+        reply += LANGUAGE_FALLBACK_PHONE.format(phone=phone)
+    if session.authenticated:
+        sink.ui.append({"type": "handoff_offer", "reason_code": "patient_request"})
     return reply
 
 

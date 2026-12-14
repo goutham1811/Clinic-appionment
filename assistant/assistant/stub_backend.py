@@ -380,6 +380,9 @@ class StubBackend(HandoffDesk):
         self._require_verified(session)
         self._preferences.pop(session.account_id, None)
 
+    def branch_phones(self, session: Session) -> str:
+        return BRANCH_PHONE
+
     def private_terms(self, session: Session) -> list[tuple[str, str]]:
         """Real names and the phone of the signed-in account, each with the neutral text that
         replaces it in anything a model reads. Profile names become their labels."""

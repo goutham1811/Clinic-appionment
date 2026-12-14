@@ -1,9 +1,9 @@
 """English-only replies (plan 8.1, D25): a non-English message is answered in English, with a
 one-line note the first time and a safe fallback when the assistant cannot follow it.
 
-Detection is deliberately crude and server-side, so it needs no prompt change: any letter
-outside the Latin script, or two or more common romanised Hindi words. A false positive costs
-one polite sentence; a miss costs nothing, because the model still answers in English.
+Detection is deliberately crude and server-side (the shared prompt only says to reply in English):
+any letter outside the Latin script, or two or more common romanised Hindi words. A false
+positive costs one polite sentence; a miss costs nothing, as the model still answers in English.
 """
 
 from __future__ import annotations

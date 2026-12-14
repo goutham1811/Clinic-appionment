@@ -144,3 +144,64 @@ def test_lng_over_http_a_message_in_another_language_gets_one_english_note(rig_f
 
     assert first.startswith(note)
     assert note not in second
+
+
+# ------------------------------------------------------------------ LNG-03/04 anonymous (#50)
+
+NOTE = "I can only reply in English for now"
+TAMIL = "எனக்கு ஒரு உதவி வேண்டும்"  # "I need some help"
+ANON_HEADER = "X-Anonymous-Session"
+
+
+def anon_say(rig, message, token=None):
+    events = rig.events(message, {ANON_HEADER: token} if token else {})
+    new_token = next((e["token"] for e in events if e["type"] == "anon_session"), token)
+    return events, new_token
+
+
+def offers(events):
+    return [
+        e["component"]
+        for e in events
+        if e["type"] == "ui" and e["component"].get("type") == "handoff_offer"
+    ]
+
+
+def test_lng_04_an_anonymous_visitor_gets_the_english_note_once_and_no_state_is_kept(
+    rig_for, clinic
+):
+    rig = rig_for([say("Sure.")] * 3)
+
+    first, token = anon_say(rig, "kal ka appointment cancel karo")
+    second, token = anon_say(rig, "mujhe doctor chahiye", token)
+    third, _ = anon_say(rig, "hello there", token)
+
+    assert text_of(first).count(NOTE) == 1
+    assert NOTE not in text_of(second)
+    assert NOTE not in text_of(third)
+    backend = rig.app.state.assistant_backend
+    assert rig.app.state.assistant_sessions == {}
+    assert backend._turn_branch == {} and backend._offered == {}
+
+
+def test_lng_03_an_anonymous_visitor_gets_the_branch_phone_and_no_handoff_offer(
+    rig_for, clinic, db
+):
+    rig = rig_for([say("Could you tell me more?")])
+
+    events, _ = anon_say(rig, TAMIL)
+
+    assert "+91" in text_of(events)  # the branch phone, read from the backend
+    assert offers(events) == []
+    assert count(db, "SELECT count(*) FROM handoffs") == 0
+
+
+def test_lng_03_a_signed_in_patient_gets_a_handoff_offer_for_the_current_branch(rig_for, clinic):
+    rig = rig_for([say("Could you tell me more?")])
+    patient = rig.patient()
+
+    events = rig.events(TAMIL, patient.headers)
+
+    [offer] = offers(events)
+    assert offer["branch_id"] == clinic.branch
+    assert offer["reason_code"] == "patient_request"

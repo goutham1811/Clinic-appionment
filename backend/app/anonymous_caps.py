@@ -79,6 +79,21 @@ class AnonymousCaps:
                 log.warning("anonymous_caps_redis_failed error=%s", type(exc).__name__)
         return self._incr_memory(key, ttl_s)
 
+    def language_note_seen(self, session_id: str) -> bool:
+        """Whether this anonymous session was already told replies are English only. A cache:
+        if it is lost the note shows once more, which costs one polite sentence."""
+        key = f"anon:lang:{session_id}"
+        if self._redis is not None:
+            try:
+                return bool(self._redis.exists(key))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("anonymous_caps_redis_failed error=%s", type(exc).__name__)
+        entry = self._memory.get(key)
+        return entry is not None and entry[1] > time.monotonic()
+
+    def mark_language_note(self, session_id: str) -> None:
+        self._incr(f"anon:lang:{session_id}", 86400)
+
     def check(self, *, session_id: str, ip: str, now: datetime) -> Verdict:
         """Count one non-urgent anonymous message and say which cap, if any, it is over."""
         s, secret = self._settings, self._settings.auth_secret
