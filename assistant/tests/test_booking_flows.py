@@ -15,7 +15,7 @@ from assistant.runtime import Session, claims_booked, run_turn
 from assistant.stub_backend import StubBackend
 from assistant.tools import tools_for
 
-from .helpers import START, last_tool_result, make_world, tool_names
+from .helpers import FAQ_STUBBED, START, last_tool_result, make_world, tool_names
 
 CHILD_CARDIOLOGY = {
     "agent": "booking",
@@ -487,7 +487,11 @@ def test_rte_13_book_and_ask_hours_agents_run_one_at_a_time_with_one_reply():
     )
 
     result = run_turn(
-        model=model, backend=backend, session=session, message="Book Thursday and hours?"
+        model=model,
+        backend=backend,
+        session=session,
+        message="Book Thursday and hours?",
+        config=FAQ_STUBBED,
     )
 
     assert result.delegations == 2

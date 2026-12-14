@@ -158,6 +158,19 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             ["slot_tokens"],
         ),
         _tool(
+            "present_service",
+            "Show a service card: its name, duration and price. Read the service first. The "
+            "server fills in the price; never type one.",
+            {"service_id": STR, "doctor_id": STR},
+            ["service_id"],
+        ),
+        _tool(
+            "present_policy",
+            "Show a policy card with the server's exact wording. Read the policy first.",
+            {"key": STR},
+            ["key"],
+        ),
+        _tool(
             "present_appointment",
             "Show the held appointment with its Confirm button. Pass the hold id only.",
             {"hold_id": STR},

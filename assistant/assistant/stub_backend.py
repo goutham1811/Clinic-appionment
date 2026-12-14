@@ -135,6 +135,9 @@ class _Request:
     expires_at: datetime
 
 
+# A doctor's own price for a service (D17): Dr. Nair at Riverside charges above the "from" price.
+PRICE_OVERRIDES = {("svc-cardiology", "doc-cardiology-1"): "1200.00"}
+
 POLICIES = {
     "cancellation": "Cancellation is free. An appointment that has started cannot be cancelled.",
     "reschedule": "An appointment can be moved up to 2 times, at least 2 hours before it starts.",
@@ -198,7 +201,27 @@ class StubBackend(HandoffDesk):
         return {"services": found}
 
     def get_service_details(self, session: Session, service_id: str, doctor_id: str | None = None):
-        return self._service(service_id) | {"price_is_from": doctor_id is None}
+        # The real backend's shape (backend/app/catalog.py): price is a decimal string and
+        # price_kind says whether it is the service's "from" price or a doctor's own price.
+        service = self._service(service_id)
+        price = f"{service['price_inr']}.00"
+        kind = "from"
+        if doctor_id is not None:
+            self._doctor(doctor_id)  # an unknown doctor is a backend refusal
+            if (service_id, doctor_id) in PRICE_OVERRIDES:
+                price, kind = PRICE_OVERRIDES[(service_id, doctor_id)], "doctor"
+        return {
+            "service_id": service_id,
+            "name": service["name"],
+            "specialty": service["name"].removesuffix(" consultation"),
+            "appointment_type": "consultation",
+            "duration_min": service["duration_minutes"],
+            "prep_instructions": "",
+            "price": price,
+            "price_kind": kind,
+            "currency": "INR",
+            "doctor_id": doctor_id,
+        }
 
     def search_doctors(
         self,
@@ -234,12 +257,26 @@ class StubBackend(HandoffDesk):
     def get_policy(self, session: Session, key: str):
         if key not in POLICIES:
             raise BackendError("unknown_policy")
-        return {"key": key, "text": POLICIES[key]}
+        return {
+            "key": key,
+            "title": f"{key.capitalize()} policy",
+            "body": POLICIES[key],
+            "value": None,
+            "version": 1,
+        }
 
     def get_branch_info(self, session: Session, branch_id: str):
         if branch_id not in BRANCHES:
             raise BackendError("unknown_branch")
-        return {"branch_id": branch_id, "name": BRANCHES[branch_id], "phone": BRANCH_PHONE}
+        return {
+            "branch_id": branch_id,
+            "name": BRANCHES[branch_id],
+            "address": f"1 Seed Road, {BRANCHES[branch_id].split()[0]}",
+            "phone": BRANCH_PHONE,
+            "emergency_contact": BRANCH_PHONE,
+            "timezone": "Asia/Kolkata",
+            "staffed_hours": {"days": "daily", "from": "08:00", "to": "20:00"},
+        }
 
     def get_my_appointments(self, session: Session, status: str | None = None):
         self._require_verified(session)

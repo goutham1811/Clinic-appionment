@@ -74,6 +74,11 @@ class RunSink:
     shown_slots: list[dict[str, str]] = field(default_factory=list)
     pending_action: dict[str, str] | None = None
     handoff: dict[str, Any] | None = None
+    # What a read tool returned this turn: the grounding gate (plan 8.5 gate 10) lets a price or
+    # policy card through only after the matching read.
+    read_services: set[tuple[str, str | None]] = field(default_factory=set)
+    read_policies: set[str] = field(default_factory=set)
+    returned_ids: set[str] = field(default_factory=set)  # ids the backend gave this turn
     urgent: bool = False  # a model raised reason "urgent": the server runs the urgent flow
 
 
@@ -111,6 +116,8 @@ class ToolExecutor:
             name: self._backend_handler(backend, name) for name in BACKEND_TOOLS
         }
         self._handlers["present_slots"] = lambda s, a, sink: _present_slots(backend, s, a, sink)
+        self._handlers["present_service"] = lambda s, a, sink: _present_service(backend, s, a, sink)
+        self._handlers["present_policy"] = lambda s, a, sink: _present_policy(backend, s, a, sink)
         self._handlers["present_appointment"] = lambda s, a, sink: _present_appointment(
             backend, s, a, sink
         )
@@ -180,6 +187,7 @@ class ToolExecutor:
             except TypeError as exc:
                 raise InvalidArguments from exc
             result = method(session, **args)
+            _note_read(name, args, result, sink)
             if name in STAGING_TOOLS:
                 staged_id = result["hold_id"] if name == "hold_slot" else result["request_id"]
                 sink.pending_action = {"type": STAGING_TOOLS[name], "id": staged_id}
@@ -219,4 +227,60 @@ def _present_appointment(backend: Any, session: Session, args: dict[str, Any], s
         return {"error": "unknown_hold"}
     # Doctor, service, date and time only: no patient name or health detail (plan 8.4).
     sink.ui.append({"type": "appointment", "actions": ["confirm", "discard"], **described})
+    return {"presented": True}
+
+
+def _note_read(tool: str, args: dict[str, Any], result: dict[str, Any], sink: RunSink) -> None:
+    """Remember what was read, and which backend ids the patient must never see in a reply."""
+    if tool == "get_service_details":
+        sink.read_services.add((str(args.get("service_id")), args.get("doctor_id")))
+    elif tool == "get_policy":
+        sink.read_policies.add(str(args.get("key")))
+    sink.returned_ids |= _ids_in(result)
+
+
+def _ids_in(value: Any) -> set[str]:
+    found: set[str] = set()
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if (key.endswith("_id") or key == "slot_token") and isinstance(item, str) and item:
+                if len(item) >= 6 or not item.isdigit():
+                    found.add(item)
+            else:
+                found |= _ids_in(item)
+    elif isinstance(value, list):
+        for item in value:
+            found |= _ids_in(item)
+    return found
+
+
+def _present_service(backend: Any, session: Session, args: dict[str, Any], sink: RunSink):
+    service_id, doctor_id = str(args.get("service_id", "")), args.get("doctor_id")
+    if (service_id, doctor_id) not in sink.read_services:
+        return {"error": "read_first"}
+    # The server re-reads the backend: the price and duration are never the model's words.
+    details = backend.get_service_details(
+        session, **({"service_id": service_id} | ({"doctor_id": doctor_id} if doctor_id else {}))
+    )
+    card: dict[str, Any] = {
+        "type": "service",
+        "name": details["name"],
+        "duration_min": details["duration_min"],
+        "prep_instructions": details.get("prep_instructions", ""),
+        "price": details["price"],
+        "currency": details["currency"],
+        "price_kind": details["price_kind"],
+    }
+    if doctor_id:
+        card["doctor_name"] = backend.get_doctor(session, doctor_id)["name"]
+    sink.ui.append(card)
+    return {"presented": True}
+
+
+def _present_policy(backend: Any, session: Session, args: dict[str, Any], sink: RunSink):
+    key = str(args.get("key", ""))
+    if key not in sink.read_policies:
+        return {"error": "read_first"}
+    policy = backend.get_policy(session, key)
+    sink.ui.append({"type": "policy", "key": key, "title": policy["title"], "body": policy["body"]})
     return {"presented": True}

@@ -395,3 +395,7 @@ evals to run (`python -m assistant.ci_scope`). The request layout is a stable sh
 sorted tools first, then the agent text, then session context, then today's date, then the fenced
 patient message last. Tests: `assistant/tests/test_rollout.py` and `test_ci_scope.py`. Monitoring,
 alerts and the outage steps are in `docs/runbook.md`.
+
+## Issue #44: FAQ Agent live
+
+The FAQ Agent is a separate specialist, live behind the orchestrator. The fold of FAQ into the orchestrator is a PROVISIONAL GO from the spike and is not applied here. The 95.0% (95 of 100) routing figure was measured on the stand-in model openai/gpt-oss-120b, not the production model, and stays PROVISIONAL. The orchestrator prompt is unchanged. Also added: a two-clarification handoff limit and internal-id scrubbing in replies.

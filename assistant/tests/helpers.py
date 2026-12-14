@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime
 
 from assistant.clock import FakeClock
-from assistant.runtime import Session
+from assistant.runtime import Config, Session
 from assistant.stub_backend import StubBackend
 
 # Tuesday 2026-12-01 09:30 IST. "Saturday" in these tests is 2026-12-05.
@@ -35,3 +35,7 @@ def last_tool_result(request) -> dict:
 
 def tool_names(request) -> set[str]:
     return {tool["name"] for tool in request.tools}
+
+
+# The FAQ Agent is live (#44). Tests that only need "a delegation happened" keep it stubbed.
+FAQ_STUBBED = Config(live_agents=frozenset({"booking"}))
