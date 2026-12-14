@@ -219,6 +219,16 @@ def test_a_repeat_call_does_not_move_an_open_ticket_to_another_branch(seeded_db,
     assert rows(seeded_db)[0].branch_id == first_branch
 
 
+def test_a_repeat_call_with_an_invalid_branch_returns_the_open_ticket(seeded_db, client, sms):
+    patient = sign_in(client, sms)
+    branch_id = branches(seeded_db)[0].id
+    first = create(client, patient, branch_id)
+    repeat = create(client, patient, 999_999)
+    assert repeat.status_code == 200
+    assert repeat.json()["handoff"]["id"] == first.json()["handoff"]["id"]
+    assert [r.branch_id for r in rows(seeded_db)] == [branch_id]
+
+
 def test_the_ticket_view_only_shows_the_patients_own_ticket(seeded_db, client, sms):
     branch_id = branches(seeded_db)[0].id
     create(client, sign_in(client, sms, 1), branch_id)

@@ -499,10 +499,14 @@ def test_a_service_can_be_taken_off_sale(client, admin, priced):
 
 def test_duration_plus_buffer_cannot_exceed_a_day(client, admin, base, priced):
     too_long = {"duration_min": 1000, "buffer_min": 500}
-    assert create_service_raw(client, admin, base, **too_long).status_code == 422
+    refused = create_service_raw(client, admin, base, **too_long)
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["code"] == "invalid_service"
     path = f"/admin/services/{priced.service['id']}"
     ok(call(client, admin, "PATCH", path, {"duration_min": 1000}))
-    assert call(client, admin, "PATCH", path, {"buffer_min": 500}).status_code == 422
+    refused = call(client, admin, "PATCH", path, {"buffer_min": 500})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["code"] == "invalid_service"
     assert (
         call(client, admin, "PATCH", path, {"duration_min": 1000, "buffer_min": 440}).status_code
         == 200
@@ -537,7 +541,9 @@ def test_an_inactive_service_cannot_be_linked_to_a_doctor(client, admin, base):
     assert created.status_code == 409
     assert created.json()["detail"]["code"] == "service_inactive"
     path = f"/admin/doctors/{clinic.doctor['id']}/services/{off['id']}"
-    assert call(client, admin, "PUT", path, {"price_override": None}).status_code == 409
+    linked = call(client, admin, "PUT", path, {"price_override": None})
+    assert linked.status_code == 409
+    assert linked.json()["detail"]["code"] == "service_inactive"
 
 
 def test_the_admin_list_routes_do_not_open_write_transactions(client, admin, base, monkeypatch):
