@@ -8,7 +8,9 @@ MSY-06 need the real database and Redis; they are in backend/tests/test_messy_tu
 Whether a real model follows a Hindi message is measured separately, not here.
 """
 
-from assistant.language import ENGLISH_ONLY_NOTE
+import pytest
+
+from assistant.language import ENGLISH_ONLY_NOTE, is_non_english
 from assistant.model import ScriptedModel, calls, say
 from assistant.runtime import run_turn
 
@@ -285,3 +287,69 @@ def test_msy_05_several_intents_are_handled_in_order_and_a_second_write_waits():
     assert result.pending_action["type"] == "cancellation"  # the first write waits for Confirm
     assert backend.pending_action(session)["type"] == "cancellation"
     assert [c["type"] for c in result.ui].count("appointment") == 2  # staged card, then shown again
+
+
+# ------------------------------------------------------- language detection edge cases (#50)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "¿Cómo puedo cancelar?",
+        "Bonjour",
+        "Não",
+        "Hola, quiero una cita",
+        "Merci beaucoup",
+        "Obrigado",
+        "fees kitni?",
+        "appointment chahiye",
+        "cancel kardo",
+    ],
+)
+def test_lng_detects_short_romance_and_romanised_hindi(message):
+    assert is_non_english(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I want to book an appointment",
+        "Please cancel my appointment",
+        "The fees are par for the course, it is from me to the clinic",
+        "We will see you at the cafe near the clinic, a resume is not needed",
+        "hi, can I move it to Saturday?",
+        "What is the fee for cardiology?",
+    ],
+)
+def test_lng_plain_english_is_not_flagged(message):
+    assert not is_non_english(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "par hum se",
+        "I will park the car, then hum along, see you se",
+        "café",
+        "I read a résumé at the café, a naïve question",
+        "Is the clinic open aaj?",
+        "The kal is not mine",
+    ],
+)
+def test_lng_ambiguous_words_and_accented_loanwords_are_not_flagged(message):
+    assert not is_non_english(message)
+
+
+@pytest.mark.parametrize("message", ["aaj slot hai?", "kal ka slot", "mein aur aap"])
+def test_lng_two_distinct_weak_hindi_words_flag(message):
+    assert is_non_english(message)
+
+
+def test_lng_a_repeated_weak_hindi_word_does_not_reach_the_threshold():
+    assert not is_non_english("kal kal kal")
+
+
+def test_lng_decomposed_accents_are_detected_after_nfc_normalisation():
+    assert is_non_english("Espan\u0303a")  # n + combining tilde
+    assert is_non_english("Nao\u0303")  # o + combining tilde (not "Nao")
+    assert not is_non_english("cafe\u0301")  # decomposed café stays English
