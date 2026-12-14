@@ -32,6 +32,7 @@ from app.cache import make_redis
 from app.clock import Clock, SystemClock
 from app.config import Settings
 from app.db import make_engine
+from app.dev_routes import dev_routes_enabled, register_dev_routes
 from app.metrics import Metrics
 from app.monitoring import Monitor, Thresholds
 from app.notifications.email import EmailProvider, get_email_provider
@@ -86,6 +87,12 @@ def create_app(
         app.state.engine, settings, app.state.email, app.state.metrics
     )
     app.state.staff_accounts = StaffAccountService(app.state.engine, settings, app.state.sms)
+    if settings.assistant_mode == "local-scripted" and assistant_model is None:
+        # Local only (Settings refuses it elsewhere): a labelled script, no model key.
+        from app.local_assistant import LocalKeywordClassifier, LocalScriptedModel
+
+        assistant_model = LocalScriptedModel(app.state.engine, clock)
+        assistant_classifier = assistant_classifier or LocalKeywordClassifier()
     app.state.assistant_model = assistant_model
     app.state.assistant_classifier = assistant_classifier
     # The pre-screen's breaker, full-card list and outage record, shared by every worker (#118).
@@ -127,6 +134,8 @@ def create_app(
     app.include_router(admin.router)
     app.include_router(agent_rollout.router)
     app.include_router(assistant.router)
+    if dev_routes_enabled(settings, app.state.sms):
+        register_dev_routes(app)
     return app
 
 

@@ -1,6 +1,7 @@
 """Settings come from environment variables (see ``.env.example``). No secrets in the repo."""
 
 from ipaddress import ip_network
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,6 +25,9 @@ class Settings(BaseSettings):
     database_sslrootcert: str | None = None
     redis_url: str = "redis://localhost:6379/0"
     sms_provider: str = "fake"
+    # "local-scripted": a fixed script stands in for the model so the chat answers without a key.
+    # Local only: Settings refuses it anywhere else (app/local_assistant.py).
+    assistant_mode: Literal["", "local-scripted"] = ""
     # MSG91 (sms_provider="msg91"). All three come from the environment, never the repo. The auth
     # key is a secret. Template ids are the DLT-approved ids, keyed by catalog key
     # (app/notifications/templates.py), e.g. MSG91_TEMPLATE_IDS='{"login_otp": "..."}'.
@@ -73,6 +77,15 @@ class Settings(BaseSettings):
         for entry in value:
             ip_network(entry, strict=False)  # raises ValueError on anything else
         return value
+
+    @model_validator(mode="after")
+    def local_scripted_assistant_is_local_only(self) -> "Settings":
+        if self.assistant_mode == "local-scripted" and self.environment != "local":
+            raise ValueError(
+                "assistant_mode local-scripted is for ENVIRONMENT=local only "
+                f"(this is {self.environment})"
+            )
+        return self
 
     @model_validator(mode="after")
     def msg91_is_fully_configured(self) -> "Settings":

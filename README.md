@@ -12,12 +12,17 @@ Needs Python 3.11+ and Docker.
 docker compose up -d db redis          # PostgreSQL 16 and Redis 7 (also creates the test database)
 cd backend
 python -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]'
+pip install -e '.[dev]' -e ../assistant   # the backend imports the assistant package
 cp ../.env.example .env                # defaults match docker-compose.yml
 alembic upgrade head                   # schema, default policies and retention rows
 python -m seed.load                    # demo clinic: 2 branches, 10 specialties, 30 doctors
+python -m seed.dev_users               # local only: demo staff, admin and patient logins
 uvicorn app.main:app_factory --factory --reload
+celery -A app.jobs.celery_app.celery_app worker --beat --loglevel=INFO   # second terminal: scheduled jobs
 ```
+
+The full fresh-clone guide (front end, demo logins, reading the patient sign-in code, the
+keyless local chat, every test suite) is `docs/running-locally.md`.
 
 `curl localhost:8000/health` checks PostgreSQL and Redis. `docker compose up` runs the whole
 stack, including a Celery worker with its scheduled jobs (retention, handoff auto-close, pending cleanup, SMS reminders).

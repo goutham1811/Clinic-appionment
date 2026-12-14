@@ -28,7 +28,7 @@ services:
       retries: 10
 
   backend:
-    build: ./backend
+    build: {context: ., dockerfile: backend/Dockerfile}
     environment: &app-env
       ENVIRONMENT: local
       DATABASE_URL: postgresql+psycopg://clinic:clinic@db:5432/clinic
@@ -42,7 +42,7 @@ services:
       redis: {condition: service_healthy}
 
   worker:
-    build: ./backend
+    build: {context: ., dockerfile: backend/Dockerfile}
     environment: *app-env
     command: celery -A app.jobs.celery_app.celery_app worker --beat --loglevel=INFO
     depends_on:
