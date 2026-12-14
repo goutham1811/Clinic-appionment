@@ -285,3 +285,43 @@ def test_msy_05_several_intents_are_handled_in_order_and_a_second_write_waits():
     assert result.pending_action["type"] == "cancellation"  # the first write waits for Confirm
     assert backend.pending_action(session)["type"] == "cancellation"
     assert [c["type"] for c in result.ui].count("appointment") == 2  # staged card, then shown again
+
+
+# ------------------------------------------------------- language detection edge cases (#50)
+
+import pytest  # noqa: E402
+
+from assistant.language import is_non_english  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "¿Cómo puedo cancelar?",
+        "Bonjour",
+        "Não",
+        "Hola, quiero una cita",
+        "Merci beaucoup",
+        "Obrigado",
+        "fees kitni?",
+        "appointment chahiye",
+        "cancel kardo",
+    ],
+)
+def test_lng_detects_short_romance_and_romanised_hindi(message):
+    assert is_non_english(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I want to book an appointment",
+        "Please cancel my appointment",
+        "The fees are par for the course, it is from me to the clinic",
+        "We will see you at the cafe near the clinic, a resume is not needed",
+        "hi, can I move it to Saturday?",
+        "What is the fee for cardiology?",
+    ],
+)
+def test_lng_plain_english_is_not_flagged(message):
+    assert not is_non_english(message)
