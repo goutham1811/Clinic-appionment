@@ -352,3 +352,34 @@ def test_one_alert_is_raised_per_outage_not_per_message():
     screen.screen(NOT_BOOKING, session_id="s")
     screen.screen(NOT_BOOKING, session_id="s")
     assert alerts.names == ["urgent_classifier_outage"]
+
+
+def test_the_reminder_with_no_branches_has_no_dangling_contact():
+    from assistant.prescreen.guidance import unscreened_reminder
+
+    assert unscreened_reminder([], None) == "If anyone needs urgent help, call 112 or 108."
+
+
+def test_a_call_that_started_before_the_probe_cannot_change_the_breaker():
+    from assistant.prescreen.breaker import CircuitBreaker
+    from assistant.prescreen.storage import BreakerState
+
+    clock = FakeClock(START)
+    breaker = CircuitBreaker(clock, failure_threshold=1, open_seconds=60)
+    assert breaker.allow()
+    breaker.record_failure()  # open
+    clock.advance(seconds=61)
+    assert breaker.allow()  # this thread claims the probe
+
+    def stale_call_finishes():  # a slow call from before the breaker opened
+        breaker.record_success()
+        breaker.record_failure()
+
+    worker = threading.Thread(target=stale_call_finishes)
+    worker.start()
+    worker.join()
+
+    state = breaker._storage.breaker_state()
+    assert state.probing and state.opened_at is not None  # still waiting for the probe
+    breaker.record_success()  # the probe's own outcome counts
+    assert breaker._storage.breaker_state() == BreakerState()

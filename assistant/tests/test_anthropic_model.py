@@ -83,7 +83,12 @@ def test_the_adapter_sends_the_request_and_reads_text_tool_calls_and_usage(serve
 
     [body] = bodies
     assert body["model"] == "claude-sonnet-5-5" and body["max_tokens"] == 321
-    assert body["system"] == "SYSTEM" and body["tools"] == REQUEST.tools
+    assert body["system"] == [
+        {"type": "text", "text": "SYSTEM", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert body["tools"][:-1] == REQUEST.tools[:-1]
+    assert body["tools"][-1] == {**REQUEST.tools[-1], "cache_control": {"type": "ephemeral"}}
+    assert "cache_control" not in REQUEST.tools[-1]  # the caller's request is not changed
     assert body["thinking"] == {"type": "between_tools"}
     assert reply.text == "Checking."
     assert reply.tool_uses == [

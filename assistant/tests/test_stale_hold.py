@@ -42,3 +42,17 @@ def test_a_hold_that_expired_between_turns_is_dropped_from_the_orchestrator_cont
     first_request = model.requests[0]
     assert "hold_pending=False" in str(first_request.messages)
     assert hold_id not in str(first_request.messages)
+
+
+def test_get_availability_refuses_an_unknown_or_mismatched_doctor():
+    import pytest
+
+    from assistant.stub_backend import BackendError
+
+    _, backend, session = make_world()
+    for doctor_id in ("doctor-nope", backend._doctor_id("branch-2", "cardiology")):
+        with pytest.raises(BackendError) as refused:
+            backend.get_availability(session, **AVAILABILITY, doctor_id=doctor_id)
+        assert refused.value.code == "unknown_doctor"
+    own = backend._doctor_id("branch-1", "cardiology")
+    assert backend.get_availability(session, **AVAILABILITY, doctor_id=own)["slots"]

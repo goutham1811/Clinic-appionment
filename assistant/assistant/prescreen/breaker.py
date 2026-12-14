@@ -8,6 +8,7 @@ so tests move time without waiting.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from datetime import timedelta
 
@@ -32,21 +33,36 @@ class CircuitBreaker:
         self._open_for = timedelta(seconds=open_seconds)
         self._storage = storage or InMemoryStorage()
         self._seen = BreakerState()
+        # Whether this thread's current call is the probe. A call that was already running when
+        # the breaker opened must not close or reopen it while the probe is out.
+        self._local = threading.local()
 
     def allow(self) -> bool:
         """May the classifier be called now? Claims the probe when the open period is over."""
         state = self._seen = self._storage.breaker_state()
+        self._local.probe = False
         if state.opened_at is None:
             return True
         if state.probing or self._clock.now() - state.opened_at < self._open_for:
             return False
-        return self._storage.claim_probe(self._open_seconds)
+        self._local.probe = self._storage.claim_probe(self._open_seconds)
+        return self._local.probe
+
+    def _stale(self) -> bool:
+        """A probe is out and this call is not it: its outcome is old news."""
+        probe = getattr(self._local, "probe", False)
+        self._local.probe = False
+        return self._storage.breaker_state().probing and not probe
 
     def record_success(self) -> None:
+        if self._stale():
+            return
         if self._seen != BreakerState():
             self._storage.save_breaker_state(BreakerState())
 
     def record_failure(self) -> None:
+        if self._stale():
+            return
         state = self._storage.breaker_state()
         failures = state.failures + 1
         if state.probing or failures >= self._threshold:
