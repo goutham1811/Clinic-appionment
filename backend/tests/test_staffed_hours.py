@@ -5,6 +5,8 @@ Unit tests, no database. Branch time is IST (UTC+5:30). 2026-03-02 is a Monday.
 
 from datetime import UTC, datetime
 
+import pytest
+
 from app.staffed_hours import desk_is_staffed, next_desk_opening
 
 TZ = "Asia/Kolkata"
@@ -68,3 +70,18 @@ def test_twenty_four_hours():
 def test_no_staffed_hours_configured_means_the_desk_is_not_staffed():
     assert not desk_is_staffed({}, TZ, utc(2026, 3, 2, 3, 30))
     assert next_desk_opening({}, TZ, utc(2026, 3, 2, 3, 30)) is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["08:99", "08:60", "25:00", "24:30", "-1:00", "8", "08:00:00", "ab:cd", ""],
+)
+def test_malformed_times_mean_the_desk_is_never_staffed(bad):
+    hours = {"days": "daily", "from": bad, "to": "20:00"}
+    assert not desk_is_staffed(hours, TZ, utc(2026, 3, 2, 5, 0))
+    assert next_desk_opening(hours, TZ, utc(2026, 3, 2, 5, 0)) is None
+
+
+def test_the_end_of_the_day_is_written_24_00_only():
+    hours = {"days": "daily", "from": "08:00", "to": "24:00"}
+    assert desk_is_staffed(hours, TZ, utc(2026, 3, 2, 12, 0))

@@ -220,6 +220,13 @@ def _open_handoff(conn: Connection, account_id: int, *, lock: bool = False) -> A
     ).one_or_none()
 
 
+# Review notes kept as decisions, not defects (#76):
+# - A repeat create_handoff call returns the open ticket before the branch is resolved, so a
+#   bad branch_id on a repeat call is ignored: a ticket never moves branch.
+# - staff_view_ticket does not filter closed tickets (the inbox does): staff may open a closed
+#   ticket of their own branch from a link, and every view is audited.
+# - The urgent emergency-contact alert is at-least-once (decided by the captain): a duplicate
+#   is possible after the 120 s retry window.
 def create_handoff(
     engine: Engine,
     account_id: int,

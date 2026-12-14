@@ -19,10 +19,10 @@ SEARCH_DAYS = 8  # any weekly pattern opens again within a week
 
 def _minutes(value: str) -> int:
     hours, minutes = value.split(":")
-    total = int(hours) * 60 + int(minutes)
-    if not 0 <= total <= MINUTES_PER_DAY:
+    h, m = int(hours), int(minutes)
+    if not (0 <= h <= 24 and 0 <= m < 60) or (h == 24 and m != 0):
         raise ValueError(value)
-    return total
+    return h * 60 + m
 
 
 def _parse(hours: dict[str, Any]) -> tuple[frozenset[int], int, int] | None:

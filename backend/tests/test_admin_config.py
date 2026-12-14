@@ -497,6 +497,62 @@ def test_a_service_can_be_taken_off_sale(client, admin, priced):
     assert call(client, admin, "GET", "/admin/services").json()["services"][0]["active"] is False
 
 
+def test_duration_plus_buffer_cannot_exceed_a_day(client, admin, base, priced):
+    too_long = {"duration_min": 1000, "buffer_min": 500}
+    assert create_service_raw(client, admin, base, **too_long).status_code == 422
+    path = f"/admin/services/{priced.service['id']}"
+    ok(call(client, admin, "PATCH", path, {"duration_min": 1000}))
+    assert call(client, admin, "PATCH", path, {"buffer_min": 500}).status_code == 422
+    assert (
+        call(client, admin, "PATCH", path, {"duration_min": 1000, "buffer_min": 440}).status_code
+        == 200
+    )
+    assert call(client, admin, "PATCH", path, {"buffer_min": 441}).status_code == 422
+
+
+def create_service_raw(client, admin, base, **overrides):
+    body = {
+        "name": "Long service",
+        "specialty_id": base.specialty,
+        "appointment_type": "consultation",
+        "duration_min": 30,
+        "price": "500.00",
+        **overrides,
+    }
+    return call(client, admin, "POST", "/admin/services", body)
+
+
+def test_an_inactive_service_cannot_be_linked_to_a_doctor(client, admin, base):
+    clinic = new_clinic(client, admin, base)
+    off = create_service(client, admin, base, name="Retired")
+    ok(call(client, admin, "PATCH", f"/admin/services/{off['id']}", {"active": False}))
+    body = {
+        "branch_id": clinic.branch["id"],
+        "specialty_id": base.specialty,
+        "shift_id": clinic.shift["id"],
+        "display_name": "Dr. Other",
+        "service_ids": [off["id"]],
+    }
+    created = call(client, admin, "POST", "/admin/doctors", body)
+    assert created.status_code == 409
+    assert created.json()["detail"]["code"] == "service_inactive"
+    path = f"/admin/doctors/{clinic.doctor['id']}/services/{off['id']}"
+    assert call(client, admin, "PUT", path, {"price_override": None}).status_code == 409
+
+
+def test_the_admin_list_routes_do_not_open_write_transactions(client, admin, base, monkeypatch):
+    engine = client.app.state.engine
+    begun = []
+    real_begin = engine.begin
+    monkeypatch.setattr(engine, "begin", lambda *a, **k: begun.append(1) or real_begin(*a, **k))
+    ok(call(client, admin, "GET", "/admin/monitoring"))  # a read with no change of its own
+    baseline = len(begun)  # the session check and its bookkeeping
+    for path in ("branches", "shifts", "services", "doctors", "policies", "users"):
+        begun.clear()
+        ok(call(client, admin, "GET", f"/admin/{path}"))
+        assert len(begun) == baseline, path
+
+
 # ---- STF-19 and AVL-10: policies ----
 
 
