@@ -63,3 +63,15 @@ test("an urgent message shows the emergency card with 112 or 108 and the branch 
   await expect(card).toContainText("108");
   await expect(card).toContainText("+91 00000 00109");
 });
+
+test("E2E-14: an anonymous visitor asks a question, then asks to book: OTP appears and booking continues", async ({ page, request }) => {
+  await openChat(page);
+  await say(page, "Are you open at night?");
+  await expect(page.getByText("Okay.")).toBeVisible();
+  await expect(page.getByRole("form", { name: "Verify your phone" })).toHaveCount(0);
+
+  await say(page, "Please book me a doctor");
+  await verify(page, request);
+  await expect(page.getByText("not booked yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+});

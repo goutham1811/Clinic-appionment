@@ -8,7 +8,6 @@ orchestrator and FAQ until OTP. Nothing in a log line, audit row or URL carries 
 
 import json
 import logging
-import secrets
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -16,7 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
 from app import conversations
+from app.anonymous_caps import TOKEN_HEADER, new_session_token, valid_session_id
 from app.audit import write_audit
+from app.auth.client_ip import client_ip
 from app.auth.deps import _bearer_token
 from app.auth.sessions import SessionExpired, Unauthenticated, resolve_session
 from app.monitoring import ROLLOUT_STATE_UNREADABLE
@@ -42,14 +43,25 @@ MAX_SESSION_STATES = 1000  # signed-in sessions kept in memory; the least recent
 
 
 def _session_for(request: Request):
-    """An anonymous session when no token is sent; 401 ``session_expired`` for a dead one."""
+    """An anonymous session when no token is sent; 401 ``session_expired`` for a dead one.
+
+    An anonymous visitor keeps one id across messages by sending back the signed token the server
+    issued (``X-Anonymous-Session``); a missing or forged one gets a fresh id, and the IP and
+    daily caps still bind it (D49). ``anonymous_token`` is set only when a new one was issued.
+    """
     from assistant.runtime import Session
 
     token = _bearer_token(request)
     if token is None:
-        return Session(
-            session_id=f"anon-{secrets.token_hex(8)}", authenticated=False, account_id=""
-        )
+        secret = request.app.state.settings.auth_secret
+        known = valid_session_id(secret, request.headers.get(TOKEN_HEADER))
+        issued = None
+        if known is None:
+            issued = new_session_token(secret)
+            known = valid_session_id(secret, issued)
+        session = Session(session_id=f"anon-{known}", authenticated=False, account_id="")
+        request.state.anonymous_token = issued
+        return session
     try:
         found = resolve_session(request.app.state.engine, token, request.app.state.clock.now())
     except (SessionExpired, Unauthenticated):
@@ -96,6 +108,28 @@ def _unavailable_message(engine, branch_id: int) -> str:
         f"The assistant is not available right now. {call} "
         "An appointment already held for you can still be confirmed with its button."
     )
+
+
+def _capped_reply(engine, branch_id: int, verdict: str) -> str:
+    """Server-authored, so no model is asked: branch phone, 112/108, and for the session cap an
+    OTP offer (D41, D48, D49)."""
+    from assistant.prescreen.guidance import unscreened_reminder
+
+    with engine.connect() as conn:
+        phone = conn.execute(
+            text("SELECT phone FROM branches WHERE id = :id"), {"id": branch_id}
+        ).scalar()
+    call = f"the branch on {phone}" if phone else "the branch"
+    if verdict == "ip":
+        lead = f"Too many requests from this network, try again later or call {call}."
+    elif verdict == "daily":
+        lead = f"The assistant is very busy today. Please call {call}."
+    else:
+        lead = (
+            "You have reached the limit for chatting without verifying. "
+            f"Please call {call}, or verify your phone number with a one-time code to continue."
+        )
+    return f"{lead}\n\n{unscreened_reminder(_branch_contacts(engine), str(branch_id))}"
 
 
 def _note_rollout_unreadable(state, reason: str) -> None:
@@ -154,6 +188,45 @@ def _events(result, turn) -> list[dict[str, Any]]:
     return events
 
 
+def _respond(request: Request, events: list[dict[str, Any]]) -> Response:
+    issued = getattr(request.state, "anonymous_token", None)
+    if issued:
+        events = [*events, {"type": "anon_session", "token": issued}]
+    return Response(
+        "".join(_line(e) for e in [*events, {"type": "done"}]), media_type="application/x-ndjson"
+    )
+
+
+def _anonymous_cap(request: Request, state, body: TurnRequest, session) -> Response | None:
+    """Over a cap, answer from the server with no model call (D49). The urgent keyword stage
+    runs first and is never counted or blocked: a keyword hit takes the normal path."""
+    from assistant.executor import session_hash
+    from assistant.prescreen.keywords import keyword_hit
+
+    if keyword_hit(body.message) is not None:
+        return None
+    caps = state.anonymous_caps
+    ip = client_ip(request, state.settings.trusted_proxy_hops)
+    verdict = caps.check(session_id=session.session_id, ip=ip, now=state.clock.now())
+    if verdict == "ok":
+        return None
+    state.monitor.record_turn(
+        session_hash=session_hash(session.session_id),
+        result=None,
+        status="ok",
+        urgent=False,
+        authenticated=False,
+    )
+    state.monitor.metrics.inc(f"assistant_anonymous_capped_{verdict}")
+    log.info("assistant_turn capped=%s authenticated=False", verdict)  # no text, no IP
+    events: list[dict[str, Any]] = [
+        {"type": "text", "delta": _capped_reply(state.engine, body.branch_id, verdict)}
+    ]
+    if verdict == "session":
+        events.append({"type": "otp_required"})
+    return _respond(request, events)
+
+
 @router.post("/assistant/turn")
 def assistant_turn(body: TurnRequest, request: Request) -> Response:
     state = request.app.state
@@ -176,6 +249,10 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
 
     session = _session_for(request)
     monitor = state.monitor
+    if not session.authenticated:
+        capped = _anonymous_cap(request, state, body, session)
+        if capped is not None:
+            return capped
     prescreen = PreScreen(
         classifier,
         state.clock,
@@ -217,7 +294,7 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
                 session=session,
                 message=body.message,
                 config=Config(
-                    disabled_agents=frozenset({"reschedule", "cancellation", "faq"}),
+                    disabled_agents=frozenset({"reschedule", "cancellation"}),
                     rollout=state.rollout,
                 ),
             )
@@ -280,5 +357,5 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
         result.urgent,
         session.authenticated,
     )
-    events = _events(result, turn) + [{"type": "done"}]
-    return Response("".join(_line(e) for e in events), media_type="application/x-ndjson")
+    events = _events(result, turn)
+    return _respond(request, events)

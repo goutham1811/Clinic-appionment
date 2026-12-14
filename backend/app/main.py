@@ -6,6 +6,7 @@ from typing import Any
 from assistant.prescreen.storage import FallbackStorage
 from fastapi import FastAPI
 
+from app.anonymous_caps import AnonymousCaps
 from app.api import (
     account_privacy,
     admin,
@@ -37,7 +38,7 @@ from app.metrics import Metrics
 from app.monitoring import Monitor, Thresholds
 from app.notifications.email import EmailProvider, get_email_provider
 from app.notifications.sms import SmsProvider, get_sms_provider
-from app.prescreen_storage import SharedPrescreenStorage
+from app.prescreen_storage import SharedPrescreenStorage, make_prescreen_redis
 from app.rollout_store import PgRolloutStore, RolloutControl
 from app.staff_accounts import StaffAccountService
 
@@ -100,6 +101,7 @@ def create_app(
         SharedPrescreenStorage.create(settings, app.state.engine)
     )
     app.state.assistant_sessions = OrderedDict()
+    app.state.anonymous_caps = AnonymousCaps(settings, make_prescreen_redis(settings))
     if assistant_model is not None:
         from assistant.rollout import SharedRollout
 

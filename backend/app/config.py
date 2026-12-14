@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     otp_per_phone_per_hour: int = Field(3, gt=0, le=20)
     otp_per_ip_per_hour: int = Field(10, gt=0, le=100)
     otp_per_allowlisted_ip_per_hour: int = Field(50, gt=0, le=1000)  # branch allow-list (D48)
+    # Anonymous chat caps (plan D41, D49). Counted apart from the OTP limits above.
+    anonymous_messages_per_session: int = Field(20, gt=0, le=1000)
+    anonymous_messages_per_ip_per_hour: int = Field(100, gt=0, le=100000)
+    anonymous_daily_message_budget: int = Field(1000, gt=0, le=10000000)  # placeholder (D49)
     otp_branch_ip_allowlist: list[str] = []  # IP addresses or networks, e.g. "198.51.100.0/24"
     # Proxies in front of the app that we trust. 0: read the socket address and ignore
     # X-Forwarded-For. N: the client is the Nth entry from the right of X-Forwarded-For, i.e.
