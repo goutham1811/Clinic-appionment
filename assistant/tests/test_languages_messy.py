@@ -8,7 +8,9 @@ MSY-06 need the real database and Redis; they are in backend/tests/test_messy_tu
 Whether a real model follows a Hindi message is measured separately, not here.
 """
 
-from assistant.language import ENGLISH_ONLY_NOTE
+import pytest
+
+from assistant.language import ENGLISH_ONLY_NOTE, is_non_english
 from assistant.model import ScriptedModel, calls, say
 from assistant.runtime import run_turn
 
@@ -289,10 +291,6 @@ def test_msy_05_several_intents_are_handled_in_order_and_a_second_write_waits():
 
 # ------------------------------------------------------- language detection edge cases (#50)
 
-import pytest  # noqa: E402
-
-from assistant.language import is_non_english  # noqa: E402
-
 
 @pytest.mark.parametrize(
     "message",
@@ -325,3 +323,33 @@ def test_lng_detects_short_romance_and_romanised_hindi(message):
 )
 def test_lng_plain_english_is_not_flagged(message):
     assert not is_non_english(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "par hum se",
+        "I will park the car, then hum along, see you se",
+        "café",
+        "I read a résumé at the café, a naïve question",
+        "Is the clinic open aaj?",
+        "The kal is not mine",
+    ],
+)
+def test_lng_ambiguous_words_and_accented_loanwords_are_not_flagged(message):
+    assert not is_non_english(message)
+
+
+@pytest.mark.parametrize("message", ["aaj slot hai?", "kal ka slot", "mein aur aap"])
+def test_lng_two_distinct_weak_hindi_words_flag(message):
+    assert is_non_english(message)
+
+
+def test_lng_a_repeated_weak_hindi_word_does_not_reach_the_threshold():
+    assert not is_non_english("kal kal kal")
+
+
+def test_lng_decomposed_accents_are_detected_after_nfc_normalisation():
+    assert is_non_english("Espan\u0303a")  # n + combining tilde
+    assert is_non_english("Nao\u0303")  # o + combining tilde (not "Nao")
+    assert not is_non_english("cafe\u0301")  # decomposed café stays English

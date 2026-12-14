@@ -10,6 +10,7 @@ positive costs one polite sentence; a miss costs nothing, as the model still ans
 from __future__ import annotations
 
 import re
+import unicodedata
 
 ENGLISH_ONLY_NOTE = "I can only reply in English for now, so I will do my best."
 LANGUAGE_FALLBACK = (
@@ -37,6 +38,7 @@ _WORD = re.compile(r"[^\W\d_]+")
 
 
 def is_non_english(message: str) -> bool:
+    message = unicodedata.normalize("NFC", message)  # so a decomposed n + ~ is still ñ
     if any(ch.isalpha() and ord(ch) > 0x24F for ch in message):
         return True
     lowered = message.lower()
@@ -45,4 +47,4 @@ def is_non_english(message: str) -> bool:
     words = _WORD.findall(lowered)
     if any(w in _HINDI_STRONG or w in _ROMANCE_WORDS for w in words):
         return True
-    return sum(w in _HINDI_WEAK for w in words) >= 2
+    return len(_HINDI_WEAK.intersection(words)) >= 2  # distinct words, so "kal kal" is not two
