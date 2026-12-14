@@ -9,7 +9,8 @@ Session ids and IPs are stored only as keyed hashes. Nothing here sees message t
 import hmac
 import logging
 import secrets
-from collections import defaultdict
+import time
+from collections import OrderedDict
 from datetime import datetime
 from typing import Literal
 
@@ -22,7 +23,7 @@ log = logging.getLogger("app.anonymous_caps")
 
 Verdict = Literal["ok", "session", "ip", "daily"]
 TOKEN_HEADER = "X-Anonymous-Session"
-REDIS_TIMEOUT_S = 0.1
+MAX_MEMORY_KEYS = 10_000
 
 
 def new_session_token(secret: str) -> str:
@@ -45,10 +46,27 @@ def _sign(secret: str, session_id: str) -> str:
 
 
 class AnonymousCaps:
-    def __init__(self, settings: Settings, redis: Redis | None):
+    def __init__(
+        self, settings: Settings, redis: Redis | None, max_memory_keys: int = MAX_MEMORY_KEYS
+    ):
         self._settings = settings
         self._redis = redis
-        self._memory: dict[str, int] = defaultdict(int)
+        self._max_memory_keys = max_memory_keys
+        self._memory: OrderedDict[str, tuple[int, float]] = OrderedDict()
+
+    def _incr_memory(self, key: str, ttl_s: int) -> int:
+        now = time.monotonic()
+        count, expires = self._memory.pop(key, (0, 0.0))
+        if expires <= now:
+            count = 0
+        count += 1
+        self._memory[key] = (count, now + ttl_s)
+        if len(self._memory) > self._max_memory_keys:
+            for k in [k for k, (_, exp) in self._memory.items() if exp <= now]:
+                del self._memory[k]
+            while len(self._memory) > self._max_memory_keys:
+                self._memory.popitem(last=False)
+        return count
 
     def _incr(self, key: str, ttl_s: int) -> int:
         if self._redis is not None:
@@ -59,8 +77,7 @@ class AnonymousCaps:
                 return int(pipe.execute()[0])
             except Exception as exc:  # noqa: BLE001  (fall back to memory; never fail the chat)
                 log.warning("anonymous_caps_redis_failed error=%s", type(exc).__name__)
-        self._memory[key] += 1
-        return self._memory[key]
+        return self._incr_memory(key, ttl_s)
 
     def check(self, *, session_id: str, ip: str, now: datetime) -> Verdict:
         """Count one non-urgent anonymous message and say which cap, if any, it is over."""
