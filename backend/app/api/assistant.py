@@ -253,6 +253,12 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
         capped = _anonymous_cap(request, state, body, session)
         if capped is not None:
             return capped
+    if not session.authenticated:
+        # An anonymous session keeps no server state, so the one-time English-only note lives
+        # in the same disposable cache as the caps.
+        session.task_state.language_note_shown = state.anonymous_caps.language_note_seen(
+            session.session_id
+        )
     prescreen = PreScreen(
         classifier,
         state.clock,
@@ -331,6 +337,11 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
     finally:
         backend.end_turn(session)
     turn = holder.get("turn")
+    if turn is not None and not session.authenticated and session.task_state.language_note_shown:
+        state.anonymous_caps.mark_language_note(session.session_id)
+    for item in turn.ui if turn is not None else []:
+        if item.get("type") == "handoff_offer":
+            item.setdefault("branch_id", body.branch_id)
     monitor.record_turn(
         session_hash=session_hash(session.session_id),
         result=turn,

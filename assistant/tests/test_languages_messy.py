@@ -74,13 +74,14 @@ def test_lng_02_a_hindi_faq_question_gets_an_english_answer_from_backend_data():
 # ----------------------------------------------------------------------------------- LNG-03
 
 
-def test_lng_03_a_language_it_cannot_follow_offers_the_branch_phone_or_a_handoff():
+def test_lng_03_an_anonymous_visitor_gets_the_branch_phone_and_no_handoff_offer():
     _, backend, session = make_world(authenticated=False)
 
     _, result = run(session, backend, [say("Could you tell me more?")], TAMIL)
 
     assert FALLBACK_PHONE in result.reply
-    assert any(c["type"] == "handoff_offer" for c in result.ui)
+    assert not any(c["type"] == "handoff_offer" for c in result.ui)  # a handoff needs sign-in
+    assert result.handoff is None
     assert result.delegations == 0
     assert note_count(result.reply) == 1
 
@@ -92,8 +93,29 @@ def test_lng_03_a_signed_in_patient_is_offered_a_handoff_without_opening_a_ticke
 
     [offer] = [c for c in result.ui if c["type"] == "handoff_offer"]
     assert offer["reason_code"] == "patient_request"
+    assert FALLBACK_PHONE in result.reply
     assert result.handoff is None  # the patient chooses; nothing is opened for them
     assert backend.open_handoff(session) is None
+
+
+def test_lng_03_a_followed_request_gets_no_fallback():
+    _, backend, session = make_world()
+
+    _, result = run(session, backend, cancel_script(), "kal ka appointment cancel karo")
+
+    assert FALLBACK_PHONE not in result.reply
+    assert not any(c["type"] == "handoff_offer" for c in result.ui)
+
+
+def test_lng_03_a_delegation_that_is_rejected_does_not_count_as_followed():
+    # An anonymous visitor cannot reach the cancellation agent, so the delegation is refused
+    # and the patient has been helped with nothing: the fallback must still be offered.
+    _, backend, session = make_world(authenticated=False)
+
+    _, result = run(session, backend, cancel_script(), "kal ka appointment cancel karo")
+
+    assert result.pending_action is None
+    assert FALLBACK_PHONE in result.reply
 
 
 def test_lng_03_an_urgent_message_in_another_language_still_gets_emergency_guidance():

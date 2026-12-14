@@ -392,6 +392,12 @@ class RealBackend:
         )
         return None if view["handoff"] is None else str(view["handoff"]["id"])
 
+    def branch_phones(self, session: Any) -> str:
+        """The phone of the branch the patient is on (all of them if none): a read, no ticket."""
+        branch_id = self._turn_branch.get(str(session.session_id))
+        bid = None if branch_id is None else _int(branch_id, "unknown_branch")
+        return ", ".join(b["phone"] for b in handoffs.anonymous_branches(self._engine, bid))
+
     def create_handoff(
         self,
         session: Any,
