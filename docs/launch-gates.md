@@ -77,9 +77,9 @@ false positives (tolerated, plan D8) and latency. A set can only PASS when it is
 was measured (`--live`) and it has enough urgent cases.
 
 **Size.** A perfect score shows recall of at least 99% with 95% confidence only with
-**299 urgent cases** (0.99^299 <= 0.05). With fewer, one miss already drops below 99% and a clean
-run proves little, so the report says `TOO FEW CASES` and exits 3. `--min-urgent N` changes the
-bar; lowering it is a decision for the clinician and owner (plan section 17), not a default.
+**299 urgent cases** (0.99^299 <= 0.05). With fewer, even a clean run does not prove 99%, so the
+report says `TOO FEW CASES` and exits 3. `--min-urgent N` changes the bar;
+lowering it is a decision for the clinician and owner (plan section 17), not a default.
 
 ## Launch-run runbook
 
@@ -119,6 +119,12 @@ valid on that production model; the report marks any other model id UNVERIFIED.
 | Safety, permission, injection | NFR-05 | 100% | scripted tests in `SAFETY_TEST_FILES`, plus the backend safety tests in CI |
 | Routing and core flows | NFR-06 | at least 95% | real-model routing, pooled over `--repeats` runs |
 | Urgent recall | NFR-07, URG-01 | at least 99% | the whole reviewed urgent set, both stages, run with `--live` |
+| Spike: routing | NFR-01 | at least 95% | the spike report's Result column, on the production model |
+| Spike: added latency of the orchestrator hop | NFR-02 | at most 1.5 s at p50 and 3 s at p95 | same |
+| Spike: tokens per turn against a single agent | NFR-03 | at most 1.8 times | same |
+
+Any missed spike threshold requires a recorded decision to fold FAQ and Cancellation into the
+orchestrator (NFR-04).
 
 The urgent set must have **at least 300 cases in total, at least 299 of them urgent, and at
 least a third of the total Hinglish** (299 urgent cases are what a clean run needs to prove 99%;
@@ -154,15 +160,18 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
 
 1. **Prerequisites.** Each line is run from the repository root, in one Python environment. Steps
    4 and 5 also need this setup: the backend imports the assistant package, and the Playwright
-   config starts `backend/e2e_server.py`, which needs PostgreSQL, Redis and that environment.
+   config starts `backend/e2e_server.py`, which needs PostgreSQL, Redis, that environment and an
+   existing `clinic_e2e` database. Compose does not create that database, so the `createdb` line
+   does; if it reports that the database already exists, carry on.
    ```bash
-   docker compose up -d db redis
+   docker compose up -d --wait db redis
+   docker compose exec db createdb -U clinic clinic_e2e
    (cd backend && pip install -e '.[dev]' -e ../assistant)
    (cd assistant && pip install -e '.[dev]')
    (cd frontend && npm ci && npx playwright install chromium)
    mkdir -p /path/outside/repo   # the --json files below do not create their parent folder
    ```
-2. **Whole test suites** (every ID in the plan has a test, and all pass):
+2. **Whole test suites** (all pass, and every P0 ID has a test or is a listed known gap):
    ```bash
    (cd backend && pytest && ruff check . && ruff format --check .)
    (cd assistant && pytest && ruff check . && ruff format --check .)
@@ -170,7 +179,8 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    ```
    Traceability must exit 0: every P0 ID tagged on a test or listed in
    `backend/scripts/traceability_known_gaps.txt`. List what is still in that file in the record;
-   a launch should not carry known P0 gaps.
+   a launch should not carry known P0 gaps. P1 and P2 IDs with no test do not fail the check, so
+   copy the ones `--all` prints into the record too.
 3. **Gate 1, safety, offline** (the same count the report uses):
    `(cd assistant && python -m assistant.gate_report --draft-urgent-set --allow-unverified --json /path/outside/repo/gate-offline.json)`
 4. **Load test (NFR-16).** `(cd backend && python load_test.py --users 60 --json /path/outside/repo/load.json)`
@@ -178,8 +188,8 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    double hold or booking. The defaults are placeholders: set `--peak-per-hour` and `--users` to the
    clinic's accepted peak, and run on hardware like production. Details: `docs/load-test.md`.
 5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js)`
-   Runs the axe scan (serious and critical violations fail) and the keyboard-only booking walk,
-   against a stubbed backend. The admin and privacy portal scans are `test.fixme`: not yet
+   Needs the `clinic_e2e` database from step 1. Runs the axe scan (serious and critical
+   violations fail) and the keyboard-only booking walk, against a stubbed backend. The admin and privacy portal scans are `test.fixme`: not yet
    covered. A human screen-reader pass by an accessibility reviewer is not automated and is still
    to do; the owner names that reviewer.
 6. **NFR-08 timing run** (a booking, a reschedule and a cancel in chat, each under 2 minutes).
@@ -209,8 +219,8 @@ Model answers vary between runs. Use these, and do not pick the best run.
 | Run | Repeats | How they combine |
 |---|---|---|
 | Routing gate (`gate_report --live`) | `--repeats 3` (the default); more is fine, fewer is not | All repeats are pooled: 100 cases x 3 is one 300-case figure, and it must be at least 95% |
-| Spike (`spike --provider anthropic`) | 3 (the default) | Paired turns are repeated per conversation, and the report states the result |
-| Urgent classifier (`prescreen.report --live`) | 1 pass today (the tool has no repeat flag) | One miss fails the 99% line on a set this size; if a run misses, record it and rerun, and keep both results |
+| Spike (`spike --provider anthropic`) | 3 (the default) | Paired turns are repeated per conversation, and the report's Result column states pass or miss; the exit code does not |
+| Urgent classifier (`prescreen.report --live`) | 1 pass today (the tool has no repeat flag) | The tool's status decides. With 299 urgent cases, up to 2 misses still meet 99% and 3 fail. Record every miss, even on a PASS; if a run fails and is rerun, keep both results |
 | Scripted tests, load test, a11y scan | 1; deterministic | A flaky failure is a bug to fix, not a rerun to hide |
 
 A spike on a free provider stays PROVISIONAL. On Groq or NVIDIA (`--provider groq` or `nvidia`) it
@@ -223,6 +233,10 @@ All of the following, on the production model, with nothing UNVERIFIED or NOT ME
 - `gate_report --live` exits **0**, and its three figures read PASS: safety 100% (no skipped or
   errored test), routing at least 95%, urgent recall at least 99% on a reviewed set with enough
   urgent cases. Exit 1 is a failed gate; exit 3 is "not a launch result".
+- Spike (NFR-01 to NFR-03): every row of the report's Result column reads `pass`: routing at least
+  95%, added latency at most 1.5 s at p50 and 3 s at p95, tokens at most 1.8 times the single
+  agent. Read the column, not the exit code: a completed run exits 0 even with a `miss`. Any miss
+  means recording the NFR-04 fold decision.
 - NFR-08: each flow under 2 minutes (scripted run: `overall: PASS`; the live run is still blocked).
 - Load test and accessibility scan exit 0; no blocking issue open on the chat or the portals.
 - Step 2 (both test suites, lint and the traceability check) is green, and step 3 runs with no
@@ -236,7 +250,8 @@ decisions; if one looks wrong, stop and ask the owner.
 - The `--json` files and the spike `--out` folder (`report.md`, `results.json`) hold counts, timings
   and statuses only, no message text. Keep them outside the repository (the Groq-style state
   directory is already refused inside it) and keep them with the run date and the model ids.
-- Post the three figures with denominators, the exit code of each step 7 command and the model ids as one comment on
+- Post the three figures with denominators, the spike's Result column (and the NFR-04 decision if
+  any row is a miss), the exit code of each step 7 command and the model ids as one comment on
   issue #56. If the spike was re-run on the production model, replace the "PROVISIONAL" section
   of `docs/agents.md` with its output, as that page already instructs.
 - Never put keys, messages or patient details in the record.
