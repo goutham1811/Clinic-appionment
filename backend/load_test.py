@@ -1,6 +1,6 @@
 """A load test for the backend: the real app and PostgreSQL, a fake model, fake SMS, a fake clock.
 
-Not part of the product and not part of ``pytest``. Run it from ``backend/`` (see
+Not part of the product. A small run is checked by ``pytest``; run it from ``backend/`` (see
 ``docs/load-test.md``)::
 
     python load_test.py --users 60
@@ -232,7 +232,7 @@ def ensure_database(url: str) -> None:
 
 
 def build_clinic(settings: Settings):
-    """Rebuild the scratch schema and load one clinic. Returns (engine, branch_id, service_id)."""
+    """Rebuild the scratch schema and load one clinic: (engine, branch, service, doctors)."""
     ensure_database(settings.database_url)
     engine = make_engine(settings)
     with engine.begin() as conn:
