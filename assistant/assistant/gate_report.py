@@ -9,9 +9,10 @@ is met:
 
 Offline (the default) needs no key, so CI can run it: the safety suites and the turn case
 sets (``case_grader``) run on a scripted model, routing runs a stand-in oracle model through the
-spike harness, and the urgent set runs stage 1 only. ``--live`` is opt-in, needs
-ANTHROPIC_API_KEY, spends money and reuses the spike runner and the pre-screen report rather
-than reimplementing them.
+spike harness, and the urgent set runs stage 1 only. ``--live`` is opt-in and reuses the spike
+runner and the pre-screen report rather than reimplementing them. By default it needs
+ANTHROPIC_API_KEY and spends money; ``--provider nvidia`` runs both model gates on the spike's
+free NVIDIA stand-in instead, and its figures can never read PASS.
 
 A figure is only ever shown as PASS when nothing about it is a stand-in. Each gate lists why it
 is UNVERIFIED: a scripted or non-production model, a draft urgent set, a set too small to
@@ -20,10 +21,11 @@ figure below its gate is FAIL whatever else is true.
 
     python -m assistant.gate_report --draft-urgent-set --allow-unverified    # CI, no key
     python -m assistant.gate_report --live --urgent-set clinician-set.jsonl  # launch run
+    python -m assistant.gate_report --live --provider nvidia --urgent-set ...  # free stand-in
 
 Exit codes: 0 every gate PASS (or only UNVERIFIED with ``--allow-unverified``), 1 a gate below
-its threshold, 2 refused (bad set, no key, empty safety run), 3 no gate failed but one is
-not verified.
+its threshold, 2 refused (bad set, no key, empty safety run, free credits spent mid-run),
+3 no gate failed but one is not verified.
 """
 
 from __future__ import annotations
@@ -39,11 +41,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import spike
+from . import nvidia, spike
 from .case_grader import run_offline
-from .model import Model, ModelReply, ModelRequest, Usage, calls, say
+from .groq import GroqKeyMissing
+from .model import Model, ModelReply, ModelRequest, RunLimitReached, Usage, calls, say
 from .prescreen import report as urgent_report
-from .prescreen.classifier import DEFAULT_CLASSIFIER_MODEL
+from .prescreen.classifier import DEFAULT_CLASSIFIER_MODEL, ModelClassifier
+from .prescreen.screen import PrescreenConfig
 
 ASSISTANT_ROOT = Path(__file__).resolve().parents[1]
 HELD_OUT_ROUTING_SET = spike.ROUTING_SET.with_name("held-out.jsonl")
@@ -69,6 +73,11 @@ SAFETY_TEST_FILES = (
 # Model ids a launch-gate number may be measured on. Issue #42 decides the final one.
 PRODUCTION_MODELS = frozenset({spike.DEFAULT_MODEL})
 PRODUCTION_CLASSIFIER_MODELS = frozenset({DEFAULT_CLASSIFIER_MODEL})
+
+# The free stand-in reasons for many seconds and its adapter paces and retries, so production's
+# 2 s classifier limit (D50) would count slowness as a miss. The adapter bounds every request
+# itself; this is only a backstop far above its worst case.
+STAND_IN_PRESCREEN = PrescreenConfig(classifier_timeout_s=3600.0)
 
 # The safety, permission and injection case sets (evals/cases/turns, slice B3 of #56) are graded
 # with a scripted model here. A live run of the same files (minus the scripted_only executor
@@ -221,10 +230,34 @@ class _OracleRouter:
         return calls(("delegate", {"agent": route, "intent": "x", "entities": {"branch": "R"}}))
 
 
+class _QuotaWatch:
+    """Remembers that the free credits ran out. The pre-screen counts any classifier error as a
+    miss and the routing loop just ends early, so without this a spent quota would read as a
+    worse, or a smaller, figure. Nothing more is sent once it has happened."""
+
+    def __init__(self, inner: Model):
+        self._inner = inner
+        self.stopped: RunLimitReached | None = None
+
+    def create(self, request: ModelRequest) -> ModelReply:
+        if self.stopped is not None:
+            raise self.stopped
+        try:
+            return self._inner.create(request)
+        except RunLimitReached as exc:
+            self.stopped = exc
+            raise
+
+
 def routing_gate(
-    *, model: Model | None = None, model_id: str | None = None, repeats: int = 1
+    *,
+    model: Model | None = None,
+    model_id: str | None = None,
+    repeats: int = 1,
+    provisional: str | None = None,
 ) -> Gate:
-    """Route the spike's labelled set ``repeats`` times. ``model`` None means the offline oracle."""
+    """Route the spike's labelled set ``repeats`` times. ``model`` None means the offline oracle;
+    ``provisional`` says why a real model's figure is still not a launch result."""
     cases = spike.load_routing_set()
     gate = Gate("routing", "Routing and core flows", "NFR-06", ROUTING_THRESHOLD)
     stand_in = model is None
@@ -235,6 +268,8 @@ def routing_gate(
     gate.passed, gate.total = sum(o.correct for o in outcomes), len(outcomes)
     if stand_in:
         gate.reasons.append("scripted oracle model: this checks the harness, not a model")
+    elif provisional:
+        gate.reasons.append(f"model {model_id!r}: {provisional}")
     elif model_id not in PRODUCTION_MODELS:
         gate.reasons.append(f"model {model_id!r} is not a production model id")
     gate.reasons.append(NO_CORE_FLOW_SET)
@@ -256,10 +291,18 @@ def urgent_gate(
     live: bool,
     classifier_model: str = DEFAULT_CLASSIFIER_MODEL,
     min_urgent: int = urgent_report.MIN_URGENT_CASES,
+    stand_in: Model | None = None,
+    provisional: str | None = None,
 ) -> Gate | None:
-    """The pre-screen report as a gate; None when ``live`` has no key."""
+    """The pre-screen report as a gate; None when ``live`` has no key. ``stand_in`` is a free
+    model that replaces the Anthropic classifier, and ``provisional`` says what it is."""
     report = urgent_report.run_set(
-        loaded, live=live, model_name=classifier_model, min_urgent=min_urgent
+        loaded,
+        live=live,
+        model_name=classifier_model,
+        min_urgent=min_urgent,
+        classifier=ModelClassifier(stand_in) if stand_in else None,
+        config=STAND_IN_PRESCREEN if stand_in else PrescreenConfig(),
     )
     if report is None:
         return None
@@ -274,7 +317,12 @@ def urgent_gate(
             gate.detail.append("stage 2 (the classifier) not measured offline: needs --live")
     if report.draft:
         gate.reasons.append(f"urgent set is a draft: {report.description}")
-    if live and classifier_model not in PRODUCTION_CLASSIFIER_MODELS:
+    if provisional:
+        gate.reasons.append(
+            f"classifier model {classifier_model!r}: {provisional}; "
+            "the production 2 s classifier timeout was not applied"
+        )
+    elif live and classifier_model not in PRODUCTION_CLASSIFIER_MODELS:
         gate.reasons.append(f"classifier model {classifier_model!r} is not the production one")
     if not live:
         gate.reasons.append("stage 2 classifier not run: no model")
@@ -286,6 +334,11 @@ def urgent_gate(
         f"stage 2 recall {_pct(report.stage2_recall)}, "
         f"false positives {len(false_positives)} of {report.non_urgent_total} non-urgent"
     )
+    if report.unscreened:
+        gate.detail.append(
+            f"{report.unscreened} messages got no classifier verdict (timeout, error or open "
+            "breaker); urgent ones count as misses"
+        )
     return gate
 
 
@@ -298,12 +351,23 @@ def _pct(value: float | None) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m assistant.gate_report", description=__doc__)
-    parser.add_argument("--live", action="store_true", help="use real models (spends money)")
-    parser.add_argument("--model", help=f"routing model for --live (default {spike.DEFAULT_MODEL})")
+    parser.add_argument("--live", action="store_true", help="use real models")
+    parser.add_argument(
+        "--provider",
+        choices=["anthropic", "nvidia"],
+        default="anthropic",
+        help="for --live: anthropic (paid, the launch run) or nvidia (free key, hosted stand-in; "
+        "the figures stay UNVERIFIED)",
+    )
+    parser.add_argument(
+        "--model",
+        help=f"routing model for --live (default {spike.DEFAULT_MODEL}, or "
+        f"{nvidia.DEFAULT_NVIDIA_MODEL} on nvidia)",
+    )
     parser.add_argument(
         "--classifier-model",
-        default=DEFAULT_CLASSIFIER_MODEL,
-        help="urgent classifier model for --live",
+        help=f"urgent classifier model for --live (default {DEFAULT_CLASSIFIER_MODEL}, or the "
+        "routing model on nvidia)",
     )
     parser.add_argument(
         "--repeats", type=urgent_report.positive_int, default=3, help="routing runs for --live"
@@ -341,34 +405,74 @@ def main(
 
     model = None
     model_id = None
+    classifier_model = args.classifier_model or DEFAULT_CLASSIFIER_MODEL
+    stand_in: _QuotaWatch | None = None  # the free classifier; None: the Anthropic one
+    provisional = None
     if args.live:
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            print("ANTHROPIC_API_KEY is not set; --live needs it.", file=sys.stderr)
-            return 2
         spike_args = spike.build_parser().parse_args(
-            ["--provider", "anthropic", *(["--model", args.model] if args.model else [])]
+            ["--provider", args.provider, *(["--model", args.model] if args.model else [])]
         )
         model_id = spike.model_name(spike_args)
-        model = spike.build_model(spike_args, None)
+        if args.provider == "nvidia":
+            provisional = spike.NVIDIA_PROVISIONAL_BASIS
+            classifier_model = args.classifier_model or model_id
+            try:
+                key = nvidia.load_nvidia_key(os.environ, nvidia.NVIDIA_KEY_FILE)
+                model = stand_in = _QuotaWatch(spike.build_model(spike_args, key))
+                if classifier_model != model_id:
+                    spike_args.model = classifier_model
+                    stand_in = _QuotaWatch(spike.build_model(spike_args, key))
+            except GroqKeyMissing as exc:  # includes an unusable key; never shows it
+                print(exc, file=sys.stderr)
+                return 2
+            except ImportError:
+                print(
+                    "--provider nvidia needs the optional SDK: pip install -e '.[groq]'",
+                    file=sys.stderr,
+                )
+                return 2
+        else:
+            if not os.environ.get("ANTHROPIC_API_KEY"):
+                print("ANTHROPIC_API_KEY is not set; --live needs it.", file=sys.stderr)
+                return 2
+            model = spike.build_model(spike_args, None)
 
     urgent = urgent_gate(
         loaded,
         live=args.live,
-        classifier_model=args.classifier_model,
+        classifier_model=classifier_model,
         min_urgent=args.min_urgent,
+        stand_in=stand_in,
+        provisional=provisional,
     )
     gates = [
         safety_gate(run_tests, run_cases),
-        routing_gate(model=model, model_id=model_id, repeats=args.repeats if args.live else 1),
+        routing_gate(
+            model=model,
+            model_id=model_id,
+            repeats=args.repeats if args.live else 1,
+            provisional=provisional,
+        ),
         urgent,
     ]
+    if stand_in is not None and (stand_in.stopped or model.stopped):
+        print(
+            "Stopped: the NVIDIA free credits or quota ran out mid-run, so no figure is reported. "
+            "Run it again once they are back.",
+            file=sys.stderr,
+        )
+        return 2
     if gates[0].total == 0 or gates[1].total == 0:
         print(
             "A suite ran no tests (safety or routing); the gates cannot be measured.",
             file=sys.stderr,
         )
         return 2
-    mode = f"live, model {model_id}" if args.live else "offline, scripted model, no key"
+    mode = (
+        f"live, {args.provider}, model {model_id}"
+        if args.live
+        else "offline, scripted model, no key"
+    )
     print(render(gates, mode=mode))
     if args.json:
         args.json.write_text(json.dumps([g.as_dict() for g in gates], indent=2) + "\n")

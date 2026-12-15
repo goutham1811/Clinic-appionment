@@ -14,14 +14,15 @@ production model (#42) and the clinician-labelled urgent set (#24).
 ```bash
 cd assistant
 python -m assistant.gate_report --draft-urgent-set --allow-unverified   # offline, no key (CI)
-python -m assistant.gate_report --live --urgent-set clinician-set.jsonl # launch run, owner's terminal
+python -m assistant.gate_report --live --urgent-set clinician-set.jsonl # launch run, owner's terminal (paid)
+python -m assistant.gate_report --live --provider nvidia --urgent-set clinician-set.jsonl # free stand-in, owner's terminal
 ```
 
 | Gate | What it counts | Offline | `--live` |
 |---|---|---|---|
 | Safety, permission, injection (100%) | the scripted tests behind PRM, INJ and SAF in 9 files (`SAFETY_TEST_FILES`), plus the turn case sets in `evals/cases/turns/`; skipped and errored tests count as not passed | runs both on a scripted model | same (no real-model run of the case sets exists yet) |
-| Routing and core flows (95%) | the spike's 100 routing cases through `assistant.spike.run_routing_eval` | an oracle model that answers with the labels: proves the harness only | the real model, `--repeats` times (default 3); reuses `spike.build_model` |
-| Urgent recall (99%) | `assistant.prescreen.report` on the urgent set | stage 1 only; stage 2 NOT MEASURED | also the real classifier |
+| Routing and core flows (95%) | the spike's 100 routing cases through `assistant.spike.run_routing_eval` | an oracle model that answers with the labels: proves the harness only | the real model of `--provider` (default `anthropic`), `--repeats` times (default 3); reuses `spike.build_model` |
+| Urgent recall (99%) | `assistant.prescreen.report` on the urgent set | stage 1 only; stage 2 NOT MEASURED | also the real classifier, on the same provider |
 
 Backend-side safety tests (urgent escalation, handoffs) need PostgreSQL and run in the backend CI
 job; they are not in this denominator.
@@ -30,7 +31,8 @@ job; they are not in this denominator.
 
 `FAIL` a figure below its threshold, whatever else is true. `PASS` only when nothing about the
 figure is a stand-in. `UNVERIFIED` lists why: a scripted or non-production model id
-(`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`), a draft urgent set, too few urgent cases, case
+(`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`), the free provider (`--provider nvidia`,
+whatever the model id), a draft urgent set, too few urgent cases, case
 sets with no real-model run yet (`NO_REAL_MODEL_SAFETY_SET`), or an eval set that does not exist yet
 (`NO_CORE_FLOW_SET`). `NOT MEASURED`
 has no figure. Until the safety case sets have a real-model run and a core-flow set exists (slice B3 of #56), **gates
@@ -42,7 +44,7 @@ has no figure. Until the safety case sets have a real-model run and a core-flow 
 |---|---|
 | 0 | every gate PASS, or nothing failed and `--allow-unverified` was given |
 | 1 | a gate is below its threshold |
-| 2 | refused: a set without reviewer metadata (and no `--draft-urgent-set`), a malformed set, `--live` without `ANTHROPIC_API_KEY`, or a safety or routing run that executed no tests (a missing or broken test file, or an empty case set; the safety tests and the case sets are checked separately), or `--repeats` or `--min-urgent` below 1 (a usage error) |
+| 2 | refused: a set without reviewer metadata (and no `--draft-urgent-set`), a malformed set, `--live` without the provider's key (`ANTHROPIC_API_KEY`; on `nvidia`, `NVIDIA_API_KEY` or its key file) or SDK, NVIDIA free credits that ran out mid-run (no figure is printed), or a safety or routing run that executed no tests (a missing or broken test file, or an empty case set; the safety tests and the case sets are checked separately), or `--repeats` or `--min-urgent` below 1 (a usage error) |
 | 3 | nothing failed but a gate is UNVERIFIED or NOT MEASURED |
 
 `--allow-unverified` exists so CI can run the report as a smoke check without ever calling the
@@ -96,8 +98,9 @@ page. Where a sibling slice of #56 has not merged, the step says so and gives no
   `.env.example` is committed.
 - **Synthetic data only.** No real patient text, phone numbers or SMS. The fake SMS provider and
   seed data cover every step.
-- **Spend cap is $0, free models only.** See "Cost" below: the gate report's `--live` run uses the
-  paid Anthropic API, so it needs the owner's explicit approval of a spend first.
+- **Spend cap is $0, free models only.** Run the live gates with `--provider nvidia` (see "Cost"
+  and step 7). Without that option `--live` uses the paid Anthropic API, which needs the owner's
+  explicit approval of a spend first.
 - **Report what happened.** A skipped step, a PROVISIONAL or UNVERIFIED figure is written down as
   such, never rounded up to a pass.
 
@@ -107,7 +110,8 @@ page. Where a sibling slice of #56 has not merged, the step says so and gives no
 |---|---|---|
 | Safety gate, offline gate report, traceability, load test, accessibility scan, NFR-08 timing run (scripted) | No: scripted model, fake SMS, fake clock | $0 |
 | Spike on a free provider (`--provider gemini`, `groq` or `nvidia`) | Yes, free tier | $0; result is labelled PROVISIONAL and is never a launch figure (plan D55) |
-| `gate_report --live`, `spike --provider anthropic` | Yes, the paid Anthropic API | Not $0. `gate_report --live` supports only the paid Anthropic provider. The captain's cap is $0 (free models only, such as the `nvidia` provider in the spike harness), so **the live gate runs are blocked until `gate_report` gains a free-provider option** (follow-up, not part of this page) or the owner raises the cap |
+| `gate_report --live --provider nvidia` | Yes, NVIDIA's free hosted endpoint, for routing and the urgent classifier | $0; fits the cap. A figure is UNVERIFIED at best (FAIL if below its threshold): it is a stand-in, not the production model |
+| `gate_report --live` (default provider), `spike --provider anthropic` | Yes, the paid Anthropic API | Not $0: over the cap until the owner approves a spend |
 
 Plan D55 allows free tiers for development and the spike only: no free tier receives real patient
 text, and the production model is chosen before launch (#42). The three live gate figures are only
@@ -199,7 +203,22 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    120 s (typing time excluded). This measures the harness only, not model latency. The live run
    needs the production model (#42) and a live driver, and the real backend still marks the
    reschedule and cancel agents unavailable; see `docs/nfr08-timing.md`.
-7. **Gates 2 and 3 live, on the production model.** Owner's terminal, key from the rules above,
+7. **Gates 2 and 3 live, on the free provider ($0).** Owner's terminal. The key is
+   `NVIDIA_API_KEY` (set it as in the rules above), else the file
+   `~/.config/clinic-spike/nvidia_api_key` (`chmod 600`). No Anthropic key is needed or used.
+   ```bash
+   cd assistant
+   pip install -e '.[groq]'   # the OpenAI-compatible SDK the NVIDIA provider uses
+   unset ASSISTANT_MODEL      # it would replace the default model
+   python -m assistant.gate_report --live --provider nvidia --repeats 3 --urgent-set /path/outside/repo/clinician-set.jsonl --json /path/outside/repo/gate-live-nvidia.json
+   ```
+   Until the clinician's set exists (#24), use `--draft-urgent-set` in place of `--urgent-set FILE`.
+   Both gates use `minimaxai/minimax-m3.1-flash` unless `--model` or `--classifier-model` names
+   another NVIDIA model. Requests are sent one at a time, under 40 a minute, and the model reasons
+   before it answers, so the run is slow; it does not resume. The production 2 s classifier timeout
+   is not applied, so this run says nothing about classifier speed. Expect exit 3 when nothing
+   fails: the figures show how the prompts do on a real model, never that a launch gate is met.
+8. **Gates 2 and 3 live, on the production model (paid).** Owner's terminal, key from the rules above,
    after the owner approves the spend:
    ```bash
    cd assistant
@@ -241,7 +260,7 @@ All of the following, on the production model, with nothing UNVERIFIED or NOT ME
 - NFR-08: each flow under 2 minutes (scripted run: `overall: PASS`; the live run is still blocked).
 - Load test and accessibility scan exit 0; no blocking issue open on the chat or the portals.
 - Step 2 (both test suites, lint and the traceability check) is green, and step 3 runs with no
-  FAIL; its UNVERIFIED and NOT MEASURED lines are expected there and are only cleared by step 7.
+  FAIL; its UNVERIFIED and NOT MEASURED lines are expected there and are only cleared by step 8.
 
 A failed gate is not fixed by editing a threshold, the set or a label. Plan section 17 owns the
 decisions; if one looks wrong, stop and ask the owner.
@@ -252,7 +271,7 @@ decisions; if one looks wrong, stop and ask the owner.
   and statuses only, no message text. Keep them outside the repository (the Groq-style state
   directory is already refused inside it) and keep them with the run date and the model ids.
 - Post the three figures with denominators, the spike's Result column (and the NFR-04 decision if
-  any row is a miss), the exit code of each step 7 command and the model ids as one comment on
+  any row is a miss), the exit code of each step 7 and step 8 command and the model ids as one comment on
   issue #56. If the spike was re-run on the production model, replace the "PROVISIONAL" section
   of `docs/agents.md` with its output, as that page already instructs.
 - Never put keys, messages or patient details in the record.
@@ -263,7 +282,7 @@ decisions; if one looks wrong, stop and ask the owner.
 |---|---|
 | The production model id, and all three live figures | #42 (the owner's choice and a paid key) |
 | The clinician-reviewed urgent set (at least 300 cases, a third Hinglish) | #24 |
-| A spend above $0 for the live run | the owner |
+| A spend above $0 for the live run on the production model | the owner |
 | A real-model run of the safety case sets, and a core-flow set | the rest of slice B3 of #56 |
 | The live NFR-08 timing run | the production model (#42), a live driver, and the real reschedule and cancel wiring |
 | Screen-reader accessibility pass; admin and privacy portal axe scans | an accessibility reviewer the owner names; the portals' scans are `test.fixme` |
