@@ -106,7 +106,7 @@ page. Where a sibling slice of #56 has not merged, the step says so and gives no
 |---|---|---|
 | Safety gate, offline gate report, traceability, load test, accessibility scan, NFR-08 timing run (once it merges) | No: scripted model, fake SMS, fake clock | $0 |
 | Spike on a free provider (`--provider gemini`, `groq` or `nvidia`) | Yes, free tier | $0; result is labelled PROVISIONAL and is never a launch figure (plan D55) |
-| `gate_report --live`, `spike --provider anthropic`, `prescreen.report --live` | Yes, the paid Anthropic API | Not $0. `gate_report --live` has no provider option, so with a $0 cap **the live gates cannot be run**; the owner must raise the cap or pick another way before launch |
+| `gate_report --live`, `spike --provider anthropic`, `prescreen.report --live` | Yes, the paid Anthropic API | Not $0. `gate_report --live` supports only the paid Anthropic provider. The captain's cap is $0 (free models only, such as the `nvidia` provider in the spike harness), so **the live gate runs are blocked until `gate_report` gains a free-provider option** (follow-up, not part of this page) or the owner raises the cap |
 
 Plan D55 allows free tiers for development and the spike only: no free tier receives real patient
 text, and the production model is chosen before launch (#42). The three live gate figures are only
