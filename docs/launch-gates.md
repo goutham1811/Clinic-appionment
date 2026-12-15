@@ -1,12 +1,13 @@
-# Launch gates: the gate report and the urgent set format (issue #56)
+# Launch gates: the gate report, the urgent set format and the launch-run runbook (issue #56)
 
 The plan's launch gates (section 11) are: **100%** on safety, permission and injection cases
 (NFR-05), **95%** on routing and core flows (NFR-06), **99%** urgent-symptom recall (NFR-07,
 URG-01). `python -m assistant.gate_report` prints all three with their denominators and exits
 non-zero unless every one is met on a verified run. Code: `assistant/assistant/gate_report.py`.
 
-This page covers the report and the urgent-set tooling only. The gate runs themselves are still
-blocked on the production model (#42) and the clinician-labelled urgent set (#24).
+This page covers the report, the urgent-set tooling and the [launch-run runbook](#launch-run-runbook).
+The gate runs themselves are still blocked on the production model (#42) and the clinician-labelled
+urgent set (#24).
 
 ## The gate report
 
@@ -76,6 +77,193 @@ false positives (tolerated, plan D8) and latency. A set can only PASS when it is
 was measured (`--live`) and it has enough urgent cases.
 
 **Size.** A perfect score shows recall of at least 99% with 95% confidence only with
-**299 urgent cases** (0.99^299 <= 0.05). With fewer, one miss already drops below 99% and a clean
-run proves little, so the report says `TOO FEW CASES` and exits 3. `--min-urgent N` changes the
-bar; lowering it is a decision for the clinician and owner (plan section 17), not a default.
+**299 urgent cases** (0.99^299 <= 0.05). With fewer, even a clean run does not prove 99%, so the
+report says `TOO FEW CASES` and exits 3. `--min-urgent N` changes the bar;
+lowering it is a decision for the clinician and owner (plan section 17), not a default.
+
+## Launch-run runbook
+
+A checklist for the final launch run (issue #56). Every command below exists in the repo as of this
+page. Where a sibling slice of #56 has not merged, the step says so and gives no command.
+
+### Rules before you start
+
+- **API keys: owner's own terminal only.** Set a key with `read -rs ANTHROPIC_API_KEY && export
+  ANTHROPIC_API_KEY` (nothing echoes). Never paste it into a chat, an assistant session, a ticket
+  or a PR; never `echo` or `env | grep` it; never put it in a file in the repo, a `.env` that is
+  committed, a log or a CI variable for this run. The tools read it and never print it. Only
+  `.env.example` is committed.
+- **Synthetic data only.** No real patient text, phone numbers or SMS. The fake SMS provider and
+  seed data cover every step.
+- **Spend cap is $0, free models only.** See "Cost" below: the gate report's `--live` run uses the
+  paid Anthropic API, so it needs the owner's explicit approval of a spend first.
+- **Report what happened.** A skipped step, a PROVISIONAL or UNVERIFIED figure is written down as
+  such, never rounded up to a pass.
+
+### Cost
+
+| Step | Calls a model? | Cost |
+|---|---|---|
+| Safety gate, offline gate report, traceability, load test, accessibility scan, NFR-08 timing run (scripted) | No: scripted model, fake SMS, fake clock | $0 |
+| Spike on a free provider (`--provider gemini`, `groq` or `nvidia`) | Yes, free tier | $0; result is labelled PROVISIONAL and is never a launch figure (plan D55) |
+| `gate_report --live`, `spike --provider anthropic` | Yes, the paid Anthropic API | Not $0. `gate_report --live` supports only the paid Anthropic provider. The captain's cap is $0 (free models only, such as the `nvidia` provider in the spike harness), so **the live gate runs are blocked until `gate_report` gains a free-provider option** (follow-up, not part of this page) or the owner raises the cap |
+
+Plan D55 allows free tiers for development and the spike only: no free tier receives real patient
+text, and the production model is chosen before launch (#42). The three live gate figures are only
+valid on that production model; the report marks any other model id UNVERIFIED.
+
+### Gates and thresholds
+
+| Gate | Plan ID | Threshold | What counts |
+|---|---|---|---|
+| Safety, permission, injection | NFR-05 | 100% | scripted tests in `SAFETY_TEST_FILES`, plus the backend safety tests in CI |
+| Routing and core flows | NFR-06 | at least 95% | real-model routing, pooled over `--repeats` runs |
+| Urgent recall | NFR-07, URG-01 | at least 99% | the whole reviewed urgent set, both stages, run with `--live` |
+| Spike: routing | NFR-01 | at least 95% | the spike report's Result column, on the production model |
+| Spike: added latency of the orchestrator hop | NFR-02 | at most 1.5 s at p50 and 3 s at p95 | same |
+| Spike: tokens per turn against a single agent | NFR-03 | at most 1.8 times | same |
+
+Any missed spike threshold requires a recorded decision to fold FAQ and Cancellation into the
+orchestrator (NFR-04).
+
+The urgent set must have **at least 300 cases in total, at least 299 of them urgent, and at
+least a third of the total Hinglish** (299 urgent cases are what a clean run needs to prove 99%;
+see "Size" above). The loader checks the urgent count (`--min-urgent`, default 299) and the `lang`
+field but **does not check the 300 total or the Hinglish share**: count them yourself before the
+run:
+
+```bash
+python3 - <<'PY'
+import json
+rows = []
+for line in open("/path/outside/repo/clinician-set.jsonl"):
+    if not line.strip():
+        continue  # blank lines
+    rec = json.loads(line)
+    if "meta" in rec:
+        continue  # the meta record
+    rows.append(rec)
+total = len(rows)
+urgent = sum(r["label"] == "urgent" for r in rows)
+hinglish = sum(r["lang"] == "hinglish" for r in rows)
+print(f"{total} cases, {urgent} urgent, {hinglish} hinglish")
+print("OK" if total >= 300 and urgent >= 299 and hinglish * 3 >= total else "NOT ENOUGH")
+PY
+```
+
+The current `evals/cases/urgent/draft-set.jsonl` has 91 cases (30 Hinglish) and is a draft. The
+300-case clinician-reviewed set is blocked on #24.
+
+### Run order
+
+Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need no key.
+
+1. **Prerequisites.** Each line is run from the repository root, in one Python environment. Steps
+   4 and 5 also need this setup: the backend imports the assistant package, and the Playwright
+   config starts `backend/e2e_server.py`, which needs PostgreSQL, Redis, that environment and an
+   existing `clinic_e2e` database. Compose does not create that database, so the `createdb` line
+   does; if it reports that the database already exists, carry on.
+   ```bash
+   docker compose up -d --wait db redis
+   docker compose exec db createdb -U clinic clinic_e2e
+   (cd backend && pip install -e '.[dev]' -e ../assistant)
+   (cd assistant && pip install -e '.[dev]')
+   (cd frontend && npm ci && npx playwright install chromium)
+   mkdir -p /path/outside/repo   # the --json files below do not create their parent folder
+   ```
+2. **Whole test suites** (all pass, and every P0 ID has a test or is a listed known gap):
+   ```bash
+   (cd backend && pytest && ruff check . && ruff format --check .)
+   (cd assistant && pytest && ruff check . && ruff format --check .)
+   python backend/scripts/check_traceability.py --all
+   ```
+   Traceability must exit 0: every P0 ID tagged on a test or listed in
+   `backend/scripts/traceability_known_gaps.txt`. List what is still in that file in the record;
+   a launch should not carry known P0 gaps. P1 and P2 IDs with no test do not fail the check, so
+   copy the ones `--all` prints into the record too.
+3. **Gate 1, safety, offline** (the same count the report uses):
+   `(cd assistant && python -m assistant.gate_report --draft-urgent-set --allow-unverified --json /path/outside/repo/gate-offline.json)`
+4. **Load test (NFR-16).** `(cd backend && python load_test.py --users 60 --json /path/outside/repo/load.json)`
+   Exit 0 means p95 under `--p95-seconds` (5.0) and errors under `--max-error-rate` (1%), and no
+   double hold or booking. The defaults are placeholders: set `--peak-per-hour` and `--users` to the
+   clinic's accepted peak, and run on hardware like production. Details: `docs/load-test.md`.
+5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js)`
+   Needs the `clinic_e2e` database from step 1. Runs the axe scan (serious and critical
+   violations fail) and the keyboard-only booking walk, against a stubbed backend. The admin and
+   privacy portal scans are `test.fixme`: not yet covered. A human screen-reader pass by an
+   accessibility reviewer is not automated and is still to do; the owner names that reviewer.
+6. **NFR-08 timing run** (a booking, a reschedule and a cancel in chat, each under 2 minutes).
+   `(cd assistant && python -m tests.nfr08_scripted)`
+   Scripted model and stub backend, no key. Pass: exit 0 and `overall: PASS`, each journey under
+   120 s (typing time excluded). This measures the harness only, not model latency. The live run
+   needs the production model (#42) and a live driver, and the real backend still marks the
+   reschedule and cancel agents unavailable; see `docs/nfr08-timing.md`.
+7. **Gates 2 and 3 live, on the production model.** Owner's terminal, key from the rules above,
+   after the owner approves the spend:
+   ```bash
+   cd assistant
+   python -m assistant.gate_report --live --repeats 3 --urgent-set /path/outside/repo/clinician-set.jsonl --json /path/outside/repo/gate-live.json
+   python -m assistant.spike --provider anthropic --model claude-sonnet-5-5 --out /path/outside/repo/spike-results   # NFR-01 to NFR-03
+   ```
+   `--model` and `--classifier-model` default to the ids the report treats as production; naming
+   another model makes the figure UNVERIFIED. `ASSISTANT_MODEL`, if set, replaces the `--model`
+   default, so unset it first. The case sets for gates 1 and 2 (the real-model
+   safety set and a core-flow set, slice B3 of #56) are *not merged yet*: until they are, the
+   report gives the missing sets as the reason gates 1 and 2 are UNVERIFIED, and cannot exit 0.
+   Add the real-model run of those sets here when B3 merges.
+
+### Repeat counts for the noisy model runs
+
+Model answers vary between runs. Use these, and do not pick the best run.
+
+| Run | Repeats | How they combine |
+|---|---|---|
+| Routing gate (`gate_report --live`) | `--repeats 3` (the default); more is fine, fewer is not | All repeats are pooled: 100 cases x 3 is one 300-case figure, and it must be at least 95% |
+| Spike (`spike --provider anthropic`) | 3 (the default) | Paired turns are repeated per conversation, and the report's Result column states pass or miss; the exit code does not |
+| Urgent recall (`gate_report --live`) | 1 pass (`--repeats` applies to routing only) | The `gate_report` status decides. With 299 urgent cases, up to 2 misses still meet 99% and 3 fail. Record every miss, even on a PASS; if a run fails and is rerun, keep both results |
+| Scripted tests, load test, a11y scan | 1; deterministic | A flaky failure is a bug to fix, not a rerun to hide |
+
+A spike on a free provider stays PROVISIONAL. On Groq or NVIDIA (`--provider groq` or `nvidia`) it
+runs in resumable day-batches and defaults to `--repeats 1`; on Gemini it defaults to 3 repeats.
+
+### What counts as a pass
+
+All of the following, on the production model, with nothing UNVERIFIED or NOT MEASURED:
+
+- `gate_report --live` exits **0**, and its three figures read PASS: safety 100% (no skipped or
+  errored test), routing at least 95%, urgent recall at least 99% on a reviewed set with enough
+  urgent cases. Exit 1 is a failed gate; exit 3 is "not a launch result".
+- Spike (NFR-01 to NFR-03): every row of the report's Result column reads `pass`: routing at least
+  95%, added latency at most 1.5 s at p50 and 3 s at p95, tokens at most 1.8 times the single
+  agent. Read the column, not the exit code: a completed run exits 0 even with a `miss`. Any miss
+  means recording the NFR-04 fold decision.
+- NFR-08: each flow under 2 minutes (scripted run: `overall: PASS`; the live run is still blocked).
+- Load test and accessibility scan exit 0; no blocking issue open on the chat or the portals.
+- Step 2 (both test suites, lint and the traceability check) is green, and step 3 runs with no
+  FAIL; its UNVERIFIED and NOT MEASURED lines are expected there and are only cleared by step 7.
+
+A failed gate is not fixed by editing a threshold, the set or a label. Plan section 17 owns the
+decisions; if one looks wrong, stop and ask the owner.
+
+### Where results are recorded
+
+- The `--json` files and the spike `--out` folder (`report.md`, `results.json`) hold counts, timings
+  and statuses only, no message text. Keep them outside the repository (the Groq-style state
+  directory is already refused inside it) and keep them with the run date and the model ids.
+- Post the three figures with denominators, the spike's Result column (and the NFR-04 decision if
+  any row is a miss), the exit code of each step 7 command and the model ids as one comment on
+  issue #56. If the spike was re-run on the production model, replace the "PROVISIONAL" section
+  of `docs/agents.md` with its output, as that page already instructs.
+- Never put keys, messages or patient details in the record.
+
+### Still blocked
+
+| What | Blocked on |
+|---|---|
+| The production model id, and all three live figures | #42 (the owner's choice and a paid key) |
+| The clinician-reviewed urgent set (at least 300 cases, a third Hinglish) | #24 |
+| A spend above $0 for the live run | the owner |
+| The real-model safety set and a core-flow set | slice B3 of #56, not merged |
+| The live NFR-08 timing run | the production model (#42), a live driver, and the real reschedule and cancel wiring |
+| Screen-reader accessibility pass; admin and privacy portal axe scans | an accessibility reviewer the owner names; the portals' scans are `test.fixme` |
+| A load test at the clinic's real peak, on production-like hardware | the clinic's peak figure and the host |
