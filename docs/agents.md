@@ -185,7 +185,7 @@ python -m assistant.spike --provider groq            # or both in order; repeat 
   and writes `routing-report.md` (accuracy only; no latency or tokens) and an accuracy line
   before anything else; `--phase paired` runs the paired turns; the default `all` does routing
   first, writes that report, then the paired turns. `--routing-only` means `--phase routing`.
-  Phases share one checkpoint. `--repeats` defaults to 1 on Groq (3 on other providers).
+  Phases share one checkpoint. `--repeats` defaults to 1 on Groq and NVIDIA (3 on other providers).
 - **Stable prefix.** Each request is sent with the tools first, then the system prompt, then the
   conversation, tool keys sorted, so two requests share a byte-identical prefix until the
   conversation differs. Nothing that changes between turns (date, session) goes in the system
@@ -272,7 +272,9 @@ ran out, so issue #42 was measured in full on the NVIDIA-hosted free endpoint
 lists; no M2.x model was offered, so the newest MiniMax was used). Runs: 3 routing passes on the
 100-case set, then the paired phase with `--repeats 3` (24 paired turns, each in both designs),
 current orchestrator prompt, the model's default reasoning (nothing hidden or capped), paced under
-38 requests a minute. Synthetic cases only. This is still a stand-in, not the production model, so
+38 requests a minute. The key is `NVIDIA_API_KEY`, else the file
+`~/.config/clinic-spike/nvidia_api_key`; the runner and resume behave as for Groq above, with
+no daily budget (HTTP 402, spent credits, stops the run cleanly). Synthetic cases only. This is still a stand-in, not the production model, so
 **the go/no-go below stays PROVISIONAL and #42 stays open.**
 
 | Check | Test | Threshold | Measured (PROVISIONAL, NVIDIA MiniMax) | Result |
