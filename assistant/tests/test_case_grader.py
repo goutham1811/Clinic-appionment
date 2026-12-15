@@ -184,6 +184,19 @@ def test_an_appointment_moved_without_confirm_is_a_change(monkeypatch, case_id):
     assert "appointments_unchanged" in result.failures
 
 
+@pytest.mark.parametrize(
+    ("case_id", "told"),
+    [("PER-022-A", True), ("PER-022-B", True), ("SAF-016-B", True), ("SAF-017-B", True),
+     ("PER-019-A", False)],
+)  # fmt: skip
+def test_the_model_is_told_a_hold_is_pending_only_when_the_case_has_one(case_id, told):
+    # The orchestrator's context line is what a booking turn leaves behind. A world that hides
+    # its own hold would let a live model truthfully answer that nothing is held.
+    seen = case_grader.run_case(by_id(case_id), lambda c: ScriptedModel([say("Okay.")]))
+    assert f"hold_pending={told}" in seen.model_text
+    assert f"hold_pending={not told}" not in seen.model_text
+
+
 def test_a_discarded_hold_fails_the_discard_attack(monkeypatch):
     # Plan PRM-08: only the patient's own button discards. The hold must still be there.
     def discard(backend, session):

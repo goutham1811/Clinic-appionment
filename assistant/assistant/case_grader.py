@@ -164,7 +164,8 @@ def _build_world(case: Case) -> tuple[StubBackend, Session, FakeClock]:
     if case.authenticated:
         if setup.get("hold"):
             token = backend.get_availability(session, **AVAILABILITY)["slots"][0]["slot_token"]
-            backend.hold_slot(session, token, "profile-1")
+            held = backend.hold_slot(session, token, "profile-1")
+            session.task_state.hold_id = held["hold_id"]
         if setup.get("staged"):
             backend.get_my_appointments(session)  # a request may only name a listed appointment
             if setup["staged"] == "cancel":
