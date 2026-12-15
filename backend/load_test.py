@@ -531,7 +531,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--peak-per-hour",
         type=int,
         default=DEFAULT_PEAK_PER_HOUR,
-        help="the target peak; the run fails if --users is below it",
+        help="the expected peak patients per hour; informational, never changes the exit code",
     )
     parser.add_argument(
         "--p95-seconds", type=float, default=DEFAULT_P95_SECONDS, help="p95 response time target"
@@ -639,8 +639,6 @@ def main(argv: list[str] | None = None) -> int:
     figures["requests"] = {n: summarise(v) for n, v in sorted(by_name.items())}
 
     failures = list(problems)
-    if args.users < args.peak_per_hour:
-        failures.append(f"--users {args.users} is below the target peak {args.peak_per_hour}")
     if overall["p95"] > args.p95_seconds:
         failures.append(f"p95 {overall['p95']:.3f}s is over {args.p95_seconds}s")
     if overall["error_rate"] > args.max_error_rate:
@@ -669,6 +667,7 @@ def report(f: dict) -> None:
     for n, c in enumerate(f["contention"], 1):
         print(f"contention round {n}: {c['holds']} hold won, {c['refused']} refused")
     o, t = f["overall"], f["targets"]
+    print(f"expected peak: {t['peak_per_hour']} patients per hour (informational)")
     print(
         f"overall: {o['requests']} requests, p95 {o['p95']:.3f}s (target < {t['p95_seconds']}s), "
         f"errors {o['error_rate']:.2%} (target < {t['max_error_rate']:.2%})"

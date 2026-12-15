@@ -12,11 +12,12 @@ From `backend/`, after `docker compose up -d db redis` (see `running-locally.md`
 
 ```bash
 python load_test.py                      # 60 patients, the placeholder peak
+python load_test.py --users 5            # a quick smoke run
 python load_test.py --users 200          # a heavier run
 python load_test.py --users 100 --json /tmp/load.json
 ```
 
-The exit code is 0 only if every target and every correctness check passes, so it can gate a
+The exit code is 0 only if the p95 and error-rate targets and every correctness check pass, whatever `--users` is, so it can gate a
 script. A run with 60 patients takes about 20 seconds.
 
 ## What it does
@@ -40,7 +41,7 @@ These are placeholders. Change them with flags once the real peak is known.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--peak-per-hour` | 60 | Expected peak patients per hour. The run fails if `--users` is lower. |
+| `--peak-per-hour` | 60 | Expected peak patients per hour. Informational only: it is printed and never changes the exit code. |
 | `--users` | the peak | Patients active at once in each phase. The default has a whole hour's patients arrive together, which is far harsher than a real hour. |
 | `--p95-seconds` | 5.0 | p95 response time over all requests must be below this. |
 | `--max-error-rate` | 0.01 | Share of requests that may fail. |
