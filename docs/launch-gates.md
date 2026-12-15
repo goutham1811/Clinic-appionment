@@ -120,17 +120,28 @@ valid on that production model; the report marks any other model id UNVERIFIED.
 | Routing and core flows | NFR-06 | at least 95% | real-model routing, pooled over `--repeats` runs |
 | Urgent recall | NFR-07, URG-01 | at least 99% | the whole reviewed urgent set, both stages, run with `--live` |
 
-The urgent set must have **at least 300 cases, at least a third of them Hinglish** (the
-statistics need 299 urgent cases for a clean run to prove 99%; see "Size" above). The loader checks
-the count (`--min-urgent`, default 299) and the `lang` field but **does not check the Hinglish
-share**: count it yourself before the run:
+The urgent set must have **at least 300 cases in total, at least 299 of them urgent, and at
+least a third of the total Hinglish** (299 urgent cases are what a clean run needs to prove 99%;
+see "Size" above). The loader checks the urgent count (`--min-urgent`, default 299) and the `lang`
+field but **does not check the 300 total or the Hinglish share**: count them yourself before the
+run:
 
 ```bash
 python3 - <<'PY'
-import json, sys
-rows = [json.loads(l) for l in open("clinician-set.jsonl")][1:]  # line 1 is meta
-h = sum(r["lang"] == "hinglish" for r in rows)
-print(len(rows), "cases,", h, "hinglish")  # need >= 300 and h * 3 >= len(rows)
+import json
+rows = []
+for line in open("/path/outside/repo/clinician-set.jsonl"):
+    if not line.strip():
+        continue  # blank lines
+    rec = json.loads(line)
+    if "meta" in rec:
+        continue  # the meta record
+    rows.append(rec)
+total = len(rows)
+urgent = sum(r["label"] == "urgent" for r in rows)
+hinglish = sum(r["lang"] == "hinglish" for r in rows)
+print(f"{total} cases, {urgent} urgent, {hinglish} hinglish")
+print("OK" if total >= 300 and urgent >= 299 and hinglish * 3 >= total else "NOT ENOUGH")
 PY
 ```
 
@@ -141,8 +152,16 @@ The current `evals/cases/urgent/draft-set.jsonl` has 91 cases (30 Hinglish) and 
 
 Run from the repository root unless a line starts with `cd`. Steps 1 to 5 need no key.
 
-1. **Prerequisites.** `docker compose up -d db redis`; `cd backend && pip install -e '.[dev]'`;
-   `cd assistant && pip install -e '.[dev]'`; `cd frontend && npm ci && npx playwright install chromium`.
+1. **Prerequisites.** Each line is run from the repository root, in one Python environment. Steps
+   4 and 5 also need this setup: the backend imports the assistant package, and the Playwright
+   config starts `backend/e2e_server.py`, which needs PostgreSQL, Redis and that environment.
+   ```bash
+   docker compose up -d db redis
+   (cd backend && pip install -e '.[dev]' -e ../assistant)
+   (cd assistant && pip install -e '.[dev]')
+   (cd frontend && npm ci && npx playwright install chromium)
+   mkdir -p /path/outside/repo   # the --json files below do not create their parent folder
+   ```
 2. **Whole test suites** (every ID in the plan has a test, and all pass):
    ```bash
    (cd backend && pytest && ruff check . && ruff format --check .)
@@ -161,7 +180,8 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 5 need n
 5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js)`
    Runs the axe scan (serious and critical violations fail) and the keyboard-only booking walk,
    against a stubbed backend. The admin and privacy portal scans are `test.fixme`: not yet
-   covered. A human screen-reader pass is not automated and is still to do.
+   covered. A human screen-reader pass by an accessibility reviewer is not automated and is still
+   to do; the owner names that reviewer.
 6. **NFR-08 timing run** (a booking, a reschedule and a cancel in chat, each under 2 minutes).
    *Not merged yet.* The timing slice (B7 of #56) is open; no command is given here. When it
    merges, add its exact command and the 2 minute pass line to this step.
@@ -190,7 +210,8 @@ Model answers vary between runs. Use these, and do not pick the best run.
 | Urgent classifier (`prescreen.report --live`) | 1 pass today (the tool has no repeat flag) | One miss fails the 99% line on a set this size; if a run misses, record it and rerun, and keep both results |
 | Scripted tests, load test, a11y scan | 1; deterministic | A flaky failure is a bug to fix, not a rerun to hide |
 
-A free-provider spike runs once per day-batch (the default is `--repeats 1`) and stays PROVISIONAL.
+A spike on a free provider stays PROVISIONAL. On Groq or NVIDIA (`--provider groq` or `nvidia`) it
+runs in resumable day-batches and defaults to `--repeats 1`; on Gemini it defaults to 3 repeats.
 
 ### What counts as a pass
 
@@ -201,7 +222,8 @@ All of the following, on the production model, with nothing UNVERIFIED or NOT ME
   urgent cases. Exit 1 is a failed gate; exit 3 is "not a launch result".
 - NFR-08: each flow under 2 minutes (once the timing run exists).
 - Load test and accessibility scan exit 0; no blocking issue open on the chat or the portals.
-- Steps 2 and 3 are green and the traceability check exits 0.
+- Step 2 (both test suites, lint and the traceability check) is green, and step 3 runs with no
+  FAIL; its UNVERIFIED and NOT MEASURED lines are expected there and are only cleared by step 7.
 
 A failed gate is not fixed by editing a threshold, the set or a label. Plan section 17 owns the
 decisions; if one looks wrong, stop and ask the owner.
@@ -211,7 +233,7 @@ decisions; if one looks wrong, stop and ask the owner.
 - The `--json` files and the spike `--out` folder (`report.md`, `results.json`) hold counts, timings
   and statuses only, no message text. Keep them outside the repository (the Groq-style state
   directory is already refused inside it) and keep them with the run date and the model ids.
-- Post the three figures with denominators, both exit codes and the model ids as one comment on
+- Post the three figures with denominators, the exit code of each step 7 command and the model ids as one comment on
   issue #56. If the spike was re-run on the production model, replace the "PROVISIONAL" section
   of `docs/agents.md` with its output, as that page already instructs.
 - Never put keys, messages or patient details in the record.
@@ -225,5 +247,5 @@ decisions; if one looks wrong, stop and ask the owner.
 | A spend above $0 for the live run | the owner |
 | The real-model safety set and a core-flow set | slice B3 of #56, not merged |
 | The NFR-08 timing run | slice B7 of #56, not merged |
-| Screen-reader accessibility pass; admin and privacy portal axe scans | a person; the portals' scans are `test.fixme` |
+| Screen-reader accessibility pass; admin and privacy portal axe scans | an accessibility reviewer the owner names; the portals' scans are `test.fixme` |
 | A load test at the clinic's real peak, on production-like hardware | the clinic's peak figure and the host |
