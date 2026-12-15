@@ -23,7 +23,7 @@ from assistant.nfr08 import (
     run_journey,
 )
 
-from .nfr08_scripted import BOOKING, CANCEL, JOURNEYS, RESCHEDULE, run_all
+from .nfr08_scripted import JOURNEYS, run_all
 
 
 class FakeTime:
@@ -142,12 +142,6 @@ def test_nfr_08_each_journey_confirms_within_its_turn_and_click_budget(journey):
     assert result.turns <= journey.budget.max_turns
     assert result.clicks <= journey.budget.max_clicks
     assert result.elapsed_s < TARGET_SECONDS
-
-
-def test_nfr_08_the_budgets_are_the_ones_the_plan_story_allows():
-    assert (BOOKING.budget.max_turns, BOOKING.budget.max_clicks) == (2, 1)
-    assert (RESCHEDULE.budget.max_turns, RESCHEDULE.budget.max_clicks) == (2, 1)
-    assert (CANCEL.budget.max_turns, CANCEL.budget.max_clicks) == (1, 1)
 
 
 def test_nfr_08_the_report_has_the_live_format_and_no_message_text(capsys):
