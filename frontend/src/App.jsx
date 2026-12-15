@@ -52,7 +52,14 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [view, setView] = useState("schedule");
   if (!session) return <Login onLoggedIn={setSession} />;
-  const signOut = () => { setToken(null); setSession(null); setView("schedule"); };
+  const signOut = () => {
+    // The request takes the token before it is cleared. The browser signs out at once, whether or
+    // not the server answers; a session the server did not end runs out after its idle timeout.
+    api("/staff/auth/logout", { method: "POST" }).catch(() => {});
+    setToken(null);
+    setSession(null);
+    setView("schedule");
+  };
   return (
     <>
       <nav aria-label="Portal" className="mx-auto flex max-w-5xl gap-4 px-4 pt-4 text-sm">

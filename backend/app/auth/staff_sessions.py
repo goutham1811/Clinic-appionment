@@ -10,7 +10,13 @@ from sqlalchemy import Connection, Engine, text
 from app.auth.crypto import hash_token, new_token
 from app.auth.sessions import IDLE_TIMEOUT, SessionExpired, Unauthenticated
 
-__all__ = ["IDLE_TIMEOUT", "StaffSession", "create_staff_session", "resolve_staff_session"]
+__all__ = [
+    "IDLE_TIMEOUT",
+    "StaffSession",
+    "create_staff_session",
+    "delete_staff_session",
+    "resolve_staff_session",
+]
 
 
 @dataclass(frozen=True)
@@ -33,6 +39,12 @@ def create_staff_session(conn: Connection, user_id: int, now: datetime) -> tuple
         {"t": hash_token(token), "u": user_id, "now": now},
     ).scalar_one()
     return token, session_id
+
+
+def delete_staff_session(conn: Connection, session_id: int) -> bool:
+    """End one session. False when it had already ended."""
+    result = conn.execute(text("DELETE FROM staff_sessions WHERE id = :id"), {"id": session_id})
+    return result.rowcount == 1
 
 
 def resolve_staff_session(engine: Engine, token: str, now: datetime) -> StaffSession:

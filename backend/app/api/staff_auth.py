@@ -1,4 +1,4 @@
-"""Staff, admin and privacy-officer routes: login, session, unlock, break-glass and alerts."""
+"""Staff, admin and privacy-officer routes: login, logout, session, unlock, break-glass, alerts."""
 
 from typing import Annotated
 
@@ -98,6 +98,14 @@ def current_session(session: Annotated[StaffSession, Depends(require_staff_sessi
         "role": session.role,
         "branch_id": session.branch_id,
     }
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(
+    session: Annotated[StaffSession, Depends(require_staff_session)], request: Request
+) -> None:
+    state = request.app.state
+    state.staff_auth.logout(session, state.clock.now())
 
 
 @router.post("/users/{user_id}/unlock")
