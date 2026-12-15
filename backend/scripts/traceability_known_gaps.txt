@@ -1,34 +1,8 @@
 # P0 IDs in docs/plan.md A.3 to A.7 with no test when the traceability check was added (issue #56, B2).
 # Remove an ID once a test names it; the check fails if a listed ID is already covered.
-AUTH-02
-AUTH-03
-AUTH-07
-AUTH-11
-AUTH-13
-AUTH-21
-AUTH-24
-GAT-01
+AVL-13
 GAT-02
 GAT-08
-GAT-13
-HND-02
-HND-03
-HND-04
-HND-08
-HND-14
-HND-15
-HND-16
-HND-17
-NFR-02
-NFR-03
 NFR-05
 NFR-06
 NFR-07
-NFR-22
-NFR-23
-RTE-04
-STF-04
-STF-05
-STF-14
-STF-15
-URG-12

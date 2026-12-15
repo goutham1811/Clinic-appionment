@@ -1,18 +1,25 @@
 """Fail when a P0 requirement ID in docs/plan.md Appendix A has no test.
 
 Reads the ID tables in sections A.3 to A.7 (rows like ``| AUTH-01 | P0 | ...``). An ID counts as
-covered when it appears in a test file as: a function or class name (``test_auth_01_...``, matched
-without regard to case or ``-`` versus ``_``), a docstring (module, class or function), or, for
-JavaScript specs, a ``test(...)`` / ``describe(...)`` title. Comments and plain strings do not
-count.
+covered only when it is tagged on a single test:
+
+- Python: a ``test_*`` function or method, by its name (``test_auth_01_...``, ``test_auth01_...``),
+  its docstring, the ``#`` comment lines directly above its ``def`` or decorators, or the nearest
+  section divider above it (a column-0 comment containing ``--``, such as ``# ---- RTE-03``).
+- JavaScript or TypeScript specs (.js .jsx .mjs .ts .tsx): the title of a ``test(...)``, ``it(...)``
+  or ``describe(...)`` call, or the ``//`` comment lines directly above it.
+
+Module and class docstrings, disclaimers elsewhere and plain strings do not count. A tag may be
+written ``AUTH-01``, ``AUTH_01``, ``AUTH01``; as shorthand ``URG_11_and_12``; or as a range
+``AUTH-01 to AUTH-04`` / ``test_auth_01_to_04`` (expanded).
 
 P0 IDs that had no test when this check was added are listed in ``traceability_known_gaps.txt``
 beside this script. They do not fail the check, but a P0 ID missing from both the tests and that
-file does, and so does a listed ID that now has a test (remove it from the file).
+file does, and so does a listed ID that now has a test or is not a P0 ID (remove it from the file).
 
 Usage: python backend/scripts/check_traceability.py [--all] [--repo PATH]
-Exit 1 on a new P0 gap. ``--all`` also lists P1 and P2 gaps (they never fail the check).
-Standard library only.
+Exit 1 on a new P0 gap or a stale known-gaps entry, 2 when the plan has no IDs.
+``--all`` also lists P1 and P2 gaps (they never fail the check). Standard library only.
 """
 
 from __future__ import annotations
@@ -28,7 +35,10 @@ ROW = re.compile(rf"^\|\s*({ID})\s*\|\s*(P[012])\s*\|")
 SECTION = re.compile(r"^###\s+A\.(\d+)\s")
 FIRST_SECTION, LAST_SECTION = 3, 7
 TEST_DIRS = ("backend/tests", "assistant/tests", "frontend/e2e", "evals")
-JS_TITLE = re.compile(r"""\b(?:test|it|describe)(?:\.\w+)*\s*\(\s*(["'`])(.*?)\1""", re.S)
+JS_SUFFIXES = {".js", ".jsx", ".mjs", ".ts", ".tsx"}
+JS_CALL = re.compile(
+    r"""^[ \t]*(?:test|it|describe)(?:\.\w+)*\s*\(\s*(["'`])(.*?)\1""", re.S | re.M
+)
 
 
 def parse_requirements(plan: str) -> dict[str, str]:
@@ -50,30 +60,65 @@ def parse_requirements(plan: str) -> dict[str, str]:
     return found
 
 
-def _normalise(text: str) -> str:
-    return text.upper().replace("_", "-")
+def _comment_block_above(lines: list[str], lineno: int, marker: str) -> list[str]:
+    """The contiguous comment lines directly above 1-based ``lineno``."""
+    out = []
+    i = lineno - 2
+    while i >= 0 and lines[i].lstrip().startswith(marker):
+        out.append(lines[i].lstrip()[len(marker) :])
+        i -= 1
+    return out
 
 
 def _py_texts(source: str) -> list[str]:
+    """One text per test function: its name, docstring and the comments above it."""
     tree = ast.parse(source)
+    lines = source.splitlines()
+    # A section divider is a comment at column 0 such as ``# ---- RTE-03``; its tags apply to the
+    # tests below it until the next divider.
+    dividers = [(n, ln) for n, ln in enumerate(lines, 1) if ln.startswith("#") and "--" in ln]
     texts = []
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            doc = ast.get_docstring(node)
-            if doc:
-                texts.append(doc)
-            if not isinstance(node, ast.Module):
-                texts.append(node.name)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+            "test"
+        ):
+            top = min([node.lineno] + [d.lineno for d in node.decorator_list])
+            parts = [node.name, ast.get_docstring(node) or ""]
+            parts += _comment_block_above(lines, top, "#")
+            parts += [ln for n, ln in dividers if n < top][-1:]
+            texts.append("\n".join(parts))
     return texts
 
 
-def _ids_in(text: str, known: set[str]) -> set[str]:
-    wanted = {re.sub(r"-", "[-_]", i): i for i in known}
+def _js_texts(source: str) -> list[str]:
+    lines = source.splitlines()
+    texts = []
+    for m in JS_CALL.finditer(source):
+        lineno = source.count("\n", 0, m.start()) + 1
+        texts.append("\n".join([m.group(2)] + _comment_block_above(lines, lineno, "//")))
+    return texts
+
+
+def ids_in(text: str, known: set[str]) -> set[str]:
+    """The known IDs a tag text names: single, ``X_11_and_12`` shorthand, and ranges."""
+    prefixes = sorted({i.rsplit("-", 1)[0] for i in known}, key=len, reverse=True)
+    alt = "|".join(map(re.escape, prefixes))
+    head = re.compile(
+        rf"(?<![A-Z0-9])({alt})[-_ ]?(\d{{2,3}})(?!\d)"
+        rf"(?P<tail>(?:[-_ ]+(?:AND|TO)[-_ ]+(?:(?:{alt})[-_ ]?)?\d{{2,3}}(?!\d))*)"
+    )
+    step = re.compile(rf"[-_ ]+(AND|TO)[-_ ]+(?:(?:{alt})[-_ ]?)?(\d{{2,3}})(?!\d)")
     hits = set()
-    for pattern, original in wanted.items():
-        if re.search(rf"(?<![A-Z0-9]){pattern}(?!\d)", text, re.I):
-            hits.add(original)
-    return hits
+    for m in head.finditer(text.upper()):
+        prefix, width = m.group(1), len(m.group(2))
+        prev = int(m.group(2))
+        nums = [prev]
+        for op, n in step.findall(m.group("tail") or ""):
+            n = int(n)
+            nums += list(range(prev, n + 1)) if op == "TO" and n >= prev else [n]
+            prev = n
+        hits |= {f"{prefix}-{n:0{width}d}" for n in nums}
+    return hits & known
 
 
 def covered_ids(repo: Path, known: set[str]) -> dict[str, list[str]]:
@@ -88,12 +133,14 @@ def covered_ids(repo: Path, known: set[str]) -> dict[str, list[str]]:
                 continue
             if path.suffix == ".py":
                 texts = _py_texts(path.read_text(encoding="utf-8"))
-            elif path.suffix == ".js":
-                texts = [m.group(2) for m in JS_TITLE.finditer(path.read_text(encoding="utf-8"))]
+            elif path.suffix in JS_SUFFIXES:
+                texts = _js_texts(path.read_text(encoding="utf-8"))
             else:
                 continue
-            for i in _ids_in(_normalise("\n".join(texts)), known):
-                where.setdefault(i, []).append(str(path.relative_to(repo)))
+            for text in texts:
+                for i in ids_in(text, known):
+                    if str(path.relative_to(repo)) not in where.get(i, []):
+                        where.setdefault(i, []).append(str(path.relative_to(repo)))
     return where
 
 

@@ -40,8 +40,12 @@ suite drops and recreates the schema in the test database, so never point it at 
 
 ### Traceability to the plan
 
-Name the Appendix A ID in the test: in the function name (`test_auth_01_...`), its docstring
-(`"""RTE-18: ..."""`), or a Playwright `test("PRV-10: ...")` title. Comments do not count.
+Name the Appendix A ID on the test itself: in the function name (`test_auth_01_...` or
+`test_auth01_...`), the test's docstring (`"""RTE-18: ..."""`), a `#` comment directly above it, a
+`# ---- AUTH-02 -- section` divider above a group, or a Playwright `test("PRV-10: ...")` title or
+`//` comment (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`). Shorthand such as `test_urg_11_and_12_...` and
+ranges such as `AUTH-01 to AUTH-04` are expanded. Module and class docstrings do not count, so a
+note like "this file does not test URG-01" never covers an ID.
 
 ```bash
 python backend/scripts/check_traceability.py --all   # no dependencies; CI runs it without --all
