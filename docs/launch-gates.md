@@ -106,7 +106,7 @@ page. Where a sibling slice of #56 has not merged, the step says so and gives no
 |---|---|---|
 | Safety gate, offline gate report, traceability, load test, accessibility scan, NFR-08 timing run (scripted) | No: scripted model, fake SMS, fake clock | $0 |
 | Spike on a free provider (`--provider gemini`, `groq` or `nvidia`) | Yes, free tier | $0; result is labelled PROVISIONAL and is never a launch figure (plan D55) |
-| `gate_report --live`, `spike --provider anthropic`, `prescreen.report --live` | Yes, the paid Anthropic API | Not $0. `gate_report --live` supports only the paid Anthropic provider. The captain's cap is $0 (free models only, such as the `nvidia` provider in the spike harness), so **the live gate runs are blocked until `gate_report` gains a free-provider option** (follow-up, not part of this page) or the owner raises the cap |
+| `gate_report --live`, `spike --provider anthropic` | Yes, the paid Anthropic API | Not $0. `gate_report --live` supports only the paid Anthropic provider. The captain's cap is $0 (free models only, such as the `nvidia` provider in the spike harness), so **the live gate runs are blocked until `gate_report` gains a free-provider option** (follow-up, not part of this page) or the owner raises the cap |
 
 Plan D55 allows free tiers for development and the spike only: no free tier receives real patient
 text, and the production model is chosen before launch (#42). The three live gate figures are only
@@ -203,7 +203,6 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    ```bash
    cd assistant
    python -m assistant.gate_report --live --repeats 3 --urgent-set /path/outside/repo/clinician-set.jsonl --json /path/outside/repo/gate-live.json
-   python -m assistant.prescreen.report --set /path/outside/repo/clinician-set.jsonl --live   # urgent detail: stage 1 and stage 2 recall
    python -m assistant.spike --provider anthropic --model claude-sonnet-5-5 --out /path/outside/repo/spike-results   # NFR-01 to NFR-03
    ```
    `--model` and `--classifier-model` default to the ids the report treats as production; naming
@@ -220,7 +219,7 @@ Model answers vary between runs. Use these, and do not pick the best run.
 |---|---|---|
 | Routing gate (`gate_report --live`) | `--repeats 3` (the default); more is fine, fewer is not | All repeats are pooled: 100 cases x 3 is one 300-case figure, and it must be at least 95% |
 | Spike (`spike --provider anthropic`) | 3 (the default) | Paired turns are repeated per conversation, and the report's Result column states pass or miss; the exit code does not |
-| Urgent classifier (`prescreen.report --live`) | 1 pass today (the tool has no repeat flag) | The tool's status decides. With 299 urgent cases, up to 2 misses still meet 99% and 3 fail. Record every miss, even on a PASS; if a run fails and is rerun, keep both results |
+| Urgent recall (`gate_report --live`) | 1 pass (`--repeats` applies to routing only) | The `gate_report` status decides. With 299 urgent cases, up to 2 misses still meet 99% and 3 fail. Record every miss, even on a PASS; if a run fails and is rerun, keep both results |
 | Scripted tests, load test, a11y scan | 1; deterministic | A flaky failure is a bug to fix, not a rerun to hide |
 
 A spike on a free provider stays PROVISIONAL. On Groq or NVIDIA (`--provider groq` or `nvidia`) it
