@@ -129,6 +129,8 @@ cd assistant && pip install -e '.[dev]' && pytest && ruff check . && ruff format
 cd frontend && npx playwright install chromium && npm run test:e2e
 ```
 
+The backend load test (fake model and SMS, scratch database) is in `docs/load-test.md`.
+
 The image check CI runs, locally: from the repository root,
 `docker build -f backend/Dockerfile -t clinic-backend .`, then run it with `DATABASE_URL`,
 `REDIS_URL` and `ENVIRONMENT=local` set and call `/health`.
