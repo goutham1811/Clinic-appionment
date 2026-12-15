@@ -106,7 +106,7 @@ class HandoffDesk:
         opens = datetime.combine(day, DESK_OPENS, tzinfo=BRANCH_TZ).astimezone(UTC)
         return {
             "staffed": False,
-            "next_opens_at": opens,
+            "next_opens_at": f"{opens:%Y-%m-%dT%H:%M:%SZ}",  # text, as the real backend sends
             "branch_phone": BRANCH_PHONE,
             "message": (
                 f"Our desk is closed right now. It next opens on {local_label(opens)}. "
@@ -169,7 +169,7 @@ class HandoffDesk:
                 summary,
                 "urgent" if urgent else "normal",
                 now,
-                None if desk["staffed"] else desk["next_opens_at"],
+                None if desk["staffed"] else datetime.fromisoformat(desk["next_opens_at"]),
             )
             self._tickets[ticket.id] = ticket
             self._handoffs[session.account_id] = ticket.id
