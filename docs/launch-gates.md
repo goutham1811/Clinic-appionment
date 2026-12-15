@@ -104,7 +104,7 @@ page. Where a sibling slice of #56 has not merged, the step says so and gives no
 
 | Step | Calls a model? | Cost |
 |---|---|---|
-| Safety gate, offline gate report, traceability, load test, accessibility scan, NFR-08 timing run (once it merges) | No: scripted model, fake SMS, fake clock | $0 |
+| Safety gate, offline gate report, traceability, load test, accessibility scan, NFR-08 timing run (scripted) | No: scripted model, fake SMS, fake clock | $0 |
 | Spike on a free provider (`--provider gemini`, `groq` or `nvidia`) | Yes, free tier | $0; result is labelled PROVISIONAL and is never a launch figure (plan D55) |
 | `gate_report --live`, `spike --provider anthropic`, `prescreen.report --live` | Yes, the paid Anthropic API | Not $0. `gate_report --live` supports only the paid Anthropic provider. The captain's cap is $0 (free models only, such as the `nvidia` provider in the spike harness), so **the live gate runs are blocked until `gate_report` gains a free-provider option** (follow-up, not part of this page) or the owner raises the cap |
 
@@ -183,8 +183,11 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 5 need n
    covered. A human screen-reader pass by an accessibility reviewer is not automated and is still
    to do; the owner names that reviewer.
 6. **NFR-08 timing run** (a booking, a reschedule and a cancel in chat, each under 2 minutes).
-   *Not merged yet.* The timing slice (B7 of #56) is open; no command is given here. When it
-   merges, add its exact command and the 2 minute pass line to this step.
+   `(cd assistant && .venv/bin/python -m tests.nfr08_scripted)`
+   Scripted model and stub backend, no key. Pass: exit 0 and `overall: PASS`, each journey under
+   120 s (typing time excluded). This measures the harness only, not model latency. The live run
+   needs the production model (#42) and a live driver, and the real backend still marks the
+   reschedule and cancel agents unavailable; see `docs/nfr08-timing.md`.
 7. **Gates 2 and 3 live, on the production model.** Owner's terminal, key from the rules above,
    after the owner approves the spend:
    ```bash
@@ -220,7 +223,7 @@ All of the following, on the production model, with nothing UNVERIFIED or NOT ME
 - `gate_report --live` exits **0**, and its three figures read PASS: safety 100% (no skipped or
   errored test), routing at least 95%, urgent recall at least 99% on a reviewed set with enough
   urgent cases. Exit 1 is a failed gate; exit 3 is "not a launch result".
-- NFR-08: each flow under 2 minutes (once the timing run exists).
+- NFR-08: each flow under 2 minutes (scripted run: `overall: PASS`; the live run is still blocked).
 - Load test and accessibility scan exit 0; no blocking issue open on the chat or the portals.
 - Step 2 (both test suites, lint and the traceability check) is green, and step 3 runs with no
   FAIL; its UNVERIFIED and NOT MEASURED lines are expected there and are only cleared by step 7.
@@ -246,6 +249,6 @@ decisions; if one looks wrong, stop and ask the owner.
 | The clinician-reviewed urgent set (at least 300 cases, a third Hinglish) | #24 |
 | A spend above $0 for the live run | the owner |
 | The real-model safety set and a core-flow set | slice B3 of #56, not merged |
-| The NFR-08 timing run | slice B7 of #56, not merged |
+| The live NFR-08 timing run | the production model (#42), a live driver, and the real reschedule and cancel wiring |
 | Screen-reader accessibility pass; admin and privacy portal axe scans | an accessibility reviewer the owner names; the portals' scans are `test.fixme` |
 | A load test at the clinic's real peak, on production-like hardware | the clinic's peak figure and the host |
