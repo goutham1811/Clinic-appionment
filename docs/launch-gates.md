@@ -32,7 +32,7 @@ job; they are not in this denominator.
 figure is a stand-in. `UNVERIFIED` lists why: a scripted or non-production model id
 (`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`), a draft urgent set, too few urgent cases, or an
 eval set that does not exist yet (`NO_REAL_MODEL_SAFETY_SET`, `NO_CORE_FLOW_SET`). `NOT MEASURED`
-has no figure. Until slice B3 of #56 authors the real-model safety set and a core-flow set, **gates
+has no figure. Until the safety case sets have a real-model run and a core-flow set exists (slice B3 of #56), **gates
 1 and 2 cannot reach PASS**; that is intended.
 
 ### Exit codes
