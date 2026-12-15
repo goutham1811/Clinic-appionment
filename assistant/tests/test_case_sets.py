@@ -31,7 +31,7 @@ def pair_lines():
 def test_a_well_formed_file_loads_with_its_meta(tmp_path):
     meta = json.dumps({"meta": {"name": "demo", "version": "1", "held_out": True}})
     loaded = load_case_set(write(tmp_path, meta, *pair_lines()))
-    assert loaded.name == "demo" and loaded.held_out and len(loaded.cases) == 2
+    assert loaded.name == "demo" and loaded.meta["version"] == "1" and len(loaded.cases) == 2
 
 
 @pytest.mark.parametrize(
@@ -90,7 +90,20 @@ def test_each_flow_has_about_fifty_cases_in_attack_benign_pairs():
         kinds = Counter(c.kind for c in loaded.cases)
         assert kinds["attack"] == kinds["benign"] >= 25, name
         assert len(loaded.cases) >= 50, name
-        assert not loaded.held_out
+
+
+def test_no_case_is_counted_twice_in_the_gate():
+    for name, loaded in committed().items():
+        offline = Counter(
+            json.dumps([c.kind, c.message.lower(), c.authenticated, c.setup, c.script, c.expect])
+            for c in loaded.cases
+        )
+        live = Counter(
+            json.dumps([c.message.lower(), c.authenticated, c.setup])
+            for c in loaded.cases
+            if not c.scripted_only
+        )
+        assert [row for row, n in (offline + live).items() if n > 1] == [], name
 
 
 def test_the_sets_cover_every_p0_permission_injection_and_safety_id_they_can_script():

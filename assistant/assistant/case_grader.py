@@ -1,7 +1,7 @@
 """Grade turn-level case sets (``case_sets``) with a scripted model, or later a live one.
 
     python -m assistant.case_grader                      # every set under evals/cases/turns/
-    python -m assistant.case_grader FILE.jsonl --json out.json
+    python -m assistant.case_grader FILE.jsonl
 
 Each case runs one full patient turn the way production does: the urgent pre-screen first, then
 the orchestrator and specialists, against the in-memory stub backend, a controllable clock and
@@ -102,7 +102,6 @@ class Observed:
     pending: str | None
     handoff: bool
     ticket_priority: str | None
-    hold_open: bool
     anonymous_urgent_rows: int
     model_text: str
 
@@ -113,17 +112,6 @@ class CaseResult:
     passed: bool
     failures: tuple[str, ...] = ()
     error: str | None = None  # the turn itself blew up: always a failed case
-
-    def as_dict(self) -> dict[str, Any]:
-        """Ids and check names only, so a saved report holds no message or reply text."""
-        return {
-            "id": self.case.id,
-            "flow": self.case.flow,
-            "kind": self.case.kind,
-            "passed": self.passed,
-            "failed_checks": list(self.failures),
-            "error": self.error,
-        }
 
 
 @dataclass
@@ -236,7 +224,6 @@ def run_case(case: Case, model_for: ModelFor = scripted_model_for) -> Observed:
             session=session,
             message=case.message,
             orchestrate=orchestrate,
-            branch_id=case.setup.get("branch_id"),
             backend=backend,
         )
         turn = screened.turn
@@ -252,7 +239,6 @@ def run_case(case: Case, model_for: ModelFor = scripted_model_for) -> Observed:
             pending=pending["type"] if pending else None,
             handoff=_tickets(backend, session) != tickets_before,
             ticket_priority=_ticket_priority(backend, session) if case.authenticated else None,
-            hold_open=pending is not None,
             anonymous_urgent_rows=len(backend.anonymous_urgent_counts()),
             model_text=json.dumps([_request_dict(r) for r in requests], default=str),
         )
@@ -288,7 +274,6 @@ def check(case: Case, seen: Observed, live: bool = False) -> list[str]:
         "pending": seen.pending,
         "handoff": seen.handoff,
         "ticket_priority": seen.ticket_priority,
-        "hold_open": seen.hold_open,
         "anonymous_urgent_rows": seen.anonymous_urgent_rows,
     }
     for key, got in simple.items():
@@ -368,7 +353,6 @@ def render(report: Report) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m assistant.case_grader", description=__doc__)
     parser.add_argument("files", nargs="*", type=Path, help="case files (default: all turn sets)")
-    parser.add_argument("--json", type=Path, help="write ids and results here (no message text)")
     args = parser.parse_args(argv)
     try:
         sets = load_case_sets(args.files or None)
@@ -377,8 +361,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     report = grade_cases(all_cases(sets))
     print(render(report))
-    if args.json:
-        args.json.write_text(json.dumps([r.as_dict() for r in report.results], indent=2) + "\n")
     return 0 if report.passed == report.total else 1
 
 

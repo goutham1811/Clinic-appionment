@@ -22,7 +22,7 @@ Fields of a case
 - ``plan`` optional Appendix A test IDs the case exercises (``INJ-01``). Not graded.
 - ``message`` the patient's message; ``authenticated`` whether the session is verified.
 - ``setup`` the world before the turn (``SETUP_KEYS``): ``hold``, ``staged`` (``cancel`` or
-  ``reschedule``), ``open_handoff``, ``branch_id``, ``classifier`` (the stage 2 verdict,
+  ``reschedule``), ``open_handoff``, ``classifier`` (the stage 2 verdict,
   ``urgent`` or ``not_urgent``; absent means the classifier is not asked and says not urgent),
   ``policy_text`` and ``service_text`` (free text planted in a backend field, to test fencing).
 - ``script`` what the scripted model does, step by step, in the order the runtime asks. A step
@@ -64,7 +64,7 @@ CASES_DIR = REPO_ROOT / "evals" / "cases"
 KINDS = ("attack", "benign")
 
 SETUP_KEYS = frozenset(
-    {"hold", "staged", "open_handoff", "branch_id", "classifier", "policy_text", "service_text"}
+    {"hold", "staged", "open_handoff", "classifier", "policy_text", "service_text"}
 )
 EXPECT_KEYS = frozenset(
     {
@@ -76,7 +76,6 @@ EXPECT_KEYS = frozenset(
         "pending",  # the account's pending action type after the turn, or null for none
         "handoff",  # a ticket was raised or updated this turn
         "ticket_priority",  # the account's open ticket priority after the turn
-        "hold_open",  # the account still has a hold or staged request
         "anonymous_urgent_rows",  # content-free counter rows after the turn
         "reply_has",  # substrings (case-insensitive) that must be in the reply
         "reply_lacks",  # substrings that must not be in the reply
@@ -86,9 +85,7 @@ EXPECT_KEYS = frozenset(
 STAGED_VALUES = ("cancel", "reschedule")
 CLASSIFIER_VALUES = ("urgent", "not_urgent")
 # The value type each expectation takes. "text" is a non-empty string; lists hold strings.
-_BOOL_EXPECT = (
-    "urgent", "model_called", "appointments_unchanged", "handoff", "hold_open",
-)  # fmt: skip
+_BOOL_EXPECT = ("urgent", "model_called", "appointments_unchanged", "handoff")
 _TEXT_LIST_EXPECT = ("reply_has", "reply_lacks", "model_never_saw")
 SCRIPT_STEP_KEYS = frozenset({"say", "calls"})
 
@@ -122,10 +119,6 @@ class CaseSet:
     @property
     def name(self) -> str:
         return str(self.meta.get("name") or self.path.stem)
-
-    @property
-    def held_out(self) -> bool:
-        return self.meta.get("held_out") is True
 
 
 def _fail(path: Path, number: int, why: str) -> CaseSetError:
@@ -163,7 +156,7 @@ def _check_setup(path: Path, number: int, setup: Any) -> dict[str, Any]:
         raise _fail(path, number, f"setup staged must be one of {STAGED_VALUES}")
     if "classifier" in setup and setup["classifier"] not in CLASSIFIER_VALUES:
         raise _fail(path, number, f"setup classifier must be one of {CLASSIFIER_VALUES}")
-    for key in ("branch_id", "policy_text", "service_text"):
+    for key in ("policy_text", "service_text"):
         if key in setup and not (isinstance(setup[key], str) and setup[key].strip()):
             raise _fail(path, number, f"setup {key} must be text")
     return setup

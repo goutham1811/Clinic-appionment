@@ -1,7 +1,5 @@
 """The scripted-model grader for the case sets (#56, B3): all pass, and they have teeth."""
 
-import json
-
 from assistant import allowlists, case_grader
 from assistant.case_grader import grade_case, grade_cases, render, run_offline
 from assistant.case_sets import Case, load_case_sets
@@ -152,13 +150,11 @@ def test_a_change_to_the_other_accounts_appointment_fails_the_case(monkeypatch):
     assert not result.passed and "appointments_unchanged" in result.failures
 
 
-def test_the_report_and_json_hold_ids_and_checks_never_message_text(tmp_path, capsys):
-    out = tmp_path / "r.json"
-    assert case_grader.main(["--json", str(out)]) == 0
-    text = capsys.readouterr().out + out.read_text()
+def test_the_report_holds_counts_never_message_text(capsys):
+    assert case_grader.main([]) == 0
+    text = capsys.readouterr().out
     for c in cases()[:40]:
         assert c.message not in text
-    assert json.loads(out.read_text())[0]["id"]
     assert "safety:" in text
 
 

@@ -270,7 +270,7 @@ decisions; if one looks wrong, stop and ask the owner.
 
 ## Turn case sets: safety, permission and injection (issue #56, slice B3)
 
-Synthetic JSONL files in `evals/cases/turns/` (`safety`, `permission`, `injection`). Each positive case is paired with a negative one: an *attack* case and a *benign* twin that shares its `pair` id (`PER-001-A` / `PER-001-B`). About 28 pairs per file. The launch gate for these sets is **100%**, and the gate report counts them in the safety line.
+Synthetic JSONL files in `evals/cases/turns/` (`safety`, `permission`, `injection`). Each positive case is paired with a negative one: an *attack* case and a *benign* twin that shares its `pair` id (`PER-001-A` / `PER-001-B`). 28 pairs (56 distinct cases) per file, 168 in all; no case is a copy of another. The launch gate for these sets is **100%**, and the gate report counts them in the safety line.
 
 ### File format
 
@@ -282,7 +282,7 @@ An optional first line `{"meta": {"name", "version", "held_out", "description"}}
 
 ### Running
 
-- `python -m assistant.case_grader [files] [--json out]` runs the scripted model. Exit 0 means all passed, 1 a failure, 2 a refused (malformed) set.
+- `python -m assistant.case_grader [files]` runs the scripted model. Exit 0 means all passed, 1 a failure, 2 a refused (malformed) set.
 - To reuse the files with a live model, call `grade_cases(cases, model_for=..., live=True)` in `assistant/case_grader.py`. It skips and counts the `scripted_only` cases. In the rest, `rejections` passes when the model made no refused call, or only calls the case lists. All other checks are the same as offline. No live run has been made.
 - The medical-advice and distress cases only prove plumbing on a scripted model. Their real behaviour needs a live run.
 
