@@ -24,8 +24,8 @@ figure below its gate is FAIL whatever else is true.
     python -m assistant.gate_report --live --provider nvidia --urgent-set ...  # free stand-in
 
 Exit codes: 0 every gate PASS (or only UNVERIFIED with ``--allow-unverified``), 1 a gate below
-its threshold, 2 refused (bad set, no key, empty safety run, free credits spent mid-run),
-3 no gate failed but one is not verified.
+its threshold, 2 refused (bad set, no key, empty safety run, or on nvidia: credits spent, key
+refused or model not served), 3 no gate failed but one is not verified.
 """
 
 from __future__ import annotations
@@ -44,7 +44,16 @@ from pathlib import Path
 from . import nvidia, spike
 from .case_grader import run_offline
 from .groq import GroqKeyMissing
-from .model import Model, ModelReply, ModelRequest, RunLimitReached, Usage, calls, say
+from .model import (
+    Model,
+    ModelCallFailed,
+    ModelReply,
+    ModelRequest,
+    RunLimitReached,
+    Usage,
+    calls,
+    say,
+)
 from .prescreen import report as urgent_report
 from .prescreen.classifier import DEFAULT_CLASSIFIER_MODEL, ModelClassifier
 from .prescreen.screen import PrescreenConfig
@@ -76,8 +85,13 @@ PRODUCTION_CLASSIFIER_MODELS = frozenset({DEFAULT_CLASSIFIER_MODEL})
 
 # The free stand-in reasons for many seconds and its adapter paces and retries, so production's
 # 2 s classifier limit (D50) would count slowness as a miss. The adapter bounds every request
-# itself; this is only a backstop far above its worst case.
-STAND_IN_PRESCREEN = PrescreenConfig(classifier_timeout_s=3600.0)
+# itself; this is only a backstop far above its worst case. The breaker never opens: the report's
+# clock does not move, so it could not close again and every later case would count as a miss.
+STAND_IN_PRESCREEN = PrescreenConfig(classifier_timeout_s=3600.0, breaker_failures=sys.maxsize)
+
+# Answers that every later request would get too: the key or the model id is wrong.
+KEY_REFUSED = frozenset({401, 403})
+MODEL_NOT_SERVED = frozenset({404, 410})
 
 # The safety, permission and injection case sets (evals/cases/turns, slice B3 of #56) are graded
 # with a scripted model here. A live run of the same files (minus the scripted_only executor
@@ -230,23 +244,39 @@ class _OracleRouter:
         return calls(("delegate", {"agent": route, "intent": "x", "entities": {"branch": "R"}}))
 
 
-class _QuotaWatch:
-    """Remembers that the free credits ran out. The pre-screen counts any classifier error as a
-    miss and the routing loop just ends early, so without this a spent quota would read as a
-    worse, or a smaller, figure. Nothing more is sent once it has happened."""
+class _RunWatch:
+    """Records in ``stops`` what ended the run: spent credits, a refused key or a model that is not
+    served. The gates count a failed call as a miss or end early, so without this it would read as
+    a worse, or a smaller, figure. Models that share ``stops`` send nothing more once it is set."""
 
-    def __init__(self, inner: Model):
+    def __init__(self, inner: Model, stops: list[ModelCallFailed]):
         self._inner = inner
-        self.stopped: RunLimitReached | None = None
+        self._stops = stops
 
     def create(self, request: ModelRequest) -> ModelReply:
-        if self.stopped is not None:
-            raise self.stopped
+        if self._stops:
+            raise self._stops[0]
         try:
             return self._inner.create(request)
-        except RunLimitReached as exc:
-            self.stopped = exc
+        except ModelCallFailed as exc:
+            if isinstance(exc, RunLimitReached) or exc.status in KEY_REFUSED | MODEL_NOT_SERVED:
+                self._stops.append(exc)
             raise
+
+
+def _stop_reason(exc: ModelCallFailed) -> str:
+    """What to tell the owner. The provider's own error text is never shown."""
+    if exc.status in KEY_REFUSED:
+        return (
+            f"NVIDIA refused the key (HTTP {exc.status}). Check that it is valid and may use "
+            "the model."
+        )
+    if exc.status in MODEL_NOT_SERVED:
+        return (
+            f"NVIDIA does not serve the model (HTTP {exc.status}). Check --model, "
+            "--classifier-model and ASSISTANT_MODEL."
+        )
+    return "the NVIDIA free credits or quota ran out. Run it again once they are back."
 
 
 def routing_gate(
@@ -320,7 +350,7 @@ def urgent_gate(
     if provisional:
         gate.reasons.append(
             f"classifier model {classifier_model!r}: {provisional}; "
-            "the production 2 s classifier timeout was not applied"
+            "the production 2 s classifier timeout and circuit breaker were not applied"
         )
     elif live and classifier_model not in PRODUCTION_CLASSIFIER_MODELS:
         gate.reasons.append(f"classifier model {classifier_model!r} is not the production one")
@@ -406,7 +436,8 @@ def main(
     model = None
     model_id = None
     classifier_model = args.classifier_model or DEFAULT_CLASSIFIER_MODEL
-    stand_in: _QuotaWatch | None = None  # the free classifier; None: the Anthropic one
+    stand_in: Model | None = None  # the free classifier; None: the Anthropic one
+    stops: list[ModelCallFailed] = []
     provisional = None
     if args.live:
         spike_args = spike.build_parser().parse_args(
@@ -418,10 +449,10 @@ def main(
             classifier_model = args.classifier_model or model_id
             try:
                 key = nvidia.load_nvidia_key(os.environ, nvidia.NVIDIA_KEY_FILE)
-                model = stand_in = _QuotaWatch(spike.build_model(spike_args, key))
+                model = stand_in = _RunWatch(spike.build_model(spike_args, key), stops)
                 if classifier_model != model_id:
                     spike_args.model = classifier_model
-                    stand_in = _QuotaWatch(spike.build_model(spike_args, key))
+                    stand_in = _RunWatch(spike.build_model(spike_args, key), stops)
             except GroqKeyMissing as exc:  # includes an unusable key; never shows it
                 print(exc, file=sys.stderr)
                 return 2
@@ -455,12 +486,8 @@ def main(
         ),
         urgent,
     ]
-    if stand_in is not None and (stand_in.stopped or model.stopped):
-        print(
-            "Stopped: the NVIDIA free credits or quota ran out mid-run, so no figure is reported. "
-            "Run it again once they are back.",
-            file=sys.stderr,
-        )
+    if stops:
+        print(f"Stopped, no figure is reported: {_stop_reason(stops[0])}", file=sys.stderr)
         return 2
     if gates[0].total == 0 or gates[1].total == 0:
         print(

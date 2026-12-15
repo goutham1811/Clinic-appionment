@@ -44,7 +44,7 @@ has no figure. Until the safety case sets have a real-model run and a core-flow 
 |---|---|
 | 0 | every gate PASS, or nothing failed and `--allow-unverified` was given |
 | 1 | a gate is below its threshold |
-| 2 | refused: a set without reviewer metadata (and no `--draft-urgent-set`), a malformed set, `--live` without the provider's key (`ANTHROPIC_API_KEY`; on `nvidia`, `NVIDIA_API_KEY` or its key file) or SDK, NVIDIA free credits that ran out mid-run (no figure is printed), or a safety or routing run that executed no tests (a missing or broken test file, or an empty case set; the safety tests and the case sets are checked separately), or `--repeats` or `--min-urgent` below 1 (a usage error) |
+| 2 | refused: a set without reviewer metadata (and no `--draft-urgent-set`), a malformed set, `--live` without the provider's key (`ANTHROPIC_API_KEY`; on `nvidia`, `NVIDIA_API_KEY` or its key file) or SDK, an `nvidia` run stopped because the free credits ran out, the key was refused (HTTP 401 or 403) or the model is not served (HTTP 404 or 410) (no figure is printed, and the message names the cause), or a safety or routing run that executed no tests (a missing or broken test file, or an empty case set; the safety tests and the case sets are checked separately), or `--repeats` or `--min-urgent` below 1 (a usage error) |
 | 3 | nothing failed but a gate is UNVERIFIED or NOT MEASURED |
 
 `--allow-unverified` exists so CI can run the report as a smoke check without ever calling the
@@ -216,8 +216,9 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    Both gates use `minimaxai/minimax-m3.1-flash` unless `--model` or `--classifier-model` names
    another NVIDIA model. Requests are sent one at a time, under 40 a minute, and the model reasons
    before it answers, so the run is slow; it does not resume. The production 2 s classifier timeout
-   is not applied, so this run says nothing about classifier speed. Expect exit 3 when nothing
-   fails: the figures show how the prompts do on a real model, never that a launch gate is met.
+   and circuit breaker are not applied, so this run says nothing about classifier speed or outages.
+   Expect exit 3 when nothing fails: the figures show how the prompts do on a real model, never that
+   a launch gate is met.
 8. **Gates 2 and 3 live, on the production model (paid).** Owner's terminal, key from the rules above,
    after the owner approves the spend:
    ```bash

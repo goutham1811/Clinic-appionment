@@ -346,24 +346,29 @@ def test_an_empty_case_set_stays_unmeasured_whatever_the_tests_add(capsys):
 
 from assistant import nvidia  # noqa: E402
 from assistant.groq import QuotaStop  # noqa: E402
-from assistant.model import calls  # noqa: E402
+from assistant.model import ModelCallFailed, calls, say  # noqa: E402
 
 FAKE_NVIDIA_KEY = "nvapi-test-not-a-real-key"
 
 
 class FakeNvidia:
-    """Routes by label and calls every screened message urgent; ``stop_after`` spends the quota."""
+    """Routes by label and calls every screened message urgent. Every request after the first
+    ``stop_after`` raises ``error``; the first ``unusable`` screenings get no verdict."""
 
-    def __init__(self, stop_after=None):
+    def __init__(self, stop_after=None, error=None, unusable=0):
         self.roles = []
         self._stop_after = stop_after
+        self._error = error or QuotaStop("spent")
+        self._unusable = unusable
         self._router = gate_report._OracleRouter(spike.load_routing_set())
 
     def create(self, request):
-        if self._stop_after is not None and len(self.roles) >= self._stop_after:
-            raise QuotaStop("spent")
         self.roles.append(request.role)
+        if self._stop_after is not None and len(self.roles) > self._stop_after:
+            raise self._error
         if request.role == "prescreen":
+            if len(self.roles) <= self._unusable:
+                return say("It may be urgent.")
             return calls(("report_urgency", {"urgent": True}))
         return self._router.create(request)
 
@@ -446,12 +451,46 @@ def test_a_separate_nvidia_classifier_model_is_built_on_nvidia_too(nvidia_live, 
     ]
 
 
-def test_nvidia_classifier_is_not_held_to_the_production_two_second_timeout(nvidia_live, tmp_path):
-    from assistant.prescreen.screen import PrescreenConfig
+@pytest.fixture
+def classifier_timeouts(monkeypatch):
+    """The time limit given to each classifier call, recorded without waiting."""
+    seen = []
 
-    # one request may take 60 s and is retried: a shorter limit would count slowness as a miss
-    assert gate_report.STAND_IN_PRESCREEN.classifier_timeout_s > 5 * 60
-    assert PrescreenConfig().classifier_timeout_s == 2.0
+    def record(call, timeout_s):
+        seen.append(timeout_s)
+        return call()
+
+    monkeypatch.setattr("assistant.prescreen.screen.call_with_timeout", record)
+    return seen
+
+
+def test_a_slow_nvidia_verdict_is_given_time_for_every_retry(
+    nvidia_live, classifier_timeouts, tmp_path
+):
+    nvidia_live(FakeNvidia())
+    argv = nvidia_argv(classifier_set(tmp_path, 2))
+    main(argv, run_tests=fake_tests(1, 1), run_cases=four_cases)
+    assert len(classifier_timeouts) == 2
+    # the adapter's worst case: five 60 s attempts with four waits of up to 120 s between them
+    assert min(classifier_timeouts) > 5 * 60 + 4 * 120
+
+
+def test_the_anthropic_classifier_keeps_the_production_two_second_limit(
+    stubbed_live, classifier_timeouts, tmp_path
+):
+    argv = ["--live", "--urgent-set", str(classifier_set(tmp_path, 2)), "--repeats", "1"]
+    main(argv, run_tests=fake_tests(1, 1), run_cases=four_cases)
+    assert classifier_timeouts == [2.0, 2.0]  # D50
+
+
+def test_early_unusable_nvidia_verdicts_cost_only_their_own_cases(nvidia_live, tmp_path, capsys):
+    model = FakeNvidia(unusable=3)
+    nvidia_live(model)
+    main(nvidia_argv(classifier_set(tmp_path)), run_tests=fake_tests(1, 1))
+    out = capsys.readouterr().out
+    assert model.roles.count("prescreen") == MIN_URGENT_CASES  # every case was asked
+    assert "(296/299)" in out
+    assert "3 messages got no classifier verdict" in out
 
 
 def test_live_on_nvidia_refuses_without_a_key_and_never_falls_back(
@@ -476,6 +515,37 @@ def test_spent_nvidia_credits_refuse_the_run_instead_of_shrinking_a_figure(
     captured = capsys.readouterr()
     assert "credits" in captured.err and "got" not in captured.out
     assert not out_file.exists()
+
+
+@pytest.mark.parametrize("stop_after", [0, 20])  # in the urgent gate, then in routing
+@pytest.mark.parametrize(
+    ("status", "cause"),
+    [(401, "refused the key"), (403, "refused the key"), (404, "model"), (410, "model")],
+)
+def test_a_refused_key_or_unknown_model_stops_the_run_and_is_named(
+    nvidia_live, tmp_path, capsys, stop_after, status, cause
+):
+    error = ModelCallFailed("provider body text", status=status)
+    model = FakeNvidia(stop_after=stop_after, error=error)
+    nvidia_live(model)
+    out_file = tmp_path / "gates.json"
+    argv = nvidia_argv(classifier_set(tmp_path, 5), "--allow-unverified", "--json", str(out_file))
+    assert main(argv, run_tests=fake_tests(1, 1)) == 2
+    captured = capsys.readouterr()
+    assert len(model.roles) == stop_after + 1  # nothing is sent after the refusal
+    assert cause in captured.err and f"HTTP {status}" in captured.err
+    assert "credits" not in captured.err
+    assert "provider body text" not in captured.out + captured.err
+    assert FAKE_NVIDIA_KEY not in captured.out + captured.err
+    assert "got" not in captured.out and not out_file.exists()
+
+
+def test_a_refused_classifier_model_also_stops_the_routing_model(nvidia_live, tmp_path):
+    model = FakeNvidia(stop_after=0, error=ModelCallFailed("no such model", status=404))
+    nvidia_live(model)
+    argv = nvidia_argv(classifier_set(tmp_path, 5), "--classifier-model", "org/unknown")
+    assert main(argv, run_tests=fake_tests(1, 1)) == 2
+    assert model.roles == ["prescreen"]
 
 
 def test_a_missing_openai_sdk_is_named(nvidia_live, tmp_path, monkeypatch, capsys):
