@@ -246,6 +246,7 @@ def format_plan(
     token_budget: int,
     request_budget: int,
     per_call: PerCall | None = None,
+    limits: bool = True,
 ) -> list[str]:
     requests = sum(u.requests for u in units)
     tokens = sum(u.tokens for u in units)
@@ -259,6 +260,12 @@ def format_plan(
         f"That is about {math.ceil(tokens / groq.LIMIT_TPD) if tokens else 0} day(s) against "
         f"{groq.LIMIT_TPD} tokens a day, and {len(batches)} daily batch(es) under the budget.",
     ]
+    if not limits:
+        lines = [
+            lines[0],
+            "No daily budget applies: the free credits are the limit, and the run stops "
+            "cleanly (resumable) if they run out.",
+        ]
     if per_call is not None:
         lines.insert(
             1,

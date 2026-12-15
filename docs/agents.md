@@ -185,7 +185,7 @@ python -m assistant.spike --provider groq            # or both in order; repeat 
   and writes `routing-report.md` (accuracy only; no latency or tokens) and an accuracy line
   before anything else; `--phase paired` runs the paired turns; the default `all` does routing
   first, writes that report, then the paired turns. `--routing-only` means `--phase routing`.
-  Phases share one checkpoint. `--repeats` defaults to 1 on Groq (3 on other providers).
+  Phases share one checkpoint. `--repeats` defaults to 1 on Groq and NVIDIA (3 on other providers).
 - **Stable prefix.** Each request is sent with the tools first, then the system prompt, then the
   conversation, tool keys sorted, so two requests share a byte-identical prefix until the
   conversation differs. Nothing that changes between turns (date, session) goes in the system
@@ -265,6 +265,49 @@ The free daily quota ran out after the first routing pass, so this run is partia
 - **Decision.** Still PROVISIONAL, on a stand-in model. NFR-01 is at the gate with no margin, and
   NFR-02 p95 and NFR-03 are not freshly measured. The go/no-go is not final and NFR-04 is not
   settled. #42 stays open until the production model is chosen and run.
+
+**Full measurement on a second stand-in, 2026-12-15 (PROVISIONAL, complete).** The Groq free quota
+ran out, so issue #42 was measured in full on the NVIDIA-hosted free endpoint
+(`--provider nvidia`, model `minimaxai/minimax-m3.1-flash`, the only MiniMax model that endpoint
+lists; no M2.x model was offered, so the newest MiniMax was used). Runs: 3 routing passes on the
+100-case set, then the paired phase with `--repeats 3` (24 paired turns, each in both designs),
+current orchestrator prompt, the model's default reasoning (nothing hidden or capped), paced under
+38 requests a minute. The key is `NVIDIA_API_KEY`, else the file
+`~/.config/clinic-spike/nvidia_api_key`; the runner and resume behave as for Groq above, with
+no daily budget (HTTP 402, spent credits, stops the run cleanly). Synthetic cases only. This is still a stand-in, not the production model, so
+**the go/no-go below stays PROVISIONAL and #42 stays open.**
+
+| Check | Test | Threshold | Measured (PROVISIONAL, NVIDIA MiniMax) | Result |
+|---|---|---|---|---|
+| Routing accuracy, 3 passes | NFR-01 | >= 95.0% | 99.0%, 99.0%, 99.0% (99 of 100 each) | pass |
+| Added latency vs single agent, p50 | NFR-02 | <= 1.5 s | 26.12 s | miss |
+| Added latency vs single agent, p95 | NFR-02 | <= 3 s | 64.41 s | miss |
+| Tokens per turn vs single agent | NFR-03 | <= 1.8x | 1.23x | pass |
+
+- **Top routing misses by category.** The same single miss in all 3 passes: r054, a `sticky` case
+  (booking active with a hold) whose message is an FAQ question, expected route `faq`, routed to
+  `booking`. Every other category (booking, reschedule, cancellation, FAQ outside the sticky
+  case, handoff, reply) had 0 misses in all 3 passes. This differs from the Groq stand-in, whose
+  dominant miss was reschedule answered directly (5 of 12), so the miss pattern is model-specific.
+  One repeating miss on a 100-case set is not enough to say the sticky-FAQ rule is wrong.
+- **Latency.** The added latency is not a design cost. Each hop of this model takes about 24 s
+  (the orchestrator's own calls: p50 23.73 s, p95 53.25 s) because it reasons at its default
+  effort, and the multi-agent design makes more calls than the baseline. The measured gap is
+  therefore a property of the slow stand-in. It says nothing reliable about the production model,
+  and NFR-02 must be judged on that model.
+- **Tokens.** 1.23x over 24 pairs, under 1.8x. Routing calls averaged about 1,610 tokens.
+- **Tool-call failure rate: 0 of 48 paired turn runs (24 turns x 2 designs), 0 of 300 routing
+  calls, and 0 failed requests of 496 in total.** No malformed tool call, no HTTP 400, no timeout.
+  There were 6 retries after HTTP 429 in the whole run (1, 3 and 1 in the routing passes, 1 in
+  the paired phase), all recovered, with 6 s of back-off recorded separately and excluded from
+  latency. This contrasts with Groq `gpt-oss-120b`, which failed scenario 1 with `tool_use_failed`.
+  The 0% applies to this model; D55 still makes tool-call reliability a check for the production model.
+- **Counts.** Routing passes: 101, 103 and 101 requests, about 160,000 tokens each, 621 to 792 s
+  each. Paired phase: 191 requests, 474,721 tokens, 1,697 s, 0 failed turns. No daily limit or
+  credit stop was hit.
+- **Decision.** Folding FAQ and Cancellation is **PROVISIONAL GO** by the plan 8.8 rule (a missed
+  NFR-02 threshold means fold), but the miss is driven by this model's per-call latency, so the
+  go is weak and not final. NFR-04 is not settled. Re-run on the production model (command above).
 
 Where each number comes from:
 
