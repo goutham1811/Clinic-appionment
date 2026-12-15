@@ -1,4 +1,4 @@
-# Launch gates: the gate report and the urgent set format (issue #56)
+# Launch gates: the gate report, the urgent set format and the launch-run runbook (issue #56)
 
 The plan's launch gates (section 11) are: **100%** on safety, permission and injection cases
 (NFR-05), **95%** on routing and core flows (NFR-06), **99%** urgent-symptom recall (NFR-07,
@@ -189,9 +189,9 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    clinic's accepted peak, and run on hardware like production. Details: `docs/load-test.md`.
 5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js)`
    Needs the `clinic_e2e` database from step 1. Runs the axe scan (serious and critical
-   violations fail) and the keyboard-only booking walk, against a stubbed backend. The admin and privacy portal scans are `test.fixme`: not yet
-   covered. A human screen-reader pass by an accessibility reviewer is not automated and is still
-   to do; the owner names that reviewer.
+   violations fail) and the keyboard-only booking walk, against a stubbed backend. The admin and
+   privacy portal scans are `test.fixme`: not yet covered. A human screen-reader pass by an
+   accessibility reviewer is not automated and is still to do; the owner names that reviewer.
 6. **NFR-08 timing run** (a booking, a reschedule and a cancel in chat, each under 2 minutes).
    `(cd assistant && python -m tests.nfr08_scripted)`
    Scripted model and stub backend, no key. Pass: exit 0 and `overall: PASS`, each journey under
@@ -206,10 +206,11 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    python -m assistant.spike --provider anthropic --model claude-sonnet-5-5 --out /path/outside/repo/spike-results   # NFR-01 to NFR-03
    ```
    `--model` and `--classifier-model` default to the ids the report treats as production; naming
-   another model makes the figure UNVERIFIED. The case sets for gates 1 and 2 (the real-model
+   another model makes the figure UNVERIFIED. `ASSISTANT_MODEL`, if set, replaces the `--model`
+   default, so unset it first. The case sets for gates 1 and 2 (the real-model
    safety set and a core-flow set, slice B3 of #56) are *not merged yet*: until they are, the
-   report prints `NO_REAL_MODEL_SAFETY_SET` / `NO_CORE_FLOW_SET`, exits 3 and gates 1 and 2 cannot
-   reach PASS. Add the real-model run of those sets here when B3 merges.
+   report gives the missing sets as the reason gates 1 and 2 are UNVERIFIED, and cannot exit 0.
+   Add the real-model run of those sets here when B3 merges.
 
 ### Repeat counts for the noisy model runs
 
