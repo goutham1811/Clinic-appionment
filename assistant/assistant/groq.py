@@ -219,12 +219,17 @@ def _status(exc: BaseException) -> int | None:
 
 # Groq's docs name the limits RPM, RPD, TPM and TPD and give no example 429 body, so the match
 # is deliberately loose: the abbreviation or the words "per day", in any case.
-_DAILY = re.compile(r"\((?:tpd|rpd)\)|tokens per day|requests per day|per day", re.IGNORECASE)
+_DAILY = re.compile(
+    r"\((?:tpd|rpd)\)|tokens per day|requests per day|per day|credits", re.IGNORECASE
+)
 
 
 def is_daily_quota(exc: BaseException) -> bool:
     """A per-day quota (tokens or requests) is spent: waiting a minute cannot clear it."""
-    return _status(exc) == 429 and bool(_DAILY.search(_error_text(exc)))
+    status = _status(exc)
+    if status == 402:  # payment required: NVIDIA's hosted free credits are spent
+        return True
+    return status == 429 and bool(_DAILY.search(_error_text(exc)))
 
 
 def server_retry_delay_s(exc: BaseException) -> float | None:
@@ -276,6 +281,7 @@ def build_payload(
     *,
     max_output_tokens: int,
     reasoning_effort: str | None,
+    hide_reasoning: bool = True,
 ) -> dict[str, Any]:
     """The request body, with the part that never changes first and the changing part last.
 
@@ -290,10 +296,11 @@ def build_payload(
         payload["tools"] = [_stable(function_tool(t)) for t in request.tools]
     payload["messages"] = to_messages(request.system, request.messages)
     payload["max_completion_tokens"] = max_output_tokens
-    extra: dict[str, Any] = {"include_reasoning": False}
+    extra: dict[str, Any] = {"include_reasoning": False} if hide_reasoning else {}
     if reasoning_effort:
         extra["reasoning_effort"] = reasoning_effort
-    payload["extra_body"] = extra
+    if extra:  # a provider that takes neither field (NVIDIA) gets a plain OpenAI body
+        payload["extra_body"] = extra
     return payload
 
 
@@ -354,6 +361,8 @@ class GroqModel:
         model: str = DEFAULT_GROQ_MODEL,
         *,
         reasoning_effort: str | None = "low",
+        hide_reasoning: bool = True,
+        rpm_safe: int = RPM_SAFE,
         max_attempts: int = 5,
         base_delay_s: float = 1.0,
         max_wait_s: float = 120.0,
@@ -367,6 +376,8 @@ class GroqModel:
         self._client = client
         self._model = model
         self._effort = reasoning_effort
+        self._hide_reasoning = hide_reasoning
+        self._rpm_safe = rpm_safe
         self._max_attempts = max(1, max_attempts)
         self._base_delay_s = base_delay_s
         self._max_wait_s = max_wait_s
@@ -428,6 +439,7 @@ class GroqModel:
             self._model,
             max_output_tokens=self._max_output_tokens,
             reasoning_effort=self._effort,
+            hide_reasoning=self._hide_reasoning,
         )
         backoff_s = timeout_wait_s = 0.0
         timeouts = 0
@@ -509,7 +521,7 @@ class GroqModel:
         while self._sent and now - self._sent[0] >= 60.0:
             self._sent.popleft()
         wait = 0.0
-        if len(self._sent) >= RPM_SAFE:
+        if len(self._sent) >= self._rpm_safe:
             wait = self._sent[0] + 60.0 - now + PACE_MARGIN_S
         if self._tokens_left is not None and self._tokens_left < estimate:
             until_refill = self._tokens_reset_s - (now - self._tokens_seen_at)

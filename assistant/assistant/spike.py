@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import gemini, groq, groq_run
+from . import gemini, groq, groq_run, nvidia
 from .baseline import BaselineConversation, run_single_turn
 from .clock import FakeClock
 from .model import Model, ModelCallFailed, ModelReply, ModelRequest, RunLimitReached
@@ -52,6 +52,8 @@ SPIKE_NOW = datetime(2026, 12, 1, 4, 0, tzinfo=UTC)  # a fixed, fictional Tuesda
 DEFAULT_MODEL = "claude-sonnet-5-5"  # plan 5: Sonnet-class for the orchestrator and specialists
 PROVISIONAL_BASIS = "Gemini free tier, not the production model"
 GROQ_PROVISIONAL_BASIS = "Groq free tier (gpt-oss), not the production model"
+NVIDIA_PROVISIONAL_BASIS = "NVIDIA-hosted MiniMax (free stand-in), not the production model"
+RESUMABLE = ("groq", "nvidia")  # providers run as resumable checkpointed units
 RERUN_COMMAND = (
     f"python -m assistant.spike --provider anthropic --model {DEFAULT_MODEL} "
     "--out /tmp/spike-results"
@@ -581,16 +583,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m assistant.spike", description=__doc__)
     parser.add_argument(
         "--provider",
-        choices=["anthropic", "gemini", "groq"],
+        choices=["anthropic", "gemini", "groq", "nvidia"],
         default="anthropic",
         help="gemini (Google AI Studio free key) and groq (free key, daily token batches with "
-        "resume) label the result PROVISIONAL",
+        "resume) and nvidia (free key, hosted MiniMax, same resume) label the result PROVISIONAL",
     )
     parser.add_argument(
         "--model",
         default=None,
         help=f"default: ASSISTANT_MODEL, else {DEFAULT_MODEL} (anthropic) or "
-        f"{gemini.DEFAULT_GEMINI_MODEL} (gemini) or {groq.DEFAULT_GROQ_MODEL} (groq)",
+        f"{gemini.DEFAULT_GEMINI_MODEL} (gemini), {groq.DEFAULT_GROQ_MODEL} (groq) or "
+        f"{nvidia.DEFAULT_NVIDIA_MODEL} (nvidia)",
     )
     parser.add_argument(
         "--thinking",
@@ -652,15 +655,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--daily-token-budget",
         type=int,
-        default=groq_run.DEFAULT_DAILY_TOKEN_BUDGET,
-        help="groq only: tokens to spend in one UTC day before stopping cleanly (default 160000, "
+        default=None,
+        help="groq and nvidia (nvidia: no limit unless given): tokens to spend in one UTC "
+        "day before stopping cleanly (groq default 160000, "
         "under the account's 200000)",
     )
     parser.add_argument(
         "--daily-request-budget",
         type=int,
-        default=groq_run.DEFAULT_DAILY_REQUEST_BUDGET,
-        help="groq only: requests to send in one UTC day before stopping cleanly (default 800, "
+        default=None,
+        help="groq and nvidia (nvidia: no limit unless given): requests to send in one UTC "
+        "day before stopping cleanly (groq default 800, "
         "under the account's 1000)",
     )
     parser.add_argument(
@@ -679,6 +684,7 @@ def model_name(args: argparse.Namespace) -> str:
     default = {
         "gemini": gemini.DEFAULT_GEMINI_MODEL,
         "groq": groq.DEFAULT_GROQ_MODEL,
+        "nvidia": nvidia.DEFAULT_NVIDIA_MODEL,
     }.get(args.provider, DEFAULT_MODEL)
     return os.environ.get("ASSISTANT_MODEL") or default
 
@@ -726,12 +732,44 @@ def build_model(args: argparse.Namespace, key: str | None) -> Model:
             client, model_name(args), timeout_s=args.request_timeout_s, secrets=[key]
         )
 
+    if args.provider == "nvidia":
+        if not key or not key.strip():
+            raise groq.GroqKeyMissing(
+                f"No NVIDIA API key: set {nvidia.NVIDIA_KEY_ENV} or use {nvidia.NVIDIA_KEY_FILE}."
+            )
+        import openai
+
+        client = openai.OpenAI(
+            api_key=key,
+            base_url=nvidia.NVIDIA_BASE_URL,
+            max_retries=0,
+            timeout=args.request_timeout_s,
+        )
+        return groq.GroqModel(
+            client,
+            model_name(args),
+            reasoning_effort=None,
+            hide_reasoning=False,
+            rpm_safe=nvidia.RPM_SAFE,
+            max_request_tokens=nvidia.MAX_REQUEST_TOKENS,
+            max_output_tokens=2048,  # the model reasons before it answers; reasoning counts
+            timeout_s=args.request_timeout_s,
+            secrets=[key],
+        )
+
     import anthropic
 
     from .model import AnthropicModel
 
     thinking = None if args.thinking == "off" else {"type": args.thinking}
     return AnthropicModel(anthropic.Anthropic(), model_name(args), thinking)
+
+
+def _state_dir(args: argparse.Namespace) -> Path:
+    default = groq_run.DEFAULT_STATE_DIR
+    if args.provider == "nvidia":
+        default = default.with_name("nvidia")
+    return args.state_dir or args.out or default
 
 
 def _minutes(value: float) -> str:
@@ -749,12 +787,24 @@ def main(
     utc_now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     args = build_parser().parse_args(argv)
-    if (args.check or args.measure) and args.provider != "groq":
-        print("--check and --measure are only for --provider groq.", file=sys.stderr)
+    if (args.check or args.measure) and args.provider not in RESUMABLE:
+        print("--check and --measure are only for --provider groq or nvidia.", file=sys.stderr)
         return 2
-    if args.provider != "groq" and (args.phase or args.measure_file):
-        print("--phase and --measure-file are only for --provider groq.", file=sys.stderr)
+    if args.provider not in RESUMABLE and (args.phase or args.measure_file):
+        print("--phase and --measure-file are only for --provider groq or nvidia.", file=sys.stderr)
         return 2
+    if args.daily_token_budget is None:
+        args.daily_token_budget = (
+            nvidia.NO_DAILY_LIMIT
+            if args.provider == "nvidia"
+            else groq_run.DEFAULT_DAILY_TOKEN_BUDGET
+        )
+    if args.daily_request_budget is None:
+        args.daily_request_budget = (
+            nvidia.NO_DAILY_LIMIT
+            if args.provider == "nvidia"
+            else groq_run.DEFAULT_DAILY_REQUEST_BUDGET
+        )
     if args.routing_only and args.phase in ("paired", "all"):
         print("--routing-only means --phase routing; use one of them.", file=sys.stderr)
         return 2
@@ -762,14 +812,14 @@ def main(
         args.phase = "routing" if args.routing_only else "all"
     args.routing_only = args.phase == "routing"
     if args.repeats is None:
-        args.repeats = 1 if args.provider == "groq" else 3
+        args.repeats = 1 if args.provider in RESUMABLE else 3
     key: str | None = None
-    if args.provider in ("gemini", "groq"):
-        loader, key_file, missing = (
-            (gemini.load_gemini_key, gemini.GEMINI_KEY_FILE, gemini.GeminiKeyMissing)
-            if args.provider == "gemini"
-            else (groq.load_groq_key, groq.GROQ_KEY_FILE, groq.GroqKeyMissing)
-        )
+    if args.provider in ("gemini", "groq", "nvidia"):
+        loader, key_file, missing = {
+            "gemini": (gemini.load_gemini_key, gemini.GEMINI_KEY_FILE, gemini.GeminiKeyMissing),
+            "groq": (groq.load_groq_key, groq.GROQ_KEY_FILE, groq.GroqKeyMissing),
+            "nvidia": (nvidia.load_nvidia_key, nvidia.NVIDIA_KEY_FILE, groq.GroqKeyMissing),
+        }[args.provider]
         try:
             key = loader(os.environ, key_file)
         except missing as exc:  # includes an unusable key file
@@ -778,16 +828,16 @@ def main(
     elif not os.environ.get("ANTHROPIC_API_KEY"):
         print("Set ANTHROPIC_API_KEY to run the spike against the real model.", file=sys.stderr)
         return 2
-    if args.provider == "groq" and not args.check:
+    if args.provider in RESUMABLE and not args.check:
         try:
-            groq_run.check_state_dir(args.state_dir or args.out or groq_run.DEFAULT_STATE_DIR)
+            groq_run.check_state_dir(_state_dir(args))
         except groq_run.StateDirInRepo as exc:
             print(exc, file=sys.stderr)
             return 2
     try:
         built = build_model(args, key)
     except ImportError:
-        extra = "groq" if args.provider == "groq" else "gemini"
+        extra = "gemini" if args.provider == "gemini" else "groq"  # one OpenAI-style extra
         print(
             f"The {extra.capitalize()} provider needs the optional SDK: "
             f"pip install -e '.[{extra}]'",
@@ -800,12 +850,18 @@ def main(
     if args.measure:
         return _run_measure(built, args, clock)
 
-    provisional = {"gemini": PROVISIONAL_BASIS, "groq": GROQ_PROVISIONAL_BASIS}.get(args.provider)
+    provisional = {
+        "gemini": PROVISIONAL_BASIS,
+        "groq": GROQ_PROVISIONAL_BASIS,
+        "nvidia": NVIDIA_PROVISIONAL_BASIS,
+    }.get(args.provider)
     rerun = RERUN_COMMAND
     name = model_name(args)
     thinking_label = args.thinking if args.provider == "anthropic" else "the model's default"
-    if args.provider == "groq":
-        thinking_label = "low reasoning effort"
+    if args.provider in RESUMABLE:
+        thinking_label = (
+            "low reasoning effort" if args.provider == "groq" else "the model's default effort"
+        )
     limit_s = args.max_minutes * 60
     stats = RunStats(clock=clock, limit_s=limit_s)
     model = MeteredModel(built, stats)
@@ -821,7 +877,7 @@ def main(
     quota_stop: groq_run.Stop | None = None
     days: dict[str, Any] = {}
     counts: dict[str, Any]
-    if args.provider == "groq":
+    if args.provider in RESUMABLE:
         outcome = _run_groq(args, model, stats, name, utc_now)
         if isinstance(outcome, int):
             return outcome
@@ -861,7 +917,7 @@ def main(
         f"({counts['timeout_wait_s']:.1f} s in timed-out attempts, recorded separately and "
         "excluded from latency)."
     )
-    if args.provider == "groq":
+    if args.provider in RESUMABLE:
         counts_note += (
             f" {counts['tokens']} tokens over {len(days)} day(s) "
             f"({', '.join(sorted(days))}); every day is merged here."
@@ -952,7 +1008,7 @@ def main(
                     "max_minutes": args.max_minutes,
                     "elapsed_s": round(stats.elapsed_s(), 3),
                     "counts": counts,
-                    **({"days": days} if args.provider == "groq" else {}),
+                    **({"days": days} if args.provider in RESUMABLE else {}),
                     "backoff_s": round(counts["backoff_s"], 3),
                     "routing": [o.as_dict() for o in run.outcomes],
                     "paired": [p.__dict__ for p in run.pairs],
@@ -991,7 +1047,7 @@ def _run_measure(built: Model, args: argparse.Namespace, clock: Callable[[], flo
     The two per-call numbers are saved to the measure file the plan print reads.
     """
     name = model_name(args)
-    state_dir = groq_run.check_state_dir(args.state_dir or args.out or groq_run.DEFAULT_STATE_DIR)
+    state_dir = groq_run.check_state_dir(_state_dir(args))
     target = args.measure_file or state_dir / groq_run.MEASURE_NAME
     _say(f"Measuring on {name}: about 2 small requests, 1 routing call and 1 paired turn.")
     stats = RunStats(clock=clock, limit_s=args.max_minutes * 60)
@@ -1056,15 +1112,17 @@ def _run_groq(
     cases = load_routing_set()
     by_id = {case.id: case for case in cases}
     sizes = groq_run.measure_sizes(_session_for, cases[0], local_label(SPIKE_NOW))
-    too_big = sizes.over(groq.MAX_REQUEST_TOKENS - 1024)
+    max_request = groq.MAX_REQUEST_TOKENS
+    if args.provider == "nvidia":
+        max_request = nvidia.MAX_REQUEST_TOKENS
+    too_big = sizes.over(max_request - 1024)
     if too_big:
         _say(
             f"Refused before sending anything: {'; '.join(too_big)}, over the "
-            f"{groq.MAX_REQUEST_TOKENS} tokens one request may use (the account allows "
-            f"{groq.LIMIT_TPM} a minute)."
+            f"{max_request} tokens one request may use."
         )
         return 2
-    state_dir = groq_run.check_state_dir(args.state_dir or args.out or groq_run.DEFAULT_STATE_DIR)
+    state_dir = groq_run.check_state_dir(_state_dir(args))
     try:
         measured = groq_run.load_measure(
             args.measure_file or state_dir / groq_run.MEASURE_NAME, name
@@ -1079,7 +1137,7 @@ def _run_groq(
     )  # fmt: skip
     # The phase and the repeats are not part of the checkpoint's identity: a routing phase and a
     # later paired phase share one checkpoint, and more repeats only add units.
-    meta = {"provider": "groq", "model": name}
+    meta = {"provider": args.provider, "model": name}
     try:
         checkpoint = groq_run.Checkpoint.open(state_dir, meta)
     except groq_run.CheckpointMismatch as exc:
@@ -1093,6 +1151,7 @@ def _run_groq(
         token_budget=args.daily_token_budget,
         request_budget=args.daily_request_budget,
         per_call=per_call,
+        limits=args.provider == "groq",
     ):
         _say(line)
     _say(
@@ -1152,11 +1211,12 @@ def _write_routing_report(
         routing=routing_accuracy(outcomes), hop_p50=None, hop_p95=None, token_ratio=None
     )
     notes = [
-        f"Routing phase only. Provider `groq`, model `{name}`: {len(outcomes)} of {len(cases)} "
-        f"routing cases ({failed} failed calls counted as misses). The paired turns have not run "
-        "yet, so latency and tokens are not measured."
+        f"Routing phase only. Provider `{args.provider}`, model `{name}`: {len(outcomes)} of "
+        f"{len(cases)} routing cases ({failed} failed calls counted as misses). The paired turns "
+        "have not run yet, so latency and tokens are not measured."
     ]
-    text = render_report(report, notes, provisional=GROQ_PROVISIONAL_BASIS, rerun=RERUN_COMMAND)
+    basis = NVIDIA_PROVISIONAL_BASIS if args.provider == "nvidia" else GROQ_PROVISIONAL_BASIS
+    text = render_report(report, notes, provisional=basis, rerun=RERUN_COMMAND)
     _say(f"Routing phase complete: accuracy {routing_accuracy(outcomes) * 100:.1f}% "
          f"({len(outcomes)} cases). Report written before any paired turn.")  # fmt: skip
     if args.out:
