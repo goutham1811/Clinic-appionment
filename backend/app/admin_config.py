@@ -493,6 +493,55 @@ def set_doctor_service(
     return {"doctor_id": doctor_id, "service_id": service_id, **after}
 
 
+def unassign_doctor_service(
+    conn: Connection, actor: int, now: datetime, doctor_id: int, service_id: int
+) -> dict:
+    """Stop offering a service from a doctor. Refused while that doctor has confirmed
+    appointments for the service that have not ended, the same rule as deactivation."""
+    if not conn.execute(
+        text("SELECT 1 FROM doctors WHERE id = :id FOR UPDATE"), {"id": doctor_id}
+    ).scalar():
+        raise _not_found("doctor", doctor_id)
+    row = conn.execute(
+        text("SELECT price_override FROM doctor_services WHERE doctor_id = :d AND service_id = :s"),
+        {"d": doctor_id, "s": service_id},
+    ).one_or_none()
+    if row is None:
+        raise _not_found("doctor service", f"{doctor_id}:{service_id}")
+    count = conn.execute(
+        text(
+            "SELECT count(*) FROM appointments WHERE doctor_id = :d AND service_id = :s "
+            "AND status = 'confirmed' AND end_at > :now"
+        ),
+        {"d": doctor_id, "s": service_id, "now": now},
+    ).scalar_one()
+    if count:
+        raise AdminError(
+            409,
+            "has_upcoming_appointments",
+            "Move or cancel this doctor's upcoming appointments for this service first.",
+            {"upcoming_appointments": count},
+        )
+    conn.execute(
+        text("DELETE FROM doctor_services WHERE doctor_id = :d AND service_id = :s"),
+        {"d": doctor_id, "s": service_id},
+    )
+    _record_price(conn, actor, now, service_id, doctor_id, row.price_override, None)
+    _audit(
+        conn,
+        actor,
+        now,
+        "doctor_service.unassign",
+        "doctor_service",
+        f"{doctor_id}:{service_id}",
+        before={
+            "price_override": None if row.price_override is None else money(row.price_override)
+        },
+        after=None,
+    )
+    return {"doctor_id": doctor_id, "service_id": service_id, "assigned": False}
+
+
 # ---- doctors ----
 
 

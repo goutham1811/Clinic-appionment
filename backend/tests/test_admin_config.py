@@ -111,6 +111,7 @@ ADMIN_ROUTES = [
     ("POST", "/admin/branches"),
     ("GET", "/admin/policies"),
     ("PUT", "/admin/policies/booking_window_days"),
+    ("DELETE", "/admin/doctors/1/services/1"),
     ("GET", "/admin/services"),
     ("GET", "/admin/users"),
     ("POST", "/admin/users"),
@@ -479,6 +480,51 @@ def test_stf18_a_service_can_be_added_to_a_doctor_by_setting_its_override(
     ok(call(client, admin, "PUT", path, {"price_override": None}))
     names = [s["name"] for s in client.get(f"/doctors/{priced.doctor['id']}").json()["services"]]
     assert names == ["Follow-up", "General consultation"]
+
+
+def test_an_admin_can_unassign_a_service_from_a_doctor(client, db, admin, priced):
+    service_id, doctor_id = priced.service["id"], priced.doctor["id"]
+    path = f"/admin/doctors/{doctor_id}/services/{service_id}"
+    ok(call(client, admin, "PUT", path, {"price_override": "900.00"}))
+    result = ok(call(client, admin, "DELETE", path))
+    assert result == {"doctor_id": doctor_id, "service_id": service_id, "assigned": False}
+    assert client.get(f"/doctors/{doctor_id}").json()["services"] == []
+    (entry,) = audit_for(db, "admin.doctor_service.unassign")
+    assert entry.entity_id == f"{doctor_id}:{service_id}"
+    assert call(client, admin, "DELETE", path).status_code == 404  # already gone
+    ok(call(client, admin, "PUT", path, {"price_override": None}))  # can be offered again
+
+
+def test_unassigning_an_unknown_doctor_or_service_link_is_not_found(client, admin, priced):
+    doctor_id = priced.doctor["id"]
+    assert call(client, admin, "DELETE", "/admin/doctors/999999/services/1").status_code == 404
+    assert (
+        call(client, admin, "DELETE", f"/admin/doctors/{doctor_id}/services/999999").status_code
+        == 404
+    )
+
+
+def test_a_service_with_upcoming_appointments_cannot_be_unassigned(client, db, admin, base):
+    clinic = new_clinic(client, admin, base)
+    doctor_id, service_id = clinic.doctor["id"], clinic.service["id"]
+    with db.begin() as conn:
+        account, profile = make_account(conn)
+        make_appointment(
+            conn,
+            account_id=account,
+            profile_id=profile,
+            start_at=datetime(2026, 3, 3, 4, 0, tzinfo=IST),
+            doctor_id=doctor_id,
+            service_id=service_id,
+            branch_id=clinic.branch["id"],
+        )
+    path = f"/admin/doctors/{doctor_id}/services/{service_id}"
+    refused = call(client, admin, "DELETE", path)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "has_upcoming_appointments"
+    with db.begin() as conn:
+        conn.execute(text("UPDATE appointments SET status = 'cancelled'"))
+    ok(call(client, admin, "DELETE", path))
 
 
 @pytest.mark.parametrize("price", ["-1.00", "abc", "1.234", "100000000000.00", None])

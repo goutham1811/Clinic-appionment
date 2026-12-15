@@ -353,6 +353,18 @@ def set_doctor_service(
         )
 
 
+@router.delete("/doctors/{doctor_id}/services/{service_id}")
+def unassign_doctor_service(
+    doctor_id: int, service_id: int, admin: Admin, request: Request
+) -> dict:
+    """Stop offering a service from a doctor. ``404`` if they do not offer it; ``409`` while
+    the doctor has upcoming confirmed appointments for it."""
+    with transaction(request) as conn:
+        return config.unassign_doctor_service(
+            conn, admin.user_id, _now(request), doctor_id, service_id
+        )
+
+
 # ---- doctors ----
 
 
