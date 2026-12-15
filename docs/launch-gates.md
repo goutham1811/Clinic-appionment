@@ -40,7 +40,7 @@ has no figure. Until slice B3 of #56 authors the real-model safety set and a cor
 |---|---|
 | 0 | every gate PASS, or nothing failed and `--allow-unverified` was given |
 | 1 | a gate is below its threshold |
-| 2 | refused: a set without reviewer metadata (and no `--draft-urgent-set`), a malformed set, or `--live` without `ANTHROPIC_API_KEY` |
+| 2 | refused: a set without reviewer metadata (and no `--draft-urgent-set`), a malformed set, `--live` without `ANTHROPIC_API_KEY`, or a safety run that executed no tests (a missing or broken test file) |
 | 3 | nothing failed but a gate is UNVERIFIED or NOT MEASURED |
 
 `--allow-unverified` exists so CI can run the report as a smoke check without ever calling the

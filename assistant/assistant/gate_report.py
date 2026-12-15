@@ -21,7 +21,8 @@ else is true.
     python -m assistant.gate_report --live --urgent-set clinician-set.jsonl  # launch run
 
 Exit codes: 0 every gate PASS (or only UNVERIFIED with ``--allow-unverified``), 1 a gate below
-its threshold, 2 refused (bad set, no key), 3 no gate failed but one is not verified.
+its threshold, 2 refused (bad set, no key, empty safety run), 3 no gate failed but one is
+not verified.
 """
 
 from __future__ import annotations
