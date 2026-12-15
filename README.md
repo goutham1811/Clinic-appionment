@@ -38,6 +38,19 @@ ruff check . && ruff format --check .
 Tests use `TEST_DATABASE_URL` and `TEST_REDIS_URL` (defaults match `docker-compose.yml`). The
 suite drops and recreates the schema in the test database, so never point it at real data.
 
+### Traceability to the plan
+
+Name the Appendix A ID in the test: in the function name (`test_auth_01_...`), its docstring
+(`"""RTE-18: ..."""`), or a Playwright `test("PRV-10: ...")` title. Comments do not count.
+
+```bash
+python backend/scripts/check_traceability.py --all   # no dependencies; CI runs it without --all
+```
+
+It fails when a P0 ID in `docs/plan.md` A.3 to A.7 has no test. P0 IDs that had no test when the
+check was added are listed in `backend/scripts/traceability_known_gaps.txt`; remove an ID from
+that file when you add its test (the check fails if a listed ID is already covered).
+
 Every test can use these fixtures from `backend/tests/conftest.py`:
 
 | Fixture | What it gives you |
