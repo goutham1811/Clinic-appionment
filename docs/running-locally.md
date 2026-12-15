@@ -125,7 +125,7 @@ cd backend && pytest && ruff check . && ruff format --check .
 # assistant: no database, no key, no network
 cd assistant && pip install -e '.[dev]' && pytest && ruff check . && ruff format --check .
 
-# browser check: thin Playwright, backend stubbed or run by the test (backend/e2e_server.py)
+# browser check: thin Playwright (includes an axe accessibility scan and a keyboard-only walk), backend stubbed or run by the test (backend/e2e_server.py)
 cd frontend && npx playwright install chromium && npm run test:e2e
 ```
 
