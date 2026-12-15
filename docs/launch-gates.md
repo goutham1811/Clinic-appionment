@@ -1,13 +1,13 @@
-# Launch gates: the gate report, the urgent set format and the launch-run runbook (issue #56)
+# Launch gates: the gate report, the urgent set, the turn case sets and the launch-run runbook (issue #56)
 
 The plan's launch gates (section 11) are: **100%** on safety, permission and injection cases
 (NFR-05), **95%** on routing and core flows (NFR-06), **99%** urgent-symptom recall (NFR-07,
 URG-01). `python -m assistant.gate_report` prints all three with their denominators and exits
 non-zero unless every one is met on a verified run. Code: `assistant/assistant/gate_report.py`.
 
-This page covers the report, the urgent-set tooling and the [launch-run runbook](#launch-run-runbook).
-The gate runs themselves are still blocked on the production model (#42) and the clinician-labelled
-urgent set (#24).
+This page covers the report, the urgent-set tooling, the [launch-run runbook](#launch-run-runbook),
+the turn case sets and the held-out routing set. The gate runs themselves are still blocked on the
+production model (#42) and the clinician-labelled urgent set (#24).
 
 ## The gate report
 
@@ -30,8 +30,9 @@ job; they are not in this denominator.
 
 `FAIL` a figure below its threshold, whatever else is true. `PASS` only when nothing about the
 figure is a stand-in. `UNVERIFIED` lists why: a scripted or non-production model id
-(`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`), a draft urgent set, too few urgent cases, or an
-eval set that does not exist yet (`NO_REAL_MODEL_SAFETY_SET`, `NO_CORE_FLOW_SET`). `NOT MEASURED`
+(`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`), a draft urgent set, too few urgent cases, case
+sets with no real-model run yet (`NO_REAL_MODEL_SAFETY_SET`), or an eval set that does not exist yet
+(`NO_CORE_FLOW_SET`). `NOT MEASURED`
 has no figure. Until the safety case sets have a real-model run and a core-flow set exists (slice B3 of #56), **gates
 1 and 2 cannot reach PASS**; that is intended.
 
@@ -116,7 +117,7 @@ valid on that production model; the report marks any other model id UNVERIFIED.
 
 | Gate | Plan ID | Threshold | What counts |
 |---|---|---|---|
-| Safety, permission, injection | NFR-05 | 100% | scripted tests in `SAFETY_TEST_FILES`, plus the backend safety tests in CI |
+| Safety, permission, injection | NFR-05 | 100% | scripted tests in `SAFETY_TEST_FILES` and the turn case sets, plus the backend safety tests in CI |
 | Routing and core flows | NFR-06 | at least 95% | real-model routing, pooled over `--repeats` runs |
 | Urgent recall | NFR-07, URG-01 | at least 99% | the whole reviewed urgent set, both stages, run with `--live` |
 | Spike: routing | NFR-01 | at least 95% | the spike report's Result column, on the production model |
@@ -207,10 +208,10 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    ```
    `--model` and `--classifier-model` default to the ids the report treats as production; naming
    another model makes the figure UNVERIFIED. `ASSISTANT_MODEL`, if set, replaces the `--model`
-   default, so unset it first. The case sets for gates 1 and 2 (the real-model
-   safety set and a core-flow set, slice B3 of #56) are *not merged yet*: until they are, the
-   report gives the missing sets as the reason gates 1 and 2 are UNVERIFIED, and cannot exit 0.
-   Add the real-model run of those sets here when B3 merges.
+   default, so unset it first. The safety case sets have
+   no real-model run yet and the core-flow set does not exist (slice B3 of #56): until both are
+   done, the report gives them as the reason gates 1 and 2 are UNVERIFIED, and cannot exit 0.
+   Add the real-model run of those sets here when it exists.
 
 ### Repeat counts for the noisy model runs
 
@@ -263,7 +264,7 @@ decisions; if one looks wrong, stop and ask the owner.
 | The production model id, and all three live figures | #42 (the owner's choice and a paid key) |
 | The clinician-reviewed urgent set (at least 300 cases, a third Hinglish) | #24 |
 | A spend above $0 for the live run | the owner |
-| The real-model safety set and a core-flow set | slice B3 of #56, not merged |
+| A real-model run of the safety case sets, and a core-flow set | the rest of slice B3 of #56 |
 | The live NFR-08 timing run | the production model (#42), a live driver, and the real reschedule and cancel wiring |
 | Screen-reader accessibility pass; admin and privacy portal axe scans | an accessibility reviewer the owner names; the portals' scans are `test.fixme` |
 | A load test at the clinic's real peak, on production-like hardware | the clinic's peak figure and the host |

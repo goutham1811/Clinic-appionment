@@ -7,15 +7,16 @@ is met:
 - NFR-06  routing and core flows: 95%.
 - NFR-07  urgent-symptom recall: 99%.
 
-Offline (the default) needs no key, so CI can run it: the safety suites run as scripted tests,
-routing runs a stand-in oracle model through the spike harness, and the urgent set runs stage 1
-only. ``--live`` is opt-in, needs ANTHROPIC_API_KEY, spends money and reuses the spike runner
-and the pre-screen report rather than reimplementing them.
+Offline (the default) needs no key, so CI can run it: the safety suites and the turn case
+sets (``case_grader``) run on a scripted model, routing runs a stand-in oracle model through the
+spike harness, and the urgent set runs stage 1 only. ``--live`` is opt-in, needs
+ANTHROPIC_API_KEY, spends money and reuses the spike runner and the pre-screen report rather
+than reimplementing them.
 
 A figure is only ever shown as PASS when nothing about it is a stand-in. Each gate lists why it
 is UNVERIFIED: a scripted or non-production model, a draft urgent set, a set too small to
-resolve 99%, or an eval set that does not exist yet. A figure below its gate is FAIL whatever
-else is true.
+resolve 99%, case sets with no real-model run, or an eval set that does not exist yet. A
+figure below its gate is FAIL whatever else is true.
 
     python -m assistant.gate_report --draft-urgent-set --allow-unverified    # CI, no key
     python -m assistant.gate_report --live --urgent-set clinician-set.jsonl  # launch run
