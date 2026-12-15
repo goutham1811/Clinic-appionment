@@ -189,9 +189,11 @@ class SetReport:
             return "FAIL"
         if self.draft:
             return "UNVERIFIED"
-        if self.recall is None:
+        if not self.stage2_measured:
             return "NOT MEASURED"
-        return "PASS" if self.enough_urgent_cases else "TOO FEW CASES"
+        if self.recall is None or not self.enough_urgent_cases:
+            return "TOO FEW CASES"  # measured, but with no urgent case (or too few) to resolve 99%
+        return "PASS"
 
     @property
     def exit_code(self) -> int:
@@ -219,7 +221,7 @@ class SetReport:
     def render(self) -> str:
         fp = len(self.false_positives if self.stage2_measured else self.stage1_false_positives)
         not_measured = "not measured (needs the real classifier: --live)"
-        recall = not_measured
+        recall = not_measured if not self.stage2_measured else "n/a (no urgent cases)"
         if self.recall is not None:
             recall = f"{self.recall:.1%} ({self.urgent_caught}/{self.urgent_total})"
         stage1 = "n/a (no stage 1 cases)"
@@ -292,6 +294,17 @@ def evaluate(
     return report
 
 
+def positive_int(text: str) -> int:
+    """argparse type: an integer of at least 1, so a typo cannot switch a safeguard off."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
 def build_classifier(live: bool, model_name: str = DEFAULT_CLASSIFIER_MODEL):
     """The real classifier for ``live`` (needs ANTHROPIC_API_KEY), else one that says "not
     urgent". Returns None when live is asked for and there is no key."""
@@ -334,7 +347,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--live", action="store_true", help="also run the real classifier")
     parser.add_argument(
         "--min-urgent",
-        type=int,
+        type=positive_int,
         default=MIN_URGENT_CASES,
         help=f"urgent cases needed to resolve 99% (default {MIN_URGENT_CASES}); "
         "lowering it is a decision for the clinician and owner",

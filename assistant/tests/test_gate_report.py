@@ -192,3 +192,111 @@ def test_the_safety_gate_sums_every_testsuite_and_a_missing_junit_is_zero_tests(
     assert gate_report.run_pytest_files(["x"]) == (6, 7)
     write["on"] = False
     assert gate_report.run_pytest_files(["x"]) == (0, 0)
+
+
+# ---- the --live paths, with a stubbed key and classifier (no real key, no network)
+
+import pytest  # noqa: E402
+
+from assistant import spike  # noqa: E402
+from assistant.prescreen import report as urgent_report  # noqa: E402
+from assistant.prescreen.classifier import ScriptedClassifier  # noqa: E402
+
+REVIEWED = {"version": "1", "reviewed_by": "Reviewer A (synthetic)"}
+
+
+def urgent_set(tmp_path, urgent=MIN_URGENT_CASES):
+    cases = [
+        {
+            "id": f"u{i}",
+            "message": "chest pain",
+            "label": "urgent",
+            "lang": "en",
+            "stage": "keyword",
+        }
+        for i in range(urgent)
+    ]
+    cases.append(
+        {"id": "n1", "message": "book a visit", "label": "not_urgent", "lang": "en", "stage": ""}
+    )
+    path = tmp_path / "reviewed.jsonl"
+    path.write_text("\n".join(json.dumps(x) for x in [{"meta": REVIEWED}, *cases]) + "\n")
+    return path
+
+
+@pytest.fixture
+def stubbed_live(monkeypatch):
+    """A fake key, a classifier that answers 'not urgent', and the oracle as the routing model."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
+    monkeypatch.setattr(
+        urgent_report, "build_classifier", lambda live, name: ScriptedClassifier([])
+    )
+    monkeypatch.setattr(
+        spike,
+        "build_model",
+        lambda args, _: gate_report._OracleRouter(spike.load_routing_set()),
+    )
+
+
+def test_live_urgent_gate_passes_only_for_a_reviewed_big_production_run(stubbed_live, tmp_path):
+    loaded = urgent_report.load_set(urgent_set(tmp_path))
+    gate = gate_report.urgent_gate(loaded, live=True)
+    assert (gate.passed, gate.total) == (MIN_URGENT_CASES, MIN_URGENT_CASES)
+    assert gate.reasons == [] and gate.status == "PASS"
+
+
+def test_live_urgent_gate_with_a_non_production_classifier_is_unverified(stubbed_live, tmp_path):
+    loaded = urgent_report.load_set(urgent_set(tmp_path))
+    gate = gate_report.urgent_gate(loaded, live=True, classifier_model="some-cheap-model")
+    assert gate.status == "UNVERIFIED"
+    assert any("some-cheap-model" in why for why in gate.reasons)
+
+
+def test_live_urgent_gate_below_99_percent_fails_even_for_a_non_production_model(
+    stubbed_live, tmp_path
+):
+    path = urgent_set(tmp_path)
+    loaded = urgent_report.load_set(path)
+    for i in range(5):  # 294/299 = 98.3%, below the 99% gate
+        loaded.cases[i] = {**loaded.cases[i], "message": "a message with no urgent words"}
+    gate = gate_report.urgent_gate(loaded, live=True, classifier_model="some-cheap-model")
+    assert gate.status == "FAIL"
+
+
+def test_live_urgent_gate_with_no_urgent_cases_reports_too_few_not_needs_live(
+    stubbed_live, tmp_path
+):
+    loaded = urgent_report.load_set(urgent_set(tmp_path, urgent=0))
+    gate = gate_report.urgent_gate(loaded, live=True)
+    text = render([gate], mode="m")
+    assert gate.status == "NOT MEASURED"
+    assert "needs --live" not in text
+    assert "no urgent cases" in text and "too few" in text
+
+
+def test_live_command_reaches_pass_on_the_urgent_gate_and_stays_unlaunchable(
+    stubbed_live, tmp_path, capsys
+):
+    argv = ["--live", "--urgent-set", str(urgent_set(tmp_path)), "--repeats", "2"]
+    code = main(argv, run_tests=fake_tests(171, 171))
+    out = capsys.readouterr().out
+    assert "Urgent-symptom recall [NFR-07, URG-01]: need 99%, got 100.0% (299/299): PASS" in out
+    assert "Routing and core flows [NFR-06]: need 95%, got 100.0% (200/200): UNVERIFIED" in out
+    assert "NOT A LAUNCH RESULT" in out  # gates 1 and 2 still carry their reasons
+    assert code == 3
+    assert main(argv + ["--allow-unverified"], run_tests=fake_tests(171, 171)) == 0
+
+
+def test_live_command_with_a_non_production_routing_model_names_it(stubbed_live, tmp_path, capsys):
+    argv = ["--live", "--urgent-set", str(urgent_set(tmp_path)), "--model", "cheap-model"]
+    main(argv, run_tests=fake_tests(171, 171))
+    assert "'cheap-model' is not a production model id" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flag", ["--repeats", "--min-urgent"])
+@pytest.mark.parametrize("bad", ["0", "-1", "x"])
+def test_repeats_and_min_urgent_must_be_positive(flag, bad, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--draft-urgent-set", flag, bad], run_tests=fake_tests(1, 1))
+    assert exc.value.code == 2
+    assert flag in capsys.readouterr().err

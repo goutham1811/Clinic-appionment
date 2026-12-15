@@ -279,3 +279,29 @@ def test_a_set_with_no_urgent_cases_reports_too_few_instead_of_crashing(tmp_path
     report = run_set(loaded, live=False, model_name="x")
     assert "0 urgent cases" in report.confidence_note()
     assert "0 urgent cases" in report.render()
+
+
+def test_live_with_no_urgent_cases_is_too_few_not_offline_not_measured(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "assistant.prescreen.report.build_classifier", lambda live, name: ScriptedClassifier([])
+    )
+    loaded = load_set(write_set(tmp_path, [safe_case(1)]))
+    report = run_set(loaded, live=True, model_name="x")
+    text = report.render()
+    assert report.status == "TOO FEW CASES" and report.exit_code == 3
+    assert "needs the real classifier" not in text
+    assert "no urgent cases" in text
+    assert "Gate (recall >= 99%): TOO FEW CASES" in text
+
+
+def test_the_offline_run_of_a_set_with_no_urgent_cases_still_says_not_measured(tmp_path):
+    loaded = load_set(write_set(tmp_path, [safe_case(1)]))
+    assert run_set(loaded, live=False, model_name="x").status == "NOT MEASURED"
+
+
+@pytest.mark.parametrize("bad", ["0", "-3", "many"])
+def test_min_urgent_must_be_a_positive_whole_number(tmp_path, bad, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--set", str(write_set(tmp_path, [urgent_case(1)])), "--min-urgent", bad])
+    assert exc.value.code == 2
+    assert "--min-urgent" in capsys.readouterr().err

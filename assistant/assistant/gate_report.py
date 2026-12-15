@@ -247,7 +247,10 @@ def urgent_gate(
         gate.passed, gate.total = report.urgent_caught, report.urgent_total
     else:
         gate.total = report.urgent_total
-        gate.detail.append("stage 2 (the classifier) not measured offline: needs --live")
+        if live:
+            gate.detail.append("no urgent cases in the set, so recall cannot be measured")
+        else:
+            gate.detail.append("stage 2 (the classifier) not measured offline: needs --live")
     if report.draft:
         gate.reasons.append(f"urgent set is a draft: {report.description}")
     if live and classifier_model not in PRODUCTION_CLASSIFIER_MODELS:
@@ -281,14 +284,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_CLASSIFIER_MODEL,
         help="urgent classifier model for --live",
     )
-    parser.add_argument("--repeats", type=int, default=3, help="routing runs for --live")
+    parser.add_argument(
+        "--repeats", type=urgent_report.positive_int, default=3, help="routing runs for --live"
+    )
     parser.add_argument("--urgent-set", type=Path, default=urgent_report.DRAFT_SET)
     parser.add_argument(
         "--draft-urgent-set",
         action="store_true",
         help="allow an urgent set with no reviewer metadata (output stays UNVERIFIED)",
     )
-    parser.add_argument("--min-urgent", type=int, default=urgent_report.MIN_URGENT_CASES)
+    parser.add_argument(
+        "--min-urgent", type=urgent_report.positive_int, default=urgent_report.MIN_URGENT_CASES
+    )
     parser.add_argument(
         "--allow-unverified",
         action="store_true",
@@ -329,8 +336,11 @@ def main(argv: Sequence[str] | None = None, *, run_tests: PytestRunner = run_pyt
         routing_gate(model=model, model_id=model_id, repeats=args.repeats if args.live else 1),
         urgent,
     ]
-    if gates[0].total == 0:
-        print("The safety suites ran no tests; the gate cannot be measured.", file=sys.stderr)
+    if gates[0].total == 0 or gates[1].total == 0:
+        print(
+            "A suite ran no tests (safety or routing); the gates cannot be measured.",
+            file=sys.stderr,
+        )
         return 2
     mode = f"live, model {model_id}" if args.live else "offline, scripted model, no key"
     print(render(gates, mode=mode))
