@@ -372,10 +372,12 @@ anonymous cap and the clinician-reviewed set with the 99% recall gate (URG-01).
 
 ### Measuring it
 
-`python -m assistant.prescreen.report` runs the draft labelled set
+`python -m assistant.prescreen.report --draft` runs the draft labelled set
 (`evals/cases/urgent/draft-set.jsonl`: invented messages, not clinician-reviewed) and prints
-recall, false positives and per-message latency. `--live` also runs the real classifier (needs
-`ANTHROPIC_API_KEY`, spends money, never runs in CI).
+stage 1 and stage 2 recall, false positives and per-message latency, marked UNVERIFIED. A set
+without reviewer metadata is refused unless `--draft` is given. `--live` also runs the real
+classifier (needs `ANTHROPIC_API_KEY`, spends money, never runs in CI). The set format, the
+99% gate and the gate report that wraps this are in `docs/launch-gates.md`.
 
 Recorded offline run (stage 1 plus the scripted classifier; 91 messages, one local machine):
 
