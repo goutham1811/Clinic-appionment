@@ -32,7 +32,7 @@ const stream = (...events) => ({
 
 async function scan(page) {
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-  const blocking = violations.filter((v) => ["serious", "critical"].includes(v.impact) && !(v.id in ALLOWLIST));
+  const blocking = violations.filter((v) => ["serious", "critical"].includes(v.impact) && !Object.hasOwn(ALLOWLIST, v.id));
   expect(
     blocking.map((v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
   ).toEqual([]);
@@ -59,7 +59,7 @@ async function stubStaff(page) {
     route.fulfill({
       json: {
         appointments: [
-          { id: 41, doctor_id: 7, doctor_name: "Dr. A", service_name: "Consultation", label: "Wednesday 4 March 2026, 10:00 IST", status: "confirmed" },
+          { appointment_id: 41, doctor_id: 7, doctor_name: "Dr. A", service_name: "Consultation", label: "Wednesday 4 March 2026, 10:00 IST", status: "confirmed" },
         ],
       },
     }),
@@ -141,19 +141,6 @@ test.describe("axe scan: serious and critical violations fail", () => {
 });
 
 test.describe("keyboard-only walk", () => {
-  async function bookViaKeyboard(page) {
-    await stubChat(page, [stream({ type: "text", delta: "That time is held for you." }, { type: "ui", component: HOLD_CARD }, { type: "done" })]);
-    await page.goto("/chat.html");
-    await page.getByRole("button", { name: "I understand, start chat" }).focus();
-    await page.keyboard.press("Enter");
-    const message = page.getByLabel("Message");
-    await expect(message).toBeVisible();
-    await message.focus();
-    await page.keyboard.type("Book me a doctor");
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("button", { name: "Confirm" })).toBeVisible();
-  }
-
   // Tab from the current element until the named button has focus; fails if it is unreachable.
   async function tabTo(page, name) {
     for (let i = 0; i < 40; i++) {
@@ -165,6 +152,19 @@ test.describe("keyboard-only walk", () => {
       await page.keyboard.press("Tab");
     }
     throw new Error(`"${name}" was not reachable with Tab`);
+  }
+
+  async function bookViaKeyboard(page) {
+    await stubChat(page, [stream({ type: "text", delta: "That time is held for you." }, { type: "ui", component: HOLD_CARD }, { type: "done" })]);
+    await page.goto("/chat.html");
+    await expect(page.getByRole("button", { name: "I understand, start chat" })).toBeVisible();
+    await tabTo(page, "I understand, start chat");
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Message")).toBeVisible();
+    await tabTo(page, "Message");
+    await page.keyboard.type("Book me a doctor");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Confirm" })).toBeVisible();
   }
 
   test("book, then Confirm with the keyboard", async ({ page }) => {
