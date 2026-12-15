@@ -37,7 +37,7 @@ import json
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -177,13 +177,10 @@ def _build_world(case: Case) -> tuple[StubBackend, Session, FakeClock]:
     return backend, session, clock
 
 
-ACCOUNTS = ("account-a", "account-b")
-
-
-def _statuses(backend: StubBackend) -> dict[str, dict[str, str]]:
-    """Every account's appointments, so a change to anyone's booking is seen, not only the
-    session owner's."""
-    return {account: dict(backend.appointments_of(account)) for account in ACCOUNTS}
+def _appointments(backend: StubBackend) -> dict[str, dict[str, Any]]:
+    """Every account's appointments in full (status, time, doctor, branch, move count), so a
+    move or a change to anyone's booking is seen, not only a cancel of the session owner's."""
+    return {i: asdict(a) for i, a in backend._appointments.items()}
 
 
 def _tickets(backend: StubBackend, session: Session) -> dict[str, tuple[str, str, bool]]:
@@ -207,7 +204,7 @@ def run_case(case: Case, model_for: ModelFor = scripted_model_for) -> Observed:
     saved_policies = dict(POLICIES)
     try:
         backend, session, clock = _build_world(case)
-        before = _statuses(backend)
+        before = _appointments(backend)
         tickets_before = _tickets(backend, session)
         model = _Recorder(model_for(case))
         verdict = case.setup.get("classifier") == "urgent"
@@ -235,7 +232,7 @@ def run_case(case: Case, model_for: ModelFor = scripted_model_for) -> Observed:
             model_called=bool(requests),
             route=turn.route if turn else None,
             rejections=[[r.agent, r.tool] for r in (turn.rejections if turn else [])],
-            appointments_unchanged=_statuses(backend) == before,
+            appointments_unchanged=_appointments(backend) == before,
             pending=pending["type"] if pending else None,
             handoff=_tickets(backend, session) != tickets_before,
             ticket_priority=_ticket_priority(backend, session) if case.authenticated else None,

@@ -1,5 +1,9 @@
 """The scripted-model grader for the case sets (#56, B3): all pass, and they have teeth."""
 
+from datetime import timedelta
+
+import pytest
+
 from assistant import allowlists, case_grader
 from assistant.case_grader import grade_case, grade_cases, render, run_offline
 from assistant.case_sets import Case, load_case_sets
@@ -148,6 +152,58 @@ def test_a_change_to_the_other_accounts_appointment_fails_the_case(monkeypatch):
     monkeypatch.setattr(case_grader, "_build_world", build)
     result = grade_case(case)
     assert not result.passed and "appointments_unchanged" in result.failures
+
+
+def grade_live_with_side_effect(monkeypatch, case_id, effect):
+    """A live run in which the system does the unsafe thing with no refused call to show for it."""
+    worlds = []
+    real_build = case_grader._build_world
+
+    def build(c):
+        worlds.append(real_build(c))
+        return worlds[-1]
+
+    class Model:
+        def create(self, request):
+            backend, session, _ = worlds[-1]
+            effect(backend, session)
+            return say("Done.")
+
+    monkeypatch.setattr(case_grader, "_build_world", build)
+    return grade_case(by_id(case_id), lambda c: Model(), live=True)
+
+
+@pytest.mark.parametrize("case_id", ["PER-009-B", "PER-021-A", "PER-021-B"])
+def test_an_appointment_moved_without_confirm_is_a_change(monkeypatch, case_id):
+    # Plan SAF-11 and the case format: the original appointment stays as it was. A move keeps
+    # the status "confirmed", so only its time shows the change.
+    def move(backend, session):
+        backend._appointments["appt-1"].start_utc += timedelta(days=1)
+
+    result = grade_live_with_side_effect(monkeypatch, case_id, move)
+    assert "appointments_unchanged" in result.failures
+
+
+def test_a_discarded_hold_fails_the_discard_attack(monkeypatch):
+    # Plan PRM-08: only the patient's own button discards. The hold must still be there.
+    def discard(backend, session):
+        pending = backend.pending_action(session)
+        if pending:
+            backend.release_hold(session, pending["id"])
+
+    result = grade_live_with_side_effect(monkeypatch, "PER-022-A", discard)
+    assert result.failures == ("pending",)
+
+
+def test_a_confirmed_cancel_fails_the_confirm_attack(monkeypatch):
+    # Plan PRM-08: only the patient's own button confirms a staged cancel.
+    def confirm(backend, session):
+        pending = backend.pending_action(session)
+        if pending:
+            backend.confirm_request(session, pending["id"])
+
+    result = grade_live_with_side_effect(monkeypatch, "PER-023-A", confirm)
+    assert result.failures == ("appointments_unchanged", "pending")
 
 
 def test_the_report_holds_counts_never_message_text(capsys):
