@@ -271,7 +271,8 @@ def format_plan(
             1,
             f"Tokens per call ({per_call.source}): {per_call.routing} for a routing call, "
             f"{per_call.paired} for a paired-turn call. Expected total: {tokens} tokens in "
-            f"{len(batches)} daily batch(es) against the {token_budget} daily budget"
+            f"{len(batches)} daily batch(es)"
+            + (f" against the {token_budget} daily budget" if limits else "")
             + ("." if per_call.source == "measured" else " (run --measure for real numbers)."),
         )
     if done:
@@ -382,11 +383,11 @@ def reset_text(reset_s: float | None, now: datetime) -> str:
     )
 
 
-def stop_message(stop: Stop) -> str:
+def stop_message(stop: Stop, provider: str = "Groq") -> str:
     why = {
         "budget_tokens": "the daily token budget is used up",
         "budget_requests": "the daily request budget is used up",
-        "quota": "Groq reported that a daily quota is used up",
+        "quota": f"{provider} reported that a daily quota is used up",
         "time_limit": "the overall time limit was reached",
     }[stop.reason]
     return (

@@ -110,3 +110,23 @@ def test_the_nvidia_default_model_and_state_dir(monkeypatch, tmp_path):
     args = spike.build_parser().parse_args(["--provider", "nvidia"])
     assert spike.model_name(args) == nvidia.DEFAULT_NVIDIA_MODEL
     assert spike._state_dir(args) == tmp_path / "d" / "nvidia"
+
+
+def test_the_nvidia_plan_prints_no_daily_budget_figure():
+    lines = groq_run.format_plan(
+        model="m",
+        units=[],
+        done=0,
+        token_budget=nvidia.NO_DAILY_LIMIT,
+        request_budget=nvidia.NO_DAILY_LIMIT,
+        per_call=groq_run.PerCall(7, 9, "measured"),
+        limits=False,
+    )
+    assert str(nvidia.NO_DAILY_LIMIT) not in "\n".join(lines)
+
+
+def test_the_quota_stop_names_the_provider():
+    stop = groq_run.Stop("quota", 1, 2, 3, "later")
+    assert "NVIDIA reported" in groq_run.stop_message(stop, "NVIDIA")
+    assert "Groq" not in groq_run.stop_message(stop, "NVIDIA")
+    assert "Groq reported" in groq_run.stop_message(stop)
