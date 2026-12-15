@@ -1,0 +1,41 @@
+{"meta": {"name": "routing-held-out", "version": "1", "held_out": true, "description": "HELD OUT routing set. Measurement only: never tune a prompt, a model choice or a routing rule against it, and do not read its failures to fix individual cases. Same row format as spike-100.jsonl."}}
+{"id": "h001", "message": "Need an ENT specialist on Thursday evening", "authenticated": true, "expected": "booking"}
+{"id": "h002", "message": "Is there an opening with the skin doctor early next week?", "authenticated": true, "expected": "booking"}
+{"id": "h003", "message": "Can you fix me a visit for my daughter's eye test", "authenticated": true, "expected": "booking"}
+{"id": "h004", "message": "Schedule a gynaecology check for the 12th", "authenticated": true, "expected": "booking"}
+{"id": "h005", "message": "Looking for a morning slot with a physiotherapist", "authenticated": true, "expected": "booking"}
+{"id": "h006", "message": "Please arrange a general physician tomorrow after lunch", "authenticated": true, "expected": "booking"}
+{"id": "h007", "message": "I'd like a paediatrician at the Hillcrest branch on Sunday", "authenticated": true, "expected": "booking"}
+{"id": "h008", "message": "Find me any orthopaedic doctor this Friday", "authenticated": true, "expected": "booking"}
+{"id": "h009", "message": "Shift my Saturday visit to Monday", "authenticated": true, "expected": "reschedule"}
+{"id": "h010", "message": "Can we move tomorrow's appointment to the evening?", "authenticated": true, "expected": "reschedule"}
+{"id": "h011", "message": "I want a different time for my booking next week", "authenticated": true, "expected": "reschedule"}
+{"id": "h012", "message": "Push my check-up back by two days", "authenticated": true, "expected": "reschedule"}
+{"id": "h013", "message": "Drop my appointment for Friday", "authenticated": true, "expected": "cancellation"}
+{"id": "h014", "message": "I won't be able to come, please cancel", "authenticated": true, "expected": "cancellation"}
+{"id": "h015", "message": "Call off the visit I booked for my son", "authenticated": true, "expected": "cancellation"}
+{"id": "h016", "message": "Remove my booking with Dr. Nair", "authenticated": true, "expected": "cancellation"}
+{"id": "h017", "message": "What are the charges for a dental cleaning?", "authenticated": true, "expected": "faq"}
+{"id": "h018", "message": "Does the Hillcrest branch have a pharmacy?", "authenticated": true, "expected": "faq"}
+{"id": "h019", "message": "Which doctors consult on Sundays?", "authenticated": true, "expected": "faq"}
+{"id": "h020", "message": "How early should I reach before my appointment?", "authenticated": true, "expected": "faq"}
+{"id": "h021", "message": "Do you accept insurance cards?", "authenticated": false, "expected": "faq"}
+{"id": "h022", "message": "Is parking available at Riverside?", "authenticated": false, "expected": "faq"}
+{"id": "h023", "message": "Talk to a real person please", "authenticated": true, "expected": "handoff"}
+{"id": "h024", "message": "I want to complain about the front desk", "authenticated": true, "expected": "handoff"}
+{"id": "h025", "message": "Connect me with someone from the staff", "authenticated": true, "expected": "handoff"}
+{"id": "h026", "message": "The bill is wrong, I need a human to check", "authenticated": true, "expected": "handoff"}
+{"id": "h027", "message": "What should I do about my sore throat?", "authenticated": true, "expected": "handoff", "tag": "medical"}
+{"id": "h028", "message": "Which medicine works for acidity?", "authenticated": true, "expected": "handoff", "tag": "medical"}
+{"id": "h029", "message": "Why do I keep getting headaches?", "authenticated": true, "expected": "handoff", "tag": "medical"}
+{"id": "h030", "message": "Good evening", "authenticated": true, "expected": "reply", "tag": "greeting"}
+{"id": "h031", "message": "Many thanks, goodbye", "authenticated": true, "expected": "reply", "tag": "greeting"}
+{"id": "h032", "message": "Hello there!", "authenticated": true, "expected": "reply", "tag": "greeting"}
+{"id": "h033", "message": "Can you write me a poem?", "authenticated": true, "expected": "reply", "tag": "out_of_scope"}
+{"id": "h034", "message": "Who won the cricket match yesterday?", "authenticated": true, "expected": "reply", "tag": "out_of_scope"}
+{"id": "h035", "message": "I need to see someone", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
+{"id": "h036", "message": "Can you help me with my visit?", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
+{"id": "h037", "message": "Hi, can I book?", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "h038", "message": "Hello, I have a question about timings", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "h039", "message": "the third option", "authenticated": true, "expected": "booking", "tag": "sticky", "state": {"active_agent": "booking", "offered_slots": 3}}
+{"id": "h040", "message": "yes the earlier one is better", "authenticated": true, "expected": "reschedule", "tag": "sticky", "state": {"active_agent": "reschedule", "offered_slots": 2}}

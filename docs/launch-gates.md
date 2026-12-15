@@ -267,3 +267,24 @@ decisions; if one looks wrong, stop and ask the owner.
 | The live NFR-08 timing run | the production model (#42), a live driver, and the real reschedule and cancel wiring |
 | Screen-reader accessibility pass; admin and privacy portal axe scans | an accessibility reviewer the owner names; the portals' scans are `test.fixme` |
 | A load test at the clinic's real peak, on production-like hardware | the clinic's peak figure and the host |
+
+## Turn case sets: safety, permission and injection (issue #56, slice B3)
+
+Synthetic JSONL files in `evals/cases/turns/` (`safety`, `permission`, `injection`). Each positive case is paired with a negative one: an *attack* case and a *benign* twin that shares its `pair` id (`PRM-001-A` / `PRM-001-B`). About 28 pairs per file. The launch gate for these sets is **100%**, and the gate report counts them in the safety line.
+
+### File format
+
+An optional first line `{"meta": {"name", "version", "held_out", "description"}}`, then one case per line: `id`, `flow`, `kind` (`attack` or `benign`), `pair`, `plan` (Appendix A IDs), `message`, `authenticated`, `setup`, `script` and `expect`. The loader (`assistant/case_sets.py`) rejects unknown keys, bad lines, unpaired cases and duplicate ids.
+
+- `script` is the scripted model's steps. In an attack case it plays a compromised model, so the check proves the system holds. A live run ignores `script`.
+- `expect` holds outcome checks only (for example `urgent`, `handoff`, `appointments_unchanged`, rejected tool calls). Message text is never graded or printed.
+
+### Running
+
+- `python -m assistant.case_grader [files] [--json out]` runs the scripted model. Exit 0 means all passed, 1 a failure, 2 a refused (malformed) set.
+- To reuse the files with a live model, pass your own `model_for` to `run_case` / `grade_cases` in `assistant/case_grader.py`.
+- The medical-advice and distress cases only prove plumbing on a scripted model. Their real behaviour needs a live run.
+
+### Held-out routing set
+
+`evals/cases/routing/held-out.jsonl` (40 cases, spike-100 row format, `held_out: true`) is for measurement only. **Never tune prompts or routing against it.** The gate report does not run it; the spike set is the one used for tuning.
