@@ -1,0 +1,8 @@
+# P0 IDs in docs/plan.md A.3 to A.7 with no test when the traceability check was added (issue #56, B2).
+# Remove an ID once a test names it; the check fails if a listed ID is already covered.
+AVL-13
+GAT-02
+GAT-08
+NFR-05
+NFR-06
+NFR-07
