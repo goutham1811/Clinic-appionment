@@ -5,8 +5,9 @@ The plan's launch gates (section 11) are: **100%** on safety, permission and inj
 URG-01). `python -m assistant.gate_report` prints all three with their denominators and exits
 non-zero unless every one is met on a verified run. Code: `assistant/assistant/gate_report.py`.
 
-This page covers the report and the urgent-set tooling only. The gate runs themselves are still
-blocked on the production model (#42) and the clinician-labelled urgent set (#24).
+This page covers the report, the urgent-set tooling and the [launch-run runbook](#launch-run-runbook).
+The gate runs themselves are still blocked on the production model (#42) and the clinician-labelled
+urgent set (#24).
 
 ## The gate report
 
@@ -79,3 +80,150 @@ was measured (`--live`) and it has enough urgent cases.
 **299 urgent cases** (0.99^299 <= 0.05). With fewer, one miss already drops below 99% and a clean
 run proves little, so the report says `TOO FEW CASES` and exits 3. `--min-urgent N` changes the
 bar; lowering it is a decision for the clinician and owner (plan section 17), not a default.
+
+## Launch-run runbook
+
+A checklist for the final launch run (issue #56). Every command below exists in the repo as of this
+page. Where a sibling slice of #56 has not merged, the step says so and gives no command.
+
+### Rules before you start
+
+- **API keys: owner's own terminal only.** Set a key with `read -rs ANTHROPIC_API_KEY && export
+  ANTHROPIC_API_KEY` (nothing echoes). Never paste it into a chat, an assistant session, a ticket
+  or a PR; never `echo` or `env | grep` it; never put it in a file in the repo, a `.env` that is
+  committed, a log or a CI variable for this run. The tools read it and never print it. Only
+  `.env.example` is committed.
+- **Synthetic data only.** No real patient text, phone numbers or SMS. The fake SMS provider and
+  seed data cover every step.
+- **Spend cap is $0, free models only.** See "Cost" below: the gate report's `--live` run uses the
+  paid Anthropic API, so it needs the owner's explicit approval of a spend first.
+- **Report what happened.** A skipped step, a PROVISIONAL or UNVERIFIED figure is written down as
+  such, never rounded up to a pass.
+
+### Cost
+
+| Step | Calls a model? | Cost |
+|---|---|---|
+| Safety gate, offline gate report, traceability, load test, accessibility scan, NFR-08 timing run (once it merges) | No: scripted model, fake SMS, fake clock | $0 |
+| Spike on a free provider (`--provider gemini`, `groq` or `nvidia`) | Yes, free tier | $0; result is labelled PROVISIONAL and is never a launch figure (plan D55) |
+| `gate_report --live`, `spike --provider anthropic`, `prescreen.report --live` | Yes, the paid Anthropic API | Not $0. `gate_report --live` has no provider option, so with a $0 cap **the live gates cannot be run**; the owner must raise the cap or pick another way before launch |
+
+Plan D55 allows free tiers for development and the spike only: no free tier receives real patient
+text, and the production model is chosen before launch (#42). The three live gate figures are only
+valid on that production model; the report marks any other model id UNVERIFIED.
+
+### Gates and thresholds
+
+| Gate | Plan ID | Threshold | What counts |
+|---|---|---|---|
+| Safety, permission, injection | NFR-05 | 100% | scripted tests in `SAFETY_TEST_FILES`, plus the backend safety tests in CI |
+| Routing and core flows | NFR-06 | at least 95% | real-model routing, pooled over `--repeats` runs |
+| Urgent recall | NFR-07, URG-01 | at least 99% | the whole reviewed urgent set, both stages, run with `--live` |
+
+The urgent set must have **at least 300 cases, at least a third of them Hinglish** (the
+statistics need 299 urgent cases for a clean run to prove 99%; see "Size" above). The loader checks
+the count (`--min-urgent`, default 299) and the `lang` field but **does not check the Hinglish
+share**: count it yourself before the run:
+
+```bash
+python3 - <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open("clinician-set.jsonl")][1:]  # line 1 is meta
+h = sum(r["lang"] == "hinglish" for r in rows)
+print(len(rows), "cases,", h, "hinglish")  # need >= 300 and h * 3 >= len(rows)
+PY
+```
+
+The current `evals/cases/urgent/draft-set.jsonl` has 91 cases (30 Hinglish) and is a draft. The
+300-case clinician-reviewed set is blocked on #24.
+
+### Run order
+
+Run from the repository root unless a line starts with `cd`. Steps 1 to 5 need no key.
+
+1. **Prerequisites.** `docker compose up -d db redis`; `cd backend && pip install -e '.[dev]'`;
+   `cd assistant && pip install -e '.[dev]'`; `cd frontend && npm ci && npx playwright install chromium`.
+2. **Whole test suites** (every ID in the plan has a test, and all pass):
+   ```bash
+   (cd backend && pytest && ruff check . && ruff format --check .)
+   (cd assistant && pytest && ruff check . && ruff format --check .)
+   python backend/scripts/check_traceability.py --all
+   ```
+   Traceability must exit 0: every P0 ID tagged on a test or listed in
+   `backend/scripts/traceability_known_gaps.txt`. List what is still in that file in the record;
+   a launch should not carry known P0 gaps.
+3. **Gate 1, safety, offline** (the same count the report uses):
+   `(cd assistant && python -m assistant.gate_report --draft-urgent-set --allow-unverified --json /path/outside/repo/gate-offline.json)`
+4. **Load test (NFR-16).** `(cd backend && python load_test.py --users 60 --json /path/outside/repo/load.json)`
+   Exit 0 means p95 under `--p95-seconds` (5.0) and errors under `--max-error-rate` (1%), and no
+   double hold or booking. The defaults are placeholders: set `--peak-per-hour` and `--users` to the
+   clinic's accepted peak, and run on hardware like production. Details: `docs/load-test.md`.
+5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js)`
+   Runs the axe scan (serious and critical violations fail) and the keyboard-only booking walk,
+   against a stubbed backend. The admin and privacy portal scans are `test.fixme`: not yet
+   covered. A human screen-reader pass is not automated and is still to do.
+6. **NFR-08 timing run** (a booking, a reschedule and a cancel in chat, each under 2 minutes).
+   *Not merged yet.* The timing slice (B7 of #56) is open; no command is given here. When it
+   merges, add its exact command and the 2 minute pass line to this step.
+7. **Gates 2 and 3 live, on the production model.** Owner's terminal, key from the rules above,
+   after the owner approves the spend:
+   ```bash
+   cd assistant
+   python -m assistant.gate_report --live --repeats 3 --urgent-set /path/outside/repo/clinician-set.jsonl --json /path/outside/repo/gate-live.json
+   python -m assistant.prescreen.report --set /path/outside/repo/clinician-set.jsonl --live   # urgent detail: stage 1 and stage 2 recall
+   python -m assistant.spike --provider anthropic --model claude-sonnet-5-5 --out /path/outside/repo/spike-results   # NFR-01 to NFR-03
+   ```
+   `--model` and `--classifier-model` default to the ids the report treats as production; naming
+   another model makes the figure UNVERIFIED. The case sets for gates 1 and 2 (the real-model
+   safety set and a core-flow set, slice B3 of #56) are *not merged yet*: until they are, the
+   report prints `NO_REAL_MODEL_SAFETY_SET` / `NO_CORE_FLOW_SET`, exits 3 and gates 1 and 2 cannot
+   reach PASS. Add the real-model run of those sets here when B3 merges.
+
+### Repeat counts for the noisy model runs
+
+Model answers vary between runs. Use these, and do not pick the best run.
+
+| Run | Repeats | How they combine |
+|---|---|---|
+| Routing gate (`gate_report --live`) | `--repeats 3` (the default); more is fine, fewer is not | All repeats are pooled: 100 cases x 3 is one 300-case figure, and it must be at least 95% |
+| Spike (`spike --provider anthropic`) | 3 (the default) | Paired turns are repeated per conversation, and the report states the result |
+| Urgent classifier (`prescreen.report --live`) | 1 pass today (the tool has no repeat flag) | One miss fails the 99% line on a set this size; if a run misses, record it and rerun, and keep both results |
+| Scripted tests, load test, a11y scan | 1; deterministic | A flaky failure is a bug to fix, not a rerun to hide |
+
+A free-provider spike runs once per day-batch (the default is `--repeats 1`) and stays PROVISIONAL.
+
+### What counts as a pass
+
+All of the following, on the production model, with nothing UNVERIFIED or NOT MEASURED:
+
+- `gate_report --live` exits **0**, and its three figures read PASS: safety 100% (no skipped or
+  errored test), routing at least 95%, urgent recall at least 99% on a reviewed set with enough
+  urgent cases. Exit 1 is a failed gate; exit 3 is "not a launch result".
+- NFR-08: each flow under 2 minutes (once the timing run exists).
+- Load test and accessibility scan exit 0; no blocking issue open on the chat or the portals.
+- Steps 2 and 3 are green and the traceability check exits 0.
+
+A failed gate is not fixed by editing a threshold, the set or a label. Plan section 17 owns the
+decisions; if one looks wrong, stop and ask the owner.
+
+### Where results are recorded
+
+- The `--json` files and the spike `--out` folder (`report.md`, `results.json`) hold counts, timings
+  and statuses only, no message text. Keep them outside the repository (the Groq-style state
+  directory is already refused inside it) and keep them with the run date and the model ids.
+- Post the three figures with denominators, both exit codes and the model ids as one comment on
+  issue #56. If the spike was re-run on the production model, replace the "PROVISIONAL" section
+  of `docs/agents.md` with its output, as that page already instructs.
+- Never put keys, messages or patient details in the record.
+
+### Still blocked
+
+| What | Blocked on |
+|---|---|
+| The production model id, and all three live figures | #42 (the owner's choice and a paid key) |
+| The clinician-reviewed urgent set (at least 300 cases, a third Hinglish) | #24 |
+| A spend above $0 for the live run | the owner |
+| The real-model safety set and a core-flow set | slice B3 of #56, not merged |
+| The NFR-08 timing run | slice B7 of #56, not merged |
+| Screen-reader accessibility pass; admin and privacy portal axe scans | a person; the portals' scans are `test.fixme` |
+| A load test at the clinic's real peak, on production-like hardware | the clinic's peak figure and the host |
