@@ -548,6 +548,20 @@ def test_a_refused_classifier_model_also_stops_the_routing_model(nvidia_live, tm
     assert model.roles == ["prescreen"]
 
 
+def test_failed_routing_calls_are_counted_as_misses_and_disclosed(nvidia_live, tmp_path, capsys):
+    # 5 screenings and 90 of the 100 routing cases are answered, then the endpoint is down
+    nvidia_live(FakeNvidia(stop_after=95, error=ModelCallFailed("unavailable", status=503)))
+    argv = nvidia_argv(classifier_set(tmp_path, 5))
+    assert main(argv, run_tests=fake_tests(1, 1)) == 1
+    out = capsys.readouterr().out
+    assert "got 90.0% (90/100): FAIL" in out
+    assert "10 model calls failed; they count as wrong routes" in out
+
+    nvidia_live(FakeNvidia())
+    main(argv, run_tests=fake_tests(1, 1))
+    assert "calls failed" not in capsys.readouterr().out
+
+
 def test_a_missing_openai_sdk_is_named(nvidia_live, tmp_path, monkeypatch, capsys):
     nvidia_live(FakeNvidia())
 

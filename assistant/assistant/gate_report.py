@@ -309,6 +309,9 @@ def routing_gate(
         f"{len(held_out)} held-out routing cases exist ({HELD_OUT_ROUTING_SET.name}); not run "
         "here and never tuned against, they are for a final live-model measurement"
     )
+    failed_calls = sum(o.error is not None for o in outcomes)
+    if failed_calls:
+        gate.detail.append(f"{failed_calls} model calls failed; they count as wrong routes")
     return gate
 
 
