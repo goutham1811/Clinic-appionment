@@ -150,7 +150,7 @@ The current `evals/cases/urgent/draft-set.jsonl` has 91 cases (30 Hinglish) and 
 
 ### Run order
 
-Run from the repository root unless a line starts with `cd`. Steps 1 to 5 need no key.
+Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need no key.
 
 1. **Prerequisites.** Each line is run from the repository root, in one Python environment. Steps
    4 and 5 also need this setup: the backend imports the assistant package, and the Playwright
@@ -183,7 +183,7 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 5 need n
    covered. A human screen-reader pass by an accessibility reviewer is not automated and is still
    to do; the owner names that reviewer.
 6. **NFR-08 timing run** (a booking, a reschedule and a cancel in chat, each under 2 minutes).
-   `(cd assistant && .venv/bin/python -m tests.nfr08_scripted)`
+   `(cd assistant && python -m tests.nfr08_scripted)`
    Scripted model and stub backend, no key. Pass: exit 0 and `overall: PASS`, each journey under
    120 s (typing time excluded). This measures the harness only, not model latency. The live run
    needs the production model (#42) and a live driver, and the real backend still marks the
