@@ -925,7 +925,9 @@ def main(
     stopped = stats.limit_hit or quota_stop is not None
     if stopped:
         if quota_stop is not None:
-            stop = groq_run.stop_message(quota_stop)
+            stop = groq_run.stop_message(
+                quota_stop, "NVIDIA" if args.provider == "nvidia" else "Groq"
+            )
             partial_banner = (
                 "**PARTIAL RUN**: stopped on a daily budget or quota. No decision is drawn."
             )
