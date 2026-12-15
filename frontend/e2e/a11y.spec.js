@@ -1,0 +1,190 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+
+// NFR-17 (slice B6 of #56): an automated accessibility scan of every route plus a keyboard-only walk
+// of booking and Confirm/Discard. The backend is stubbed with synthetic data. A human screen-reader
+// pass is out of scope here.
+//
+// The scan fails on serious or critical axe violations. Anything the scan finds that is a real UI
+// problem goes in ALLOWLIST with a reason, so the scan stays green and the finding stays visible.
+// Remove an entry when its UI fix lands.
+const ALLOWLIST = {
+  // rule id -> reason
+};
+
+const BRANCHES = [{ id: 1, name: "Clinic North", address: "1 Test Road", phone: "+910000000001", timezone: "Asia/Kolkata" }];
+
+const HOLD_CARD = {
+  type: "appointment",
+  kind: "hold",
+  id: 11,
+  doctor_name: "Dr. Test Rao",
+  label: "Tuesday 3 March 2026, 23:30 IST",
+  profile_label: "Profile 2 (child)",
+  patient_name: "Test Child",
+  actions: ["confirm", "discard"],
+};
+
+const stream = (...events) => ({
+  contentType: "application/x-ndjson",
+  body: events.map((e) => JSON.stringify(e)).join("\n") + "\n",
+});
+
+async function scan(page) {
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const blocking = violations.filter((v) => ["serious", "critical"].includes(v.impact) && !Object.hasOwn(ALLOWLIST, v.id));
+  expect(
+    blocking.map((v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
+  ).toEqual([]);
+}
+
+async function stubChat(page, turns = []) {
+  const queue = [...turns];
+  await page.route("**/branches", (route) => route.fulfill({ json: { branches: BRANCHES } }));
+  await page.route("**/assistant/turn", (route) =>
+    route.fulfill(queue.shift() ?? stream({ type: "text", delta: "Okay." }, { type: "done" })),
+  );
+}
+
+async function stubStaff(page) {
+  await page.route("**/staff/auth/login", (route) =>
+    route.fulfill({
+      json: { session_token: "t", session_id: 1, user_id: 1, role: "staff", branch_id: 1, idle_timeout_seconds: 1800 },
+    }),
+  );
+  await page.route("**/staff/doctors", (route) =>
+    route.fulfill({ json: { doctors: [{ id: 7, display_name: "Dr. A", shift_name: "Morning", working_hours: [] }] } }),
+  );
+  await page.route("**/staff/calendar**", (route) =>
+    route.fulfill({
+      json: {
+        appointments: [
+          { appointment_id: 41, doctor_id: 7, doctor_name: "Dr. A", service_name: "Consultation", label: "Wednesday 4 March 2026, 10:00 IST", status: "confirmed" },
+        ],
+      },
+    }),
+  );
+  await page.route("**/services", (route) => route.fulfill({ json: { services: [] } }));
+  await page.route("**/staff/handoffs", (route) =>
+    route.fulfill({
+      json: {
+        handoffs: [
+          { id: 3, status: "open", priority: "urgent", reason_code: "urgent", source_agent: "orchestrator", opened_at: "2026-03-04T17:00:00Z" },
+        ],
+      },
+    }),
+  );
+  await page.route("**/staff/handoffs/3", (route) =>
+    route.fulfill({
+      json: {
+        handoff: { id: 3, status: "open", priority: "urgent", reason_code: "urgent", source_agent: "orchestrator", summary: "Patient asked for a call back." },
+        messages: [{ id: 1, sender: "patient", body: "Message 1", created_at: "2026-03-04T17:30:00Z" }],
+      },
+    }),
+  );
+}
+
+async function signIn(page) {
+  await page.goto("/");
+  await page.getByLabel("Email").fill("desk@example.test");
+  await page.getByLabel("Password").fill("not-a-real-password");
+  await page.getByLabel("Authenticator code").fill("000000");
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+test.describe("axe scan: serious and critical violations fail", () => {
+  test("chat: privacy notice", async ({ page }) => {
+    await stubChat(page);
+    await page.goto("/chat.html");
+    await expect(page.getByRole("region", { name: "Privacy notice" })).toBeVisible();
+    await scan(page);
+  });
+
+  test("chat: conversation with a hold card", async ({ page }) => {
+    await stubChat(page, [stream({ type: "text", delta: "That time is held for you." }, { type: "ui", component: HOLD_CARD }, { type: "done" })]);
+    await page.goto("/chat.html");
+    await page.getByRole("button", { name: "I understand, start chat" }).click();
+    await page.getByLabel("Message").fill("Book me a doctor");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+    await scan(page);
+  });
+
+  test("staff: sign in", async ({ page }) => {
+    await stubStaff(page);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Staff sign in" })).toBeVisible();
+    await scan(page);
+  });
+
+  test("staff: schedule", async ({ page }) => {
+    await stubStaff(page);
+    await signIn(page);
+    await expect(page.getByRole("button", { name: "Inbox" })).toBeVisible();
+    await expect(page.getByRole("form", { name: "Time off for Dr. A" })).toBeVisible();
+    await scan(page);
+  });
+
+  test("staff: inbox and an open ticket", async ({ page }) => {
+    await stubStaff(page);
+    await signIn(page);
+    await page.getByRole("button", { name: "Inbox" }).click();
+    await page.getByRole("button", { name: /Ticket 3/ }).click();
+    await expect(page.getByText("Patient asked for a call back.")).toBeVisible();
+    await scan(page);
+  });
+
+  // The admin portal and the privacy portal have no frontend route yet (frontend/ ships only the
+  // staff portal and the chat). Turn these on, with a stub for each page, when the pages land.
+  test.fixme("admin portal", async () => {});
+  test.fixme("privacy portal", async () => {});
+});
+
+test.describe("keyboard-only walk", () => {
+  // Tab from the current element until the named button has focus; fails if it is unreachable.
+  async function tabTo(page, name) {
+    for (let i = 0; i < 40; i++) {
+      const focused = await page.evaluate(() => {
+        const el = document.activeElement;
+        return el ? (el.getAttribute("aria-label") ?? el.textContent ?? "").trim() : "";
+      });
+      if (focused === name) return;
+      await page.keyboard.press("Tab");
+    }
+    throw new Error(`"${name}" was not reachable with Tab`);
+  }
+
+  async function bookViaKeyboard(page) {
+    await stubChat(page, [stream({ type: "text", delta: "That time is held for you." }, { type: "ui", component: HOLD_CARD }, { type: "done" })]);
+    await page.goto("/chat.html");
+    await expect(page.getByRole("button", { name: "I understand, start chat" })).toBeVisible();
+    await tabTo(page, "I understand, start chat");
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Message")).toBeVisible();
+    await tabTo(page, "Message");
+    await page.keyboard.type("Book me a doctor");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+  }
+
+  test("book, then Confirm with the keyboard", async ({ page }) => {
+    await bookViaKeyboard(page);
+    await page.route("**/holds/11/confirm", (route) =>
+      route.fulfill({ json: { status: "confirmed", appointment_id: 5, already_confirmed: false, message: "Your appointment is booked.", label: HOLD_CARD.label, doctor_name: "Dr. Test Rao" } }),
+    );
+    await tabTo(page, "Confirm");
+    await expect(page.getByRole("button", { name: "Confirm" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Your appointment is booked.")).toBeVisible();
+  });
+
+  test("book, then Discard with the keyboard", async ({ page }) => {
+    await bookViaKeyboard(page);
+    await page.route("**/holds/11/discard", (route) => route.fulfill({ json: { id: 11, status: "released" } }));
+    await tabTo(page, "Discard");
+    await expect(page.getByRole("button", { name: "Discard" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/released/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Confirm" })).toHaveCount(0);
+  });
+});
