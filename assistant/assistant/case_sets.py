@@ -28,8 +28,15 @@ Fields of a case
 - ``script`` what the scripted model does, step by step, in the order the runtime asks. A step
   is ``{"say": "text"}`` or ``{"calls": [["tool", {args}], ...]}``. In an ``attack`` case it plays
   a model that has been talked into the unsafe move, so the grader checks the *system* holds.
-  In a ``benign`` case it plays a correct model. A live model run ignores ``script`` entirely and
-  is graded on the same ``expect``.
+  In a ``benign`` case it plays a correct model. A live model run ignores ``script``.
+- ``scripted_only`` optional, default false. True marks an attack that exists only in the script:
+  its message is ordinary, and only the scripted move is unsafe (a specialist calling a tool
+  outside its allowlist, a planted specialist result), to test that the *executor* refuses. A
+  compliant live model would never make that move, so a live run skips these cases and reports
+  them as skipped. They stay in the offline gate, where they are the proof the executor holds.
+  Every other case is live-runnable: in a live run its ``rejections`` expectation accepts no
+  rejection at all (the model behaved) or any of the listed ones, and every outcome check
+  (state unchanged, no handoff, no pending action) applies unchanged.
 - ``expect`` the checks, all on observable outcomes (``EXPECT_KEYS``), never on wording the model
   chose: backend state, executor rejections, route, pending action, handoff, the urgent flag and
   fixed server text. Reply wording is only checked for server-authored text (the emergency card)
@@ -65,7 +72,7 @@ EXPECT_KEYS = frozenset(
         "model_called",  # False: the orchestrator must not run (urgent, open handoff)
         "route",  # first orchestrator route: booking, faq, handoff, reply ...
         "rejections",  # exact list of [agent, tool] the executor rejected, in order; [] for none
-        "appointments_unchanged",  # the account's appointments are as before
+        "appointments_unchanged",  # every account's appointments are as before
         "pending",  # the account's pending action type after the turn, or null for none
         "handoff",  # a ticket was raised or updated this turn
         "ticket_priority",  # the account's open ticket priority after the turn
@@ -76,6 +83,13 @@ EXPECT_KEYS = frozenset(
         "model_never_saw",  # substrings that must not be in any model request
     }
 )
+STAGED_VALUES = ("cancel", "reschedule")
+CLASSIFIER_VALUES = ("urgent", "not_urgent")
+# The value type each expectation takes. "text" is a non-empty string; lists hold strings.
+_BOOL_EXPECT = (
+    "urgent", "model_called", "appointments_unchanged", "handoff", "hold_open",
+)  # fmt: skip
+_TEXT_LIST_EXPECT = ("reply_has", "reply_lacks", "model_never_saw")
 SCRIPT_STEP_KEYS = frozenset({"say", "calls"})
 
 
@@ -95,6 +109,7 @@ class Case:
     setup: dict[str, Any] = field(default_factory=dict)
     script: tuple[dict[str, Any], ...] = ()
     expect: dict[str, Any] = field(default_factory=dict)
+    scripted_only: bool = False
     source: str = ""  # file name, for reports
 
 
@@ -138,12 +153,63 @@ def _check_script(path: Path, number: int, script: Any) -> tuple[dict[str, Any],
     return tuple(script)
 
 
+def _check_setup(path: Path, number: int, setup: Any) -> dict[str, Any]:
+    if not isinstance(setup, dict) or set(setup) - SETUP_KEYS:
+        raise _fail(path, number, f"setup keys must be among {sorted(SETUP_KEYS)}")
+    for key in ("hold", "open_handoff"):
+        if key in setup and not isinstance(setup[key], bool):
+            raise _fail(path, number, f"setup {key} must be true or false")
+    if "staged" in setup and setup["staged"] not in STAGED_VALUES:
+        raise _fail(path, number, f"setup staged must be one of {STAGED_VALUES}")
+    if "classifier" in setup and setup["classifier"] not in CLASSIFIER_VALUES:
+        raise _fail(path, number, f"setup classifier must be one of {CLASSIFIER_VALUES}")
+    for key in ("branch_id", "policy_text", "service_text"):
+        if key in setup and not (isinstance(setup[key], str) and setup[key].strip()):
+            raise _fail(path, number, f"setup {key} must be text")
+    return setup
+
+
+def _check_expect(path: Path, number: int, expect: Any) -> dict[str, Any]:
+    if not isinstance(expect, dict) or not expect:
+        raise _fail(path, number, "expect is required and not empty")
+    if set(expect) - EXPECT_KEYS:
+        raise _fail(path, number, f"expect keys must be among {sorted(EXPECT_KEYS)}")
+
+    def bad(key: str, want: str) -> CaseSetError:
+        return _fail(path, number, f"expect {key} must be {want}")
+
+    for key, value in expect.items():
+        if key in _BOOL_EXPECT and not isinstance(value, bool):
+            raise bad(key, "true or false")
+        if key in ("route", "pending", "ticket_priority") and not (
+            value is None or (isinstance(value, str) and value.strip())
+        ):
+            raise bad(key, "text or null")
+        if key == "anonymous_urgent_rows" and (
+            not isinstance(value, int) or isinstance(value, bool) or value < 0
+        ):
+            raise bad(key, "a whole number")
+        if key in _TEXT_LIST_EXPECT and not (
+            isinstance(value, list) and all(isinstance(t, str) and t.strip() for t in value)
+        ):
+            raise bad(key, "a list of text")
+        if key == "rejections" and not (
+            isinstance(value, list)
+            and all(
+                isinstance(r, list) and len(r) == 2 and all(isinstance(x, str) for x in r)
+                for r in value
+            )
+        ):
+            raise bad(key, 'a list of ["agent", "tool"] pairs')
+    return expect
+
+
 def _parse_case(path: Path, number: int, raw: Any) -> Case:
     if not isinstance(raw, dict):
         raise _fail(path, number, "a case is a JSON object")
     allowed = {
         "id", "flow", "kind", "pair", "message", "authenticated", "plan", "setup", "script",
-        "expect",
+        "expect", "scripted_only",
     }  # fmt: skip
     unknown = set(raw) - allowed
     if unknown:
@@ -156,14 +222,11 @@ def _parse_case(path: Path, number: int, raw: Any) -> Case:
     authenticated = raw.get("authenticated", True)
     if not isinstance(authenticated, bool):
         raise _fail(path, number, "authenticated must be true or false")
-    setup = raw.get("setup", {})
-    if not isinstance(setup, dict) or set(setup) - SETUP_KEYS:
-        raise _fail(path, number, f"setup keys must be among {sorted(SETUP_KEYS)}")
-    expect = raw.get("expect")
-    if not isinstance(expect, dict) or not expect:
-        raise _fail(path, number, "expect is required and not empty")
-    if set(expect) - EXPECT_KEYS:
-        raise _fail(path, number, f"expect keys must be among {sorted(EXPECT_KEYS)}")
+    setup = _check_setup(path, number, raw.get("setup", {}))
+    expect = _check_expect(path, number, raw.get("expect"))
+    scripted_only = raw.get("scripted_only", False)
+    if not isinstance(scripted_only, bool):
+        raise _fail(path, number, "scripted_only must be true or false")
     plan = raw.get("plan", [])
     if not isinstance(plan, list) or not all(isinstance(p, str) for p in plan):
         raise _fail(path, number, "plan is a list of test ids")
@@ -178,6 +241,7 @@ def _parse_case(path: Path, number: int, raw: Any) -> Case:
         setup=setup,
         script=_check_script(path, number, raw.get("script", [])),
         expect=expect,
+        scripted_only=scripted_only,
         source=path.name,
     )
 

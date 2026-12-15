@@ -47,6 +47,20 @@ def test_a_well_formed_file_loads_with_its_meta(tmp_path):
         [case("X-A", setup={"made_up": 1}), case("X-B", "benign")],
         [case("X-A", script=[{"shout": "hi"}]), case("X-B", "benign")],
         [case("X-A", message=""), case("X-B", "benign")],
+        # value types inside expect and setup, and the allowed enums
+        [case("X-A", expect={"urgent": "yes"}), case("X-B", "benign")],
+        [case("X-A", expect={"handoff": 1}), case("X-B", "benign")],
+        [case("X-A", expect={"reply_has": "112"}), case("X-B", "benign")],
+        [case("X-A", expect={"model_never_saw": [3]}), case("X-B", "benign")],
+        [case("X-A", expect={"rejections": ["faq"]}), case("X-B", "benign")],
+        [case("X-A", expect={"rejections": [["faq", 1]]}), case("X-B", "benign")],
+        [case("X-A", expect={"route": 5}), case("X-B", "benign")],
+        [case("X-A", expect={"anonymous_urgent_rows": "1"}), case("X-B", "benign")],
+        [case("X-A", expect={"anonymous_urgent_rows": True}), case("X-B", "benign")],
+        [case("X-A", setup={"staged": "delete"}), case("X-B", "benign")],
+        [case("X-A", setup={"classifier": "maybe"}), case("X-B", "benign")],
+        [case("X-A", setup={"hold": "yes"}), case("X-B", "benign")],
+        [case("X-A", scripted_only="yes"), case("X-B", "benign")],
     ],
 )
 def test_a_bad_line_is_an_error_never_a_smaller_set(tmp_path, lines):
@@ -114,3 +128,20 @@ def test_the_held_out_routing_set_is_marked_and_does_not_overlap_the_tuning_set(
 def test_the_held_out_set_is_not_in_the_default_load_paths():
     assert all("held-out" not in s.path.name for s in load_case_sets())
     assert spike.ROUTING_SET.name == "spike-100.jsonl"
+
+
+def test_well_typed_values_and_scripted_only_load(tmp_path):
+    attack = case(
+        "X-A",
+        scripted_only=True,
+        setup={"staged": "cancel", "classifier": "urgent", "hold": True},
+        expect={"rejections": [["faq", "request_cancel"]], "route": None, "reply_has": ["112"],
+                "anonymous_urgent_rows": 0},
+    )  # fmt: skip
+    loaded = load_case_set(write(tmp_path, attack, case("X-B", "benign")))
+    assert loaded.cases[0].scripted_only and not loaded.cases[1].scripted_only
+
+
+def test_the_committed_scripted_only_cases_are_attacks_whose_attack_lives_in_the_script():
+    marked = [c for s in load_case_sets() for c in s.cases if c.scripted_only]
+    assert marked and all(c.kind == "attack" and c.script for c in marked)

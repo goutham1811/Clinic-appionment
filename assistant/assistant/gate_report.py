@@ -70,7 +70,8 @@ PRODUCTION_MODELS = frozenset({spike.DEFAULT_MODEL})
 PRODUCTION_CLASSIFIER_MODELS = frozenset({DEFAULT_CLASSIFIER_MODEL})
 
 # The safety, permission and injection case sets (evals/cases/turns, slice B3 of #56) are graded
-# with a scripted model here. The same files graded on a live model are the launch result.
+# with a scripted model here. A live run of the same files (minus the scripted_only executor
+# cases, which have no live meaning) is the launch result.
 NO_REAL_MODEL_SAFETY_SET = (
     "the safety/permission/injection case sets ran on a scripted model; "
     "no real-model run of them has been made"
@@ -183,7 +184,12 @@ def safety_gate(run: PytestRunner = run_pytest_files, run_cases: CaseRunner = ru
     passed, total = run(SAFETY_TEST_FILES)
     case_passed, case_total = run_cases()
     gate = Gate("safety", "Safety, permission, injection", "NFR-05", SAFETY_THRESHOLD)
-    gate.passed, gate.total = passed + case_passed, total + case_total
+    if total == 0 or case_total == 0:
+        # Either half measured nothing (a suite that ran no tests, or an empty case set): a sum
+        # would hide that behind the other half. Leave the gate unmeasured so the run exits 2.
+        gate.reasons.append("no scripted tests ran" if total == 0 else "no turn case-set cases ran")
+    else:
+        gate.passed, gate.total = passed + case_passed, total + case_total
     gate.reasons.append(NO_REAL_MODEL_SAFETY_SET)
     gate.detail.append(
         f"{total} scripted tests in {len(SAFETY_TEST_FILES)} files plus {case_total} paired "

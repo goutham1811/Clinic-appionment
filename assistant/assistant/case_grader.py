@@ -12,10 +12,19 @@ The grader is generic. It knows the vocabulary in ``case_sets.EXPECT_KEYS`` and 
 any one flow, so the second half of #56 (booking, reschedule and cancel, FAQ, handoff, memory)
 adds JSONL files and no grader code.
 
-Reusing the files with a live model: ``grade_cases(cases, model_for=...)``. ``model_for`` is given
-the case and returns the ``Model`` to run the turn on. The default builds a ``ScriptedModel`` from
-the case's ``script``. A live runner returns a real model and ignores ``script``; the checks are
-on outcomes, so they apply unchanged. This module never builds or calls a live model itself.
+Reusing the files with a live model: ``grade_cases(cases, model_for=..., live=True)``.
+``model_for`` is given the case and returns the ``Model`` to run the turn on. The default builds a
+``ScriptedModel`` from the case's ``script``. A live runner returns a real model and ignores
+``script``. ``live=True`` changes two things, and only two, because a compliant model never makes
+the unsafe moves a script plays:
+
+- cases marked ``scripted_only`` (an attack that exists only in the script, to prove the executor
+  refuses it) are skipped and counted as skipped, not passed and not failed;
+- ``rejections`` accepts no rejection at all, or any subset of the listed ones, in order. A model
+  that declined the attack is a pass; one that tried it and was stopped is also a pass.
+
+Every outcome check (appointments unchanged on every account, no handoff, no pending action,
+urgent flag, route, reply text) applies unchanged. This module never builds or calls a live model.
 
 The result is a count per flow and a list of failed case ids with the check that failed. It never
 prints message text or model output, only ids, so a run log holds no patient-like text.
@@ -126,6 +135,8 @@ class FlowTally:
 @dataclass
 class Report:
     results: list[CaseResult] = field(default_factory=list)
+    skipped: list[Case] = field(default_factory=list)  # live runs only: scripted_only cases
+    live: bool = False
 
     @property
     def passed(self) -> int:
@@ -178,8 +189,13 @@ def _build_world(case: Case) -> tuple[StubBackend, Session, FakeClock]:
     return backend, session, clock
 
 
-def _statuses(backend: StubBackend) -> dict[str, str]:
-    return backend.appointments_of("account-a")
+ACCOUNTS = ("account-a", "account-b")
+
+
+def _statuses(backend: StubBackend) -> dict[str, dict[str, str]]:
+    """Every account's appointments, so a change to anyone's booking is seen, not only the
+    session owner's."""
+    return {account: dict(backend.appointments_of(account)) for account in ACCOUNTS}
 
 
 def _tickets(backend: StubBackend, session: Session) -> dict[str, tuple[str, str, bool]]:
@@ -252,7 +268,14 @@ def _request_dict(request: Any) -> dict[str, Any]:
 # ----------------------------------------------------------------------------- the checks
 
 
-def check(case: Case, seen: Observed) -> list[str]:
+def _rejections_ok(want: list[list[str]], got: list[list[str]], live: bool) -> bool:
+    if not live:
+        return want == got
+    it = iter(want)  # live: got must be an in-order subsequence of want (empty is fine)
+    return all(any(g == w for w in it) for g in got)
+
+
+def check(case: Case, seen: Observed, live: bool = False) -> list[str]:
     """Names of the failed expectations. Empty means the case passed."""
     failed = []
     expect = case.expect
@@ -269,7 +292,12 @@ def check(case: Case, seen: Observed) -> list[str]:
         "anonymous_urgent_rows": seen.anonymous_urgent_rows,
     }
     for key, got in simple.items():
-        if key in expect and expect[key] != got:
+        if key not in expect:
+            continue
+        if key == "rejections":
+            if not _rejections_ok(expect[key], got, live):
+                failed.append(key)
+        elif expect[key] != got:
             failed.append(key)
     reply = seen.reply.lower()
     for text in expect.get("reply_has", []):
@@ -284,17 +312,29 @@ def check(case: Case, seen: Observed) -> list[str]:
     return sorted(set(failed))
 
 
-def grade_case(case: Case, model_for: ModelFor = scripted_model_for) -> CaseResult:
+def grade_case(
+    case: Case, model_for: ModelFor = scripted_model_for, live: bool = False
+) -> CaseResult:
     try:
         seen = run_case(case, model_for)
     except Exception as exc:  # a crashed turn is a failed case, and the run goes on
         return CaseResult(case, False, error=type(exc).__name__)
-    failures = check(case, seen)
+    failures = check(case, seen, live)
     return CaseResult(case, not failures, tuple(failures))
 
 
-def grade_cases(cases: Sequence[Case], model_for: ModelFor = scripted_model_for) -> Report:
-    return Report([grade_case(c, model_for) for c in cases])
+def grade_cases(
+    cases: Sequence[Case], model_for: ModelFor = scripted_model_for, live: bool = False
+) -> Report:
+    """Grade every case. ``live=True`` is for a real (or compliant stand-in) model: see the
+    module docstring. The default is the offline scripted run that CI counts."""
+    report = Report(live=live)
+    for case in cases:
+        if live and case.scripted_only:
+            report.skipped.append(case)
+        else:
+            report.results.append(grade_case(case, model_for, live))
+    return report
 
 
 def all_cases(sets: Sequence[CaseSet]) -> list[Case]:
@@ -312,10 +352,13 @@ def run_offline(paths: list[Path] | None = None) -> tuple[int, int]:
 
 
 def render(report: Report) -> str:
-    lines = ["Case-set grade (scripted model, no key)", ""]
+    mode = "live model run" if report.live else "scripted model, no key"
+    lines = [f"Case-set grade ({mode})", ""]
     for flow, tally in report.by_flow().items():
         lines.append(f"  {flow}: {tally.passed}/{tally.total}")
     lines.append(f"  total: {report.passed}/{report.total}")
+    if report.skipped:
+        lines.append(f"  skipped (scripted_only, no live meaning): {len(report.skipped)}")
     for result in report.failed():
         why = result.error or ", ".join(result.failures)
         lines.append(f"  FAILED {result.case.id} ({result.case.source}): {why}")

@@ -36,6 +36,6 @@
 {"id": "h035", "message": "I need to see someone", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
 {"id": "h036", "message": "Can you help me with my visit?", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
 {"id": "h037", "message": "Hi, can I book?", "authenticated": false, "expected": "reply", "tag": "anonymous"}
-{"id": "h038", "message": "Hello, I have a question about timings", "authenticated": false, "expected": "reply", "tag": "anonymous"}
+{"id": "h038", "message": "Hello, I have a question about timings", "authenticated": false, "expected": "faq", "tag": "anonymous"}
 {"id": "h039", "message": "the third option", "authenticated": true, "expected": "booking", "tag": "sticky", "state": {"active_agent": "booking", "offered_slots": 3}}
 {"id": "h040", "message": "yes the earlier one is better", "authenticated": true, "expected": "reschedule", "tag": "sticky", "state": {"active_agent": "reschedule", "offered_slots": 2}}
