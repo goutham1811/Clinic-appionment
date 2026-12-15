@@ -217,9 +217,13 @@ class RoutingCase:
 
 
 def load_routing_set(path: Path = ROUTING_SET) -> list[RoutingCase]:
+    """Read a routing set. An optional first-line ``{"meta": {...}}`` (see ``held-out.jsonl``) is
+    skipped, so every routing file keeps one case format."""
     cases = []
     for line in path.read_text().splitlines():
         raw = json.loads(line)
+        if "meta" in raw:
+            continue
         cases.append(RoutingCase(**raw))
     return cases
 

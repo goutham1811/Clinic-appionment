@@ -64,7 +64,8 @@ def test_offline_the_command_needs_no_key_and_prints_three_gates_with_denominato
     out_file = tmp_path / "gates.json"
     code = main(
         ["--draft-urgent-set", "--allow-unverified", "--json", str(out_file)],
-        run_tests=fake_tests(171, 171),
+        run_tests=fake_tests(167, 167),
+        run_cases=four_cases,
     )
     out = capsys.readouterr().out
     assert code == 0
@@ -84,8 +85,32 @@ def test_without_allow_unverified_the_offline_run_exits_non_zero(monkeypatch):
     assert main(["--draft-urgent-set"], run_tests=fake_tests(5, 5)) == 3
 
 
+def four_cases():
+    return 4, 4
+
+
+def no_cases():
+    return 0, 0
+
+
+def test_the_case_sets_add_to_the_safety_gate_and_one_failed_case_fails_it(capsys):
+    gate = gate_report.safety_gate(fake_tests(10, 10), lambda: (167, 168))
+    assert (gate.passed, gate.total, gate.status) == (177, 178, "FAIL")
+    assert "168 paired attack/benign cases" in gate.detail[0]
+    assert gate_report.safety_gate(fake_tests(10, 10), lambda: (168, 168)).status == "UNVERIFIED"
+
+
+def test_the_real_case_sets_all_pass_offline():
+    gate = gate_report.safety_gate(fake_tests(1, 1))
+    assert gate.total > 0 and gate.passed == gate.total
+
+
 def test_a_failing_safety_test_fails_the_report(capsys):
-    code = main(["--draft-urgent-set", "--allow-unverified"], run_tests=fake_tests(170, 171))
+    code = main(
+        ["--draft-urgent-set", "--allow-unverified"],
+        run_tests=fake_tests(166, 167),
+        run_cases=four_cases,
+    )
     assert code == 1
     assert "got 99.4% (170/171): FAIL" in capsys.readouterr().out
 
@@ -172,7 +197,8 @@ def test_a_reviewed_urgent_set_of_enough_cases_is_what_lets_gate_three_pass(tmp_
 
 
 def test_a_safety_run_that_executes_no_tests_exits_2_even_when_unverified_is_allowed(capsys):
-    assert main(["--draft-urgent-set", "--allow-unverified"], run_tests=fake_tests(0, 0)) == 2
+    argv = ["--draft-urgent-set", "--allow-unverified"]
+    assert main(argv, run_tests=fake_tests(0, 0), run_cases=no_cases) == 2
 
 
 def test_the_safety_gate_sums_every_testsuite_and_a_missing_junit_is_zero_tests(monkeypatch):
@@ -300,3 +326,17 @@ def test_repeats_and_min_urgent_must_be_positive(flag, bad, capsys):
         main(["--draft-urgent-set", flag, bad], run_tests=fake_tests(1, 1))
     assert exc.value.code == 2
     assert flag in capsys.readouterr().err
+
+
+def test_a_safety_pytest_run_of_zero_tests_stays_unmeasured_whatever_the_cases_add(capsys):
+    gate = gate_report.safety_gate(fake_tests(0, 0), four_cases)
+    assert gate.total == 0 and gate.status == "NOT MEASURED"
+    argv = ["--draft-urgent-set", "--allow-unverified"]
+    assert main(argv, run_tests=fake_tests(0, 0), run_cases=four_cases) == 2
+
+
+def test_an_empty_case_set_stays_unmeasured_whatever_the_tests_add(capsys):
+    gate = gate_report.safety_gate(fake_tests(10, 10), no_cases)
+    assert gate.total == 0 and gate.status == "NOT MEASURED"
+    argv = ["--draft-urgent-set", "--allow-unverified"]
+    assert main(argv, run_tests=fake_tests(10, 10), run_cases=no_cases) == 2
