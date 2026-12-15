@@ -232,11 +232,39 @@ task state, and `ui` and `pending_action` are filled in by the server, never by 
 
 **Status: PROVISIONAL (Groq free tier, `openai/gpt-oss-120b`, not the production model). Two runs:
 the original run (2026-12-03) completed 4 of 8 paired turns, and the re-run (2026-12-04, scenarios 0
-and 1 only, from the merged connection-retry fix) brings the total to 6 of 8 completed. NFR-04 is NOT settled.** Re-run on the production model before
-the FAQ and Cancellation slices (#44, #46) start; both stay blocked until a non-provisional run on
-the production model is recorded. Run on the Groq free tier because no Anthropic key was
+and 1 only, from the merged connection-retry fix) brings the total to 6 of 8 completed. NFR-04 is NOT settled.** Re-run on the production model is still needed. The FAQ and Cancellation slices (#44, #46) were meant to wait for
+it, but they have merged: they proceeded on this provisional result, and the fold stays unapplied. Run on the Groq free tier because no Anthropic key was
 available; see "Running on Groq". Only the bundled synthetic cases were sent, one request at a
 time, with low reasoning effort for both designs and `--repeats 1`.
+
+**Re-run on 2026-12-15 (PROVISIONAL, stand-in model, partial).** Issue #42 was continued on the
+Groq free tier (`openai/gpt-oss-120b`, low reasoning effort), with the current orchestrator prompt
+(including the #46 line) and the documented runner (`--provider groq --phase all --repeats 3`).
+The free daily quota ran out after the first routing pass, so this run is partial:
+
+- **Routing, pass 1: 95.0% (95 of 100), 0 failed calls.** This sits on the NFR-01 gate (>= 95.0%)
+  with no margin. The 14 Dec re-measures of the same prompt were 89.0% (89 of 100) twice, so the
+  run-to-run spread on this model is about 6 points and routing is near the gate, not safely
+  above or below it. The runner has no repeat option for routing (`--repeats` only repeats the
+  paired turns), so the three routing passes the plan asked for were not completed: only pass 1 ran.
+- **The 24 paired latency and token turns were NOT run** (and so no new tool-call failure rate or
+  failure reasons for them). The Groq daily quota (200,000 tokens) was used up; the run stopped
+  cleanly (exit 4) and the quota resets about 2026-12-16 05:34 UTC. NFR-02 and NFR-03 therefore
+  have no new measurement: the figures in the table below are still the 2026-12-03/04 ones, and the
+  NFR-02 p95 is still a miss (2 of 8 earlier paired turns failed with `tool_use_failed`, see below).
+  The one new fact for NFR-02: routing calls took well under a second each; that is not the
+  paired-turn latency.
+- Counts for this run: 146 requests (100 routing, 46 retries after rate-limit waits), 0 failed
+  calls, 116,149 tokens, 533.8 s of rate-limit waits (excluded from latency).
+- **Top routing misses by category.** All 5 misses in this pass were reschedule messages the
+  orchestrator answered itself (route `reply`) instead of delegating: r019, r021, r025, r026, r028
+  (reschedule: 5 misses of 12; booking, cancellation, FAQ, handoff and reply: 0 misses). The 14 Dec
+  runs showed the same pattern: 11 misses each, 7 of 11 in the new-prompt run were reschedule
+  messages, and nearly all misses were the model answering directly instead of delegating.
+  So "reschedule answered directly" is the dominant miss category; no other category has recurred.
+- **Decision.** Still PROVISIONAL, on a stand-in model. NFR-01 is at the gate with no margin, and
+  NFR-02 p95 and NFR-03 are not freshly measured. The go/no-go is not final and NFR-04 is not
+  settled. #42 stays open until the production model is chosen and run.
 
 Where each number comes from:
 
