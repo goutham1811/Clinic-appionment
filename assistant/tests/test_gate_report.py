@@ -169,3 +169,26 @@ def test_a_reviewed_urgent_set_of_enough_cases_is_what_lets_gate_three_pass(tmp_
     gate = gate_report.urgent_gate(loaded, live=False)
     assert gate.status == "NOT MEASURED"
     assert not any("draft" in why for why in gate.reasons)
+
+
+def test_a_safety_run_that_executes_no_tests_exits_2_even_when_unverified_is_allowed(capsys):
+    assert main(["--draft-urgent-set", "--allow-unverified"], run_tests=fake_tests(0, 0)) == 2
+
+
+def test_the_safety_gate_sums_every_testsuite_and_a_missing_junit_is_zero_tests(monkeypatch):
+    junit = '<testsuites><testsuite tests="3"/><testsuite tests="4" failures="1"/></testsuites>'
+    write = {"on": True}
+
+    class Done:
+        returncode = 0
+
+    def fake_run(cmd, **kwargs):
+        if write["on"]:
+            path = next(a for a in cmd if a.startswith("--junitxml=")).split("=", 1)[1]
+            open(path, "w").write(junit)
+        return Done()
+
+    monkeypatch.setattr(gate_report.subprocess, "run", fake_run)
+    assert gate_report.run_pytest_files(["x"]) == (6, 7)
+    write["on"] = False
+    assert gate_report.run_pytest_files(["x"]) == (0, 0)

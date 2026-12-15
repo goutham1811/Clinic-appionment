@@ -164,10 +164,10 @@ def run_pytest_files(files: Sequence[str]) -> tuple[int, int]:
         )
         if not junit.exists():
             return 0, 0
-        suite = ET.parse(junit).getroot()
-        suite = suite if suite.tag == "testsuite" else suite.find("testsuite")
-    total = int(suite.get("tests", 0))
-    bad = sum(int(suite.get(k, 0)) for k in ("failures", "errors", "skipped"))
+        root = ET.parse(junit).getroot()
+        suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    total = sum(int(s.get("tests", 0)) for s in suites)
+    bad = sum(int(s.get(k, 0)) for s in suites for k in ("failures", "errors", "skipped"))
     return total - bad, total
 
 
@@ -328,6 +328,9 @@ def main(argv: Sequence[str] | None = None, *, run_tests: PytestRunner = run_pyt
         routing_gate(model=model, model_id=model_id, repeats=args.repeats if args.live else 1),
         urgent,
     ]
+    if gates[0].total == 0:
+        print("The safety suites ran no tests; the gate cannot be measured.", file=sys.stderr)
+        return 2
     mode = f"live, model {model_id}" if args.live else "offline, scripted model, no key"
     print(render(gates, mode=mode))
     if args.json:

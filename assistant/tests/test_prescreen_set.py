@@ -124,6 +124,7 @@ from assistant.prescreen.report import (  # noqa: E402
     LabelledSet,
     SetRefused,
     load_set,
+    run_set,
 )
 
 META = {"version": "1", "reviewed_by": "Reviewer A (synthetic)", "reviewed_on": "2026-12-01"}
@@ -271,3 +272,10 @@ def test_a_reviewed_set_run_offline_is_not_measured_and_exits_3(tmp_path, monkey
 
 def test_min_urgent_is_what_a_perfect_score_needs_for_99_percent_at_95_confidence():
     assert MIN_URGENT_CASES == 299
+
+
+def test_a_set_with_no_urgent_cases_reports_too_few_instead_of_crashing(tmp_path):
+    loaded = load_set(write_set(tmp_path, [safe_case(1)]))
+    report = run_set(loaded, live=False, model_name="x")
+    assert "0 urgent cases" in report.confidence_note()
+    assert "0 urgent cases" in report.render()

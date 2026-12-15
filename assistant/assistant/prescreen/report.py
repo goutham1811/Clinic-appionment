@@ -203,7 +203,9 @@ class SetReport:
 
     def confidence_note(self) -> str:
         n = self.urgent_total
-        if n < 100:
+        if n == 0:
+            detail = "there are no urgent cases"
+        elif n < 100:
             detail = f"one miss would already put recall below 99% ({1 - 1 / n:.1%} at best)"
         else:
             detail = f"{self.min_urgent} urgent cases are needed to show 99% with no miss"
