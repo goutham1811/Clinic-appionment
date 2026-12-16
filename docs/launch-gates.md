@@ -6,7 +6,7 @@ URG-01). `python -m assistant.gate_report` prints all three with their denominat
 non-zero unless every one is met on a verified run. Code: `assistant/assistant/gate_report.py`.
 
 This page covers the report, the urgent-set tooling, the [launch-run runbook](#launch-run-runbook),
-the turn case sets and the held-out routing set. The gate runs themselves are still blocked on the
+the turn case sets and the held-out routing set. The launch figures are still blocked on the
 production model (#42) and the clinician-labelled urgent set (#24).
 
 ## The gate report
@@ -217,6 +217,9 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    another NVIDIA model. Requests are sent one at a time, under 40 a minute, and the model reasons
    before it answers, so the run is slow; it does not resume. The production 2 s classifier timeout
    and circuit breaker are not applied, so this run says nothing about classifier speed or outages.
+   A call that fails after its retries counts as a wrong route or an urgent miss. The printed report
+   gives the number of failed calls (the `--json` file does not), so read it before blaming the model
+   for a low figure.
    Expect exit 3 when nothing fails: the figures show how the prompts do on a real model, never that
    a launch gate is met.
 8. **Gates 2 and 3 live, on the production model (paid).** Owner's terminal, key from the rules above,
