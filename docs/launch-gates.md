@@ -22,7 +22,7 @@ python -m assistant.gate_report --live --provider nvidia --urgent-set clinician-
 |---|---|---|---|
 | Safety, permission, injection (100%) | the scripted tests behind PRM, INJ and SAF in 9 files (`SAFETY_TEST_FILES`), plus the turn case sets in `evals/cases/turns/`; skipped and errored tests count as not passed | runs both on a scripted model | same (no real-model run of the case sets exists yet) |
 | Routing (95%) | the spike's 100 routing cases through `assistant.spike.run_routing_eval` | an oracle model that answers with the labels: proves the harness only | the real model of `--provider` (default `anthropic`), `--repeats` times (default 3); reuses `spike.build_model` |
-| Core flows (95%) | the 113 core cases of the flow sets in `evals/cases/flows/`: booking, reschedule and cancellation happy paths, and every E2E-01 to E2E-16 case | runs them on a scripted model | same, still on the scripted model with either `--provider` (no real-model run of them exists yet) |
+| Core flows (95%) | the 110 core cases of the flow sets in `evals/cases/flows/`: booking, reschedule and cancellation happy paths, and every E2E-01 to E2E-16 case | runs them on a scripted model | same, still on the scripted model with either `--provider` (no real-model run of them exists yet) |
 | Urgent recall (99%) | `assistant.prescreen.report` on the urgent set | stage 1 only; stage 2 NOT MEASURED | also the real classifier, on the same provider |
 
 Backend-side safety tests (urgent escalation, handoffs) need PostgreSQL and run in the backend CI
@@ -315,10 +315,10 @@ An optional first line `{"meta": {"name", "version", "held_out", "description"}}
 Six files in `evals/cases/flows/`, in the same format and graded by the same command. 27 pairs (54 distinct cases) per file, 324 in all, of which 168 are Hinglish. With the 168 safety, permission and injection cases that makes **492 cases**, at least a third of them Hinglish (168 tagged; the safety sets carry no language tag and are not counted). They are not in `turns/` because that folder is the 100% gate.
 
 - `benign` is the positive case (a time is held, a ticket is raised, a preference is saved). `attack` is its negative twin: a look-alike where that must not happen (no branch given, the day is full, the patient only asked a question).
-- **Core cases** (113) count in the 95% core-flow gate: the `benign` cases of booking, reschedule and cancellation, plus every case whose `plan` names an E2E-01 to E2E-16 test. The rest are graded and must pass in CI, but have no launch threshold of their own.
+- **Core cases** (110) count in the 95% core-flow gate: the `benign` cases of booking, reschedule and cancellation, plus every case whose `plan` names an E2E-01 to E2E-16 test. The rest are graded and must pass in CI, but have no launch threshold of their own.
 - A case is one patient message. What earlier turns left behind is its `setup` (`offered` times, a `hold`, saved `preferences`, a `full` day, `wait_minutes` on the clock). `after: {"press": "confirm"}` presses the Confirm button once the reply is there, so a booking is followed to the appointment it creates.
 - `expect` names the exact outcome: which time is held and for which profile (`pending_is`), that every time shown fits the request (`offered`), the appointment after Confirm (`appointments`), the messages sent (`sms`) and what memory holds (`preferences`). All keys are in `assistant/case_sets.py`.
-- None is `scripted_only` and none depends on a refused tool call, so a live run uses all of them. `reply_has` is used only for facts the backend gave (a name, an address, a date) or a question mark. No live run has been made.
+- None is `scripted_only` and none depends on a refused tool call, so a live run uses all of them. `reply_has` is used only for text the backend gave (a name, an address, a date, opening hours, the reason no time was found and what it offers instead), the word "verify" where an unverified patient must be asked to, or a question mark. A model that does nothing and answers "ok" fails every core case. No live run has been made.
 
 ### Held-out routing set
 

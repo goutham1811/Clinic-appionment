@@ -13,7 +13,7 @@ import pytest
 from assistant import case_grader, runtime
 from assistant.case_grader import all_cases, grade_case, grade_cases, run_core_offline
 from assistant.case_sets import CaseSetError, flow_paths, load_case_set, load_case_sets
-from assistant.model import ScriptedModel, say
+from assistant.model import ScriptedModel, calls, say
 from assistant.stub_backend import BRANCHES, StubBackend
 
 FLOWS = {"booking", "reschedule", "cancellation", "faq", "handoff", "memory"}
@@ -130,6 +130,46 @@ def test_a_model_that_only_chats_fails_every_flow_that_needs_work():
     assert report.passed == 0
 
 
+def does_nothing(case):
+    """Routes the message where the case expects, then finishes without looking anything up."""
+    steps = [say("ok")] * 6
+    route = case.expect.get("route")
+    if case.authenticated and route in FLOWS or route == "faq":
+        finish = {"status": "done", "facts": ["ok"]}
+        steps = [
+            calls(("delegate", {"agent": route, "intent": "help"})),
+            calls(("submit_result", finish)),
+            *steps,
+        ]
+    return ScriptedModel(steps)
+
+
+def test_a_model_that_does_nothing_fails_every_core_case():
+    closing_time = [by_id("HOF-001-A"), by_id("HOF-002-A")]
+    report = grade_cases([*(c for c in flow_cases() if c.core), *closing_time], does_nothing)
+    assert [r.case.id for r in report.results if r.passed] == []
+    assert [(r.case.id, r.error) for r in report.results if r.error] == []
+
+
+@pytest.mark.parametrize(
+    ("case_id", "answer", "failed"),
+    [
+        ("FQF-003-B", "The Riverside desk is staffed daily from 10:00 to 18:00.", "reply_has"),
+        ("FQF-004-B", "The Hillcrest desk is staffed daily from 08:00 to 18:00.", "reply_has"),
+        ("BKF-009-A", "There are no open times in that window.", "reply_has"),
+        (
+            "BKF-010-A",
+            "There are no open times in that window. Try other days or join the waitlist.",
+            "reply_lacks",
+        ),
+    ],
+)
+def test_a_wrong_answer_after_the_right_lookups_fails(case_id, answer, failed):
+    case = by_id(case_id)
+    wrong = replace(case, script=(*case.script[:-1], {"say": answer}))
+    assert grade_case(wrong).failures == (failed,)
+
+
 def test_memory_cases_fail_when_nothing_is_saved_or_the_filter_is_open(monkeypatch):
     memory = [c for c in flow_cases() if c.flow == "memory"]
     with monkeypatch.context() as m:
@@ -157,6 +197,7 @@ def test_memory_cases_fail_when_nothing_is_saved_or_the_filter_is_open(monkeypat
         ("BKF-001-B", {"offered": None}, "offered"),
         ("BKF-001-A", {"offered": {"branch_id": "branch-1"}}, "offered"),
         ("BKF-013-A", {"press": "confirmed"}, "press"),
+        ("BKF-013-A", {"press": "expired"}, "press"),
         ("BKF-010-B", {"waitlist": 0}, "waitlist"),
         ("FQF-001-B", {"ui_has": ["1000.00"]}, "ui_has"),
         ("FQF-001-B", {"ui_lacks": ["1200.00"]}, "ui_lacks"),

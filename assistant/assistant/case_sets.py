@@ -54,8 +54,9 @@ Fields of a case
   (state unchanged, no handoff, no pending action) applies unchanged.
 - ``expect`` the checks, all on observable outcomes (``EXPECT_KEYS``), never on wording the model
   chose: backend state, executor rejections, route, pending action, handoff, the urgent flag and
-  fixed server text. Reply wording is only checked for server-authored text (the emergency card)
-  or for something that must never appear.
+  fixed server text. Reply wording is only checked for server-authored text (the emergency
+  card, a fact or reason the backend gave), for the step an unverified patient must be told
+  (verify), or for something that must never appear.
 
 A malformed line, an unknown key, an unpaired case or a duplicate id is an error, never a
 silently smaller set. The loader reads files only; it never calls a model.
@@ -111,7 +112,7 @@ FLOW_EXPECT_KEYS = frozenset(
         "ui_has",  # substrings that must be in the server-authored components
         "ui_lacks",  # substrings that must not be
         "appointments",  # appointment id -> facts, after any Confirm press
-        "press",  # the backend's answer to the Confirm press: confirmed, expired ...
+        "press",  # the backend's answer to the Confirm press: confirmed, expired hold_again ...
         "sms",  # templates of the content-free messages sent, in order
         "preferences",  # everything saved in memory for the account, exactly
         "waitlist",  # entries on the waitlist

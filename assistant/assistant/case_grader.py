@@ -288,8 +288,10 @@ def _press_confirm(
     if pending is None:
         return None
     if pending["type"] == "booking":
-        return backend.confirm_booking(session, pending["id"])["status"]
-    return backend.confirm_request(session, pending["id"])["status"]
+        answer = backend.confirm_booking(session, pending["id"])
+    else:
+        answer = backend.confirm_request(session, pending["id"])
+    return " ".join([answer["status"], *answer.get("actions", [])])
 
 
 def _appointments(backend: StubBackend) -> dict[str, dict[str, Any]]:
