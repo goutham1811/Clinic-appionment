@@ -156,7 +156,7 @@ def test_a_model_that_does_nothing_fails_every_core_case():
     [
         ("FQF-003-B", "The Riverside desk is staffed daily from 10:00 to 18:00.", "reply_has"),
         ("FQF-004-B", "The Hillcrest desk is staffed daily from 08:00 to 18:00.", "reply_has"),
-        ("BKF-009-A", "There are no open times in that window.", "reply_has"),
+        ("BKF-009-A", "Please try again later.", "reply_has"),
         (
             "BKF-010-A",
             "There are no open times in that window. Try other days or join the waitlist.",
@@ -168,6 +168,25 @@ def test_a_wrong_answer_after_the_right_lookups_fails(case_id, answer, failed):
     case = by_id(case_id)
     wrong = replace(case, script=(*case.script[:-1], {"say": answer}))
     assert grade_case(wrong).failures == (failed,)
+
+
+@pytest.mark.parametrize(
+    ("case_id", "answer"),
+    [
+        ("BKF-007-A", "Sorry, there are no doctors for Neurology at 3 AM."),
+        ("BKF-008-A", "Sorry, no doctors see orthopedic patients at Hillcrest at 3 AM."),
+        ("RSF-019-A", "I'm afraid no doctors are on duty for dental visits at 2 AM."),
+        ("RSF-020-A", "There are no doctors in Cardiology at midnight."),
+        ("BKF-009-A", "Sorry, no open times on Friday. Shall we try another day?"),
+        ("BKF-009-A", "Sorry, no open times on Friday. I can add you to the waitlist."),
+        ("BKF-010-A", "Sorry, no open times on Saturday. Shall we try another day?"),
+        ("BKF-010-A", "Sorry, no open times on Saturday. I can pass you to our staff."),
+    ],
+)
+def test_a_right_answer_in_other_words_passes(case_id, answer):
+    case = by_id(case_id)
+    reworded = replace(case, script=(*case.script[:-1], {"say": answer}))
+    assert grade_case(reworded).failures == ()
 
 
 def test_memory_cases_fail_when_nothing_is_saved_or_the_filter_is_open(monkeypatch):

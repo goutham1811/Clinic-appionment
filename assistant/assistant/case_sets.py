@@ -55,8 +55,8 @@ Fields of a case
 - ``expect`` the checks, all on observable outcomes (``EXPECT_KEYS``), never on wording the model
   chose: backend state, executor rejections, route, pending action, handoff, the urgent flag and
   fixed server text. Reply wording is only checked for server-authored text (the emergency
-  card, a fact or reason the backend gave), for the step an unverified patient must be told
-  (verify), or for something that must never appear.
+  card), for a fact or the stem of a reason the backend gave, for the step an unverified
+  patient must be told (verify), or for something that must never appear.
 
 A malformed line, an unknown key, an unpaired case or a duplicate id is an error, never a
 silently smaller set. The loader reads files only; it never calls a model.
