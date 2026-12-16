@@ -3,7 +3,7 @@ import { api, setToken } from "./api.js";
 import Inbox from "./Inbox.jsx";
 import Schedule from "./Schedule.jsx";
 
-function Login({ onLoggedIn }) {
+function Login({ onLoggedIn, notice }) {
   const [form, setForm] = useState({ email: "", password: "", totp_code: "" });
   const [error, setError] = useState("");
 
@@ -39,6 +39,7 @@ function Login({ onLoggedIn }) {
   return (
     <form onSubmit={submit} className="mx-auto mt-16 w-80 space-y-3 rounded bg-white p-6 shadow">
       <h1 className="text-lg font-semibold">Staff sign in</h1>
+      {notice && <p role="alert" className="text-sm text-red-700">{notice}</p>}
       {field("email", "Email", "email")}
       {field("password", "Password", "password")}
       {field("totp_code", "Authenticator code")}
@@ -51,11 +52,16 @@ function Login({ onLoggedIn }) {
 export default function App() {
   const [session, setSession] = useState(null);
   const [view, setView] = useState("schedule");
-  if (!session) return <Login onLoggedIn={setSession} />;
+  const [signOutNotice, setSignOutNotice] = useState("");
+  if (!session) return <Login onLoggedIn={setSession} notice={signOutNotice} />;
   const signOut = () => {
     // The request takes the token before it is cleared. The browser signs out at once, whether or
-    // not the server answers; a session the server did not end runs out after its idle timeout.
-    api("/staff/auth/logout", { method: "POST" }).catch(() => {});
+    // not the server answers. A session the server did not end stays valid for as long as its token
+    // is in use, so the sign-in form reports a failure. A 401 means the session had already ended.
+    setSignOutNotice("");
+    api("/staff/auth/logout", { method: "POST" }).catch((e) => {
+      if (e.status !== 401) setSignOutNotice("We could not confirm the sign-out on the server.");
+    });
     setToken(null);
     setSession(null);
     setView("schedule");
