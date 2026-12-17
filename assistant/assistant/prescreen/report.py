@@ -30,7 +30,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..clock import FakeClock
-from .classifier import DEFAULT_CLASSIFIER_MODEL, ModelClassifier, ScriptedClassifier
+from .classifier import (
+    DEFAULT_CLASSIFIER_MODEL,
+    ModelClassifier,
+    ScriptedClassifier,
+    UrgencyClassifier,
+)
 from .guidance import BranchContact
 from .screen import PreScreen, PrescreenConfig
 
@@ -323,14 +328,21 @@ def build_classifier(live: bool, model_name: str = DEFAULT_CLASSIFIER_MODEL):
 
 
 def run_set(
-    loaded: LabelledSet, *, live: bool, model_name: str, min_urgent: int = MIN_URGENT_CASES
+    loaded: LabelledSet,
+    *,
+    live: bool,
+    model_name: str,
+    min_urgent: int = MIN_URGENT_CASES,
+    classifier: UrgencyClassifier | None = None,
+    config: PrescreenConfig = PrescreenConfig(),  # noqa: B008  (frozen dataclass)
 ) -> SetReport | None:
-    """Screen every case of ``loaded``; None when ``live`` has no key."""
-    classifier = build_classifier(live, model_name)
+    """Screen every case of ``loaded``; None when ``live`` has no key. ``classifier`` replaces
+    the Anthropic one (the gate report's free stand-in)."""
+    classifier = classifier or build_classifier(live, model_name)
     if classifier is None:
         return None
     clock = FakeClock(datetime(2026, 12, 1, 4, 0, tzinfo=UTC))
-    screen = PreScreen(classifier, clock, REPORT_BRANCHES, config=PrescreenConfig())
+    screen = PreScreen(classifier, clock, REPORT_BRANCHES, config=config)
     return evaluate(
         loaded.cases, screen, stage2_measured=live, loaded=loaded, min_urgent=min_urgent
     )
