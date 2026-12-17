@@ -337,7 +337,7 @@ def run_set(
     config: PrescreenConfig = PrescreenConfig(),  # noqa: B008  (frozen dataclass)
 ) -> SetReport | None:
     """Screen every case of ``loaded``; None when ``live`` has no key. ``classifier`` replaces
-    the Anthropic one (the gate report's free stand-in)."""
+    the Anthropic one (the gate report's paced NVIDIA classifier)."""
     classifier = classifier or build_classifier(live, model_name)
     if classifier is None:
         return None

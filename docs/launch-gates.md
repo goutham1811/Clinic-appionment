@@ -21,8 +21,8 @@ and the figures on this page are not one yet. What remains before readiness is l
 ```bash
 cd assistant
 python -m assistant.gate_report --draft-urgent-set --allow-unverified   # offline, no key (CI)
-python -m assistant.gate_report --live --urgent-set clinician-set.jsonl # launch run, owner's terminal (paid)
-python -m assistant.gate_report --live --provider nvidia --urgent-set clinician-set.jsonl # free stand-in, owner's terminal
+python -m assistant.gate_report --live --provider nvidia --urgent-set clinician-set.jsonl # the D56 production model, free endpoint, owner's terminal
+python -m assistant.gate_report --live --urgent-set clinician-set.jsonl # Anthropic, owner's terminal (paid)
 ```
 
 | Gate | What it counts | Offline | `--live` |
@@ -38,12 +38,22 @@ job; they are not in this denominator.
 ### Status of each figure
 
 `FAIL` a figure below its threshold, whatever else is true. `PASS` only when nothing about the
-figure is a stand-in. `UNVERIFIED` lists why: a scripted or non-production model id
-(`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`), the free provider (`--provider nvidia`,
-whatever the model id), a draft urgent set, too few urgent cases, or case
-sets with no real-model run yet (`NO_REAL_MODEL_SAFETY_SET`, `NO_REAL_MODEL_CORE_RUN`). `NOT MEASURED`
-has no figure. Until the safety and core-flow cases have a real-model run, **the safety and core-flow
-figures cannot reach PASS**; that is intended.
+figure is a stand-in. `UNVERIFIED` lists why: a scripted model; a model that is not the D56
+production model (`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`, keyed by `--provider`: only
+`nvidia` with the D56 id `minimaxai/minimax-m3.1-flash` from `nvidia.py` is listed; any other id,
+and every `--provider anthropic` figure, is flagged `NOT_D56_MODEL`); an
+urgent classifier run without the production 2 s timeout and circuit breaker (D50), which is
+every `--provider nvidia` run (`NO_PRODUCTION_PRESCREEN`); the NVIDIA free hosted endpoint, on
+every `--provider nvidia` routing and urgent figure (`NVIDIA_FREE_ENDPOINT`: the code cannot tell
+the free endpoint from a paid one, and D55 keeps free tiers out of launch figures, so the reason
+applies to the provider as a whole until NVIDIA's terms and data handling are confirmed and any
+charge is approved); a draft urgent set; too few urgent cases; or case sets with no real-model
+run yet (`NO_REAL_MODEL_SAFETY_SET`, `NO_REAL_MODEL_CORE_RUN`). `NOT MEASURED` has no figure.
+Until the safety and core-flow cases have a real-model run, **the safety and core-flow figures
+cannot reach PASS**, and **neither the routing nor the urgent figure can reach PASS** on either
+provider (`nvidia`: the free hosted endpoint; `anthropic`: not the D56 model); that is intended.
+No figure reads PASS on any provider today. Even four PASS figures and exit 0 are not launch readiness on
+their own: see [Still open before launch](#still-open-before-launch).
 
 ### Exit codes
 
@@ -118,17 +128,20 @@ page. Where a sibling slice of #56 has not merged, the step says so and gives no
 |---|---|---|
 | Safety gate, offline gate report, traceability, load test, accessibility scan, NFR-08 timing run (scripted) | No: scripted model, fake SMS, fake clock | $0 |
 | Spike on a free provider (`--provider gemini`, `groq` or `nvidia`) | Yes, free tier | $0; result is labelled PROVISIONAL and is never a launch figure (plan D55) |
-| `gate_report --live --provider nvidia` | Yes, NVIDIA's free hosted endpoint, for routing and the urgent classifier | $0; fits the cap. It runs the chosen production model (D56), but the report still marks the figure UNVERIFIED at best (FAIL if below its threshold), because the code treats this provider as a stand-in |
+| `gate_report --live --provider nvidia` | Yes, NVIDIA's free hosted endpoint, for routing and the urgent classifier | $0; fits the cap. It runs the chosen production model (D56) and the report no longer flags its default ids as non-production, but it is a free tier, so like the row above its result is never a launch figure (plan D55): the routing and urgent figures stay UNVERIFIED (free hosted endpoint; the urgent one also lacks the production classifier timeout and breaker), and the safety and core-flow figures stay UNVERIFIED (no real-model run), so the run exits 3 at best |
 | `gate_report --live` (default provider), `spike --provider anthropic` | Yes, the paid Anthropic API | Not $0: over the cap until the owner approves a spend |
 
 Plan D55 allows free tiers for development and the spike only: no free tier receives real patient
 text. The production model is now chosen (D56: NVIDIA-hosted `minimaxai/minimax-m3.1-flash`), but
 D55 still binds it: no real patient text goes to it until the provider's terms and data handling
-are confirmed and the owner approves any charge. That item is open. The live gate figures are only
-valid on the production model. The code has not caught up with D56: `gate_report` still lists only
-the Anthropic ids as production (`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`) and marks
-every `--provider nvidia` figure UNVERIFIED, so no run on the chosen model can read PASS until
-that is changed.
+are confirmed and the owner approves any charge. That item is open: NVIDIA's free endpoint is a
+free tier and may receive synthetic eval text only, never real patient text. The live gate figures
+are only valid on the production model. `gate_report` lists only the D56 id on `nvidia` as a
+production id (`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`). A paid `--provider anthropic`
+run still runs and reports its figures, but each model figure carries `NOT_D56_MODEL` and stays
+UNVERIFIED. Every `--provider nvidia` figure also carries the free
+hosted endpoint reason (`NVIDIA_FREE_ENDPOINT`), since the code cannot tell the free endpoint from
+a paid one; it stays until the item above is closed.
 
 ### Gates and thresholds
 
@@ -216,7 +229,7 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    120 s (typing time excluded). This measures the harness only, not model latency. The live run
    needs a live driver on the production model (D56), and the real backend still marks the
    reschedule and cancel agents unavailable; see `docs/nfr08-timing.md`.
-7. **Gates 2 and 3 live, on the free provider ($0), the chosen model (D56).** Owner's terminal. The key is
+7. **Gates 2 and 3 live, on the chosen production model (D56), free endpoint ($0).** Owner's terminal. Synthetic sets only (D55). The key is
    `NVIDIA_API_KEY` (set it as in the rules above), else the file
    `~/.config/clinic-spike/nvidia_api_key` (`chmod 600`). No Anthropic key is needed or used.
    ```bash
@@ -233,19 +246,24 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    A call that fails after its retries counts as a wrong route or an urgent miss. The printed report
    gives the number of failed calls (the `--json` file does not), so read it before blaming the model
    for a low figure.
-   Expect exit 3 when nothing fails: the figures show how the prompts do on the chosen model, never
-   that a launch gate is met (the report still treats this provider as a stand-in; see "Cost").
+   Expect exit 3 when nothing fails. The default ids are not flagged as non-production; naming
+   another model with `--model` or `--classifier-model` adds that reason. The routing and urgent
+   figures stay UNVERIFIED all the same, because the run uses NVIDIA's free hosted endpoint (D55);
+   the urgent figure also lacks the production classifier timeout and breaker, plus a draft set or
+   too few cases if so. The safety and core-flow figures stay UNVERIFIED until their real-model run
+   exists, so this run is never a launch result (see "Status of each figure").
 8. **Gates 2 and 3 live, on the paid Anthropic provider.** Owner's terminal, key from the rules above,
    after the owner approves the spend. Since D56 this is not the production model; it is how a
-   different model is measured by configuration. The report still treats these ids as production
-   until the code follows D56:
+   different model is measured by configuration. The report gives every routing and urgent figure
+   from it the reason "not the D56 production model", so they read UNVERIFIED at best and do not
+   stand for the D56 model:
    ```bash
    cd assistant
    python -m assistant.gate_report --live --repeats 3 --urgent-set /path/outside/repo/clinician-set.jsonl --json /path/outside/repo/gate-live.json
    python -m assistant.spike --provider anthropic --model claude-sonnet-5-5 --out /path/outside/repo/spike-results   # NFR-01 to NFR-03
    ```
-   `--model` and `--classifier-model` default to the ids the report treats as production; naming
-   another model makes the figure UNVERIFIED. `ASSISTANT_MODEL`, if set, replaces the `--model`
+   `--model` and `--classifier-model` default to the Anthropic ids; whichever model is named, the
+   figure stays UNVERIFIED. `ASSISTANT_MODEL`, if set, replaces the `--model`
    default, so unset it first. The safety case sets and
    the core-flow cases have no real-model run yet: until they do, the report gives that as the
    reason those two figures are UNVERIFIED, and cannot exit 0.
@@ -280,7 +298,8 @@ All of the following, on the production model, with nothing UNVERIFIED or NOT ME
 - Load test and accessibility scan exit 0; no blocking issue open on the chat or the portals.
 - Step 2 (both test suites, lint and the traceability check) is green, and step 3 runs with no
   FAIL; its UNVERIFIED and NOT MEASURED lines are expected there and are only cleared by a verified
-  live run (today the code accepts only step 8's ids; for the D56 model it needs the code to follow D56).
+  live run on the production model (step 7 runs the D56 model but on the free endpoint, so its
+  figures stay UNVERIFIED until D55's conditions are met).
 
 A failed gate is not fixed by editing a threshold, the set or a label. Plan section 17 owns the
 decisions; if one looks wrong, stop and ask the owner.
@@ -308,8 +327,8 @@ The production model is chosen (plan D56, 2026-12-17: NVIDIA-hosted
 
 | What | Blocked on |
 |---|---|
-| Real patient text on the production model | the provider's terms and data handling confirmed (D55), and any charge approved by the owner |
-| All the live figures reading PASS | the conditions above, and `gate_report` treating the NVIDIA provider and its model id as production (it still marks them UNVERIFIED) |
+| Real patient text on the production model | NVIDIA's terms and data handling confirmed (D55: no training on inputs, retention, the cross-border ruling), and any charge approved by the owner; the free endpoint never receives it |
+| All the live figures reading PASS on the D56 model | the conditions above, and `gate_report` dropping the free hosted endpoint reason it gives every `--provider nvidia` figure; the urgent figure also needs a run under the production 2 s classifier timeout and circuit breaker (D50), which `--provider nvidia` does not apply, or a recorded decision on that limit for this model (plan section 17) |
 | The clinician-reviewed urgent set (at least 300 cases, a third Hinglish) | #24 |
 | Any spend above $0 | the owner |
 | A real-model run of the safety and flow case sets | a live runner for them on the production model |

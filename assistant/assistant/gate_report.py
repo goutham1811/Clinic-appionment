@@ -10,19 +10,25 @@ is met:
 Offline (the default) needs no key, so CI can run it: the safety suites, the turn case sets and
 the core flow cases (``case_grader``) run on a scripted model, routing runs a stand-in oracle
 model through the spike harness, and the urgent set runs stage 1 only. ``--live`` is opt-in and
-reuses the spike runner and the pre-screen report rather than reimplementing them. By default it
-needs ANTHROPIC_API_KEY and spends money; ``--provider nvidia`` runs both model gates on the
-spike's free NVIDIA stand-in instead, and its figures can never read PASS. The core flow cases
-stay on the scripted model under ``--live`` with either provider.
+reuses the spike runner and the pre-screen report rather than reimplementing them. The provider
+is configuration: ``--provider nvidia`` (NVIDIA_API_KEY, the free hosted endpoint) runs both
+model gates on the production model chosen in plan D56, NVIDIA-hosted MiniMax; the default,
+``anthropic``, needs ANTHROPIC_API_KEY, spends money and is not the D56 model, so its figures
+stay UNVERIFIED. The core flow cases stay on the scripted
+model under ``--live`` with either provider. Every ``--provider nvidia`` figure stays
+UNVERIFIED: the code cannot tell the free endpoint from a paid one, and plan D55 keeps free tiers
+out of launch figures (``NVIDIA_FREE_ENDPOINT``).
 
 A figure is only ever shown as PASS when nothing about it is a stand-in. Each gate lists why it
-is UNVERIFIED: a scripted or non-production model, a draft urgent set, a set too small to
-resolve 99%, case sets with no real-model run, or an eval set that does not exist yet. A
-figure below its gate is FAIL whatever else is true.
+is UNVERIFIED: a scripted model, a model that is not the D56 production model, a
+classifier run without the production timeout and breaker, the NVIDIA free endpoint, a draft
+urgent set, a set too small to resolve 99%, or case sets with no real-model run. A figure below
+its gate is FAIL whatever else is true. Even every gate at PASS is not launch readiness on its own
+(plan D56).
 
     python -m assistant.gate_report --draft-urgent-set --allow-unverified    # CI, no key
-    python -m assistant.gate_report --live --urgent-set clinician-set.jsonl  # launch run
-    python -m assistant.gate_report --live --provider nvidia --urgent-set ...  # free stand-in
+    python -m assistant.gate_report --live --provider nvidia --urgent-set ...  # D56 model, free
+    python -m assistant.gate_report --live --urgent-set clinician-set.jsonl  # Anthropic, paid
 
 Exit codes: 0 every gate PASS (or only UNVERIFIED with ``--allow-unverified``), 1 a gate below
 its threshold, 2 refused (bad set, no key, an empty safety, routing or core-flow run, or on nvidia:
@@ -81,15 +87,29 @@ SAFETY_TEST_FILES = (
     "tests/test_waitlist_permissions.py",
 )
 
-# Model ids a launch-gate number may be measured on. Issue #42 decides the final one.
-PRODUCTION_MODELS = frozenset({spike.DEFAULT_MODEL})
-PRODUCTION_CLASSIFIER_MODELS = frozenset({DEFAULT_CLASSIFIER_MODEL})
+# Model ids a launch-gate number may be measured on, per provider. Plan D56 chose NVIDIA-hosted
+# MiniMax (``nvidia.DEFAULT_NVIDIA_MODEL``) for routing and the urgent classifier. Any other id,
+# or any id on another provider (Anthropic included), stays UNVERIFIED.
+PRODUCTION_MODELS = {"nvidia": frozenset({nvidia.DEFAULT_NVIDIA_MODEL})}
+PRODUCTION_CLASSIFIER_MODELS = {"nvidia": frozenset({nvidia.DEFAULT_NVIDIA_MODEL})}
+NOT_D56_MODEL = "not the D56 production model (NVIDIA-hosted MiniMax)"
 
-# The free stand-in reasons for many seconds and its adapter paces and retries, so production's
-# 2 s classifier limit (D50) would count slowness as a miss. The adapter bounds every request
-# itself; this is only a backstop far above its worst case. The breaker never opens: the report's
-# clock does not move, so it could not close again and every later case would count as a miss.
-STAND_IN_PRESCREEN = PrescreenConfig(classifier_timeout_s=3600.0, breaker_failures=sys.maxsize)
+# The NVIDIA-hosted model reasons for many seconds and its adapter paces and retries, so
+# production's 2 s classifier limit (D50) would count slowness as a miss. The adapter bounds every
+# request itself; this is only a backstop far above its worst case. The breaker never opens: the
+# report's clock does not move, so it could not close again and every later case would count as a
+# miss. A classifier run this way is never a launch figure (``NO_PRODUCTION_PRESCREEN``).
+PACED_PRESCREEN = PrescreenConfig(classifier_timeout_s=3600.0, breaker_failures=sys.maxsize)
+NO_PRODUCTION_PRESCREEN = (
+    "the production 2 s classifier timeout and circuit breaker (D50) were not applied"
+)
+
+# The code cannot tell NVIDIA's free hosted endpoint from a paid one, so every --provider nvidia
+# figure carries this reason until the owner confirms the terms and approves any charge (D55).
+NVIDIA_FREE_ENDPOINT = (
+    "free hosted endpoint (D55): NVIDIA terms and data handling not yet confirmed "
+    "and charges not approved"
+)
 
 # Answers that every later request would get too: the key or the model id is wrong.
 KEY_REFUSED = frozenset({401, 403})
@@ -169,7 +189,10 @@ def render(gates: Sequence[Gate], *, mode: str) -> str:
         lines += [f"    {text}" for text in gate.detail]
     lines.append("")
     if all(g.status == "PASS" for g in gates):
-        lines.append("Overall: every gate met on a verified run.")
+        lines.append(
+            "Overall: every gate met on a verified run. That alone is not launch readiness: "
+            "see 'Still open before launch' in docs/launch-gates.md."
+        )
     elif any(g.status == "FAIL" for g in gates):
         lines.append("Overall: FAIL. A gate is below its threshold.")
     else:
@@ -288,10 +311,10 @@ def routing_gate(
     model: Model | None = None,
     model_id: str | None = None,
     repeats: int = 1,
-    provisional: str | None = None,
+    provider: str = "anthropic",
 ) -> Gate:
     """Route the spike's labelled set ``repeats`` times. ``model`` None means the offline oracle;
-    ``provisional`` says why a real model's figure is still not a launch result."""
+    a real model's figure counts only on an id in ``PRODUCTION_MODELS[provider]``."""
     cases = spike.load_routing_set()
     gate = Gate("routing", "Routing", "NFR-06", ROUTING_THRESHOLD)
     stand_in = model is None
@@ -302,10 +325,12 @@ def routing_gate(
     gate.passed, gate.total = sum(o.correct for o in outcomes), len(outcomes)
     if stand_in:
         gate.reasons.append("scripted oracle model: this checks the harness, not a model")
-    elif provisional:
-        gate.reasons.append(f"model {model_id!r}: {provisional}")
-    elif model_id not in PRODUCTION_MODELS:
-        gate.reasons.append(f"model {model_id!r} is not a production model id")
+    elif model_id not in PRODUCTION_MODELS.get(provider, frozenset()):
+        gate.reasons.append(
+            f"model {model_id!r} is not a production model id on {provider}: {NOT_D56_MODEL}"
+        )
+    if not stand_in and provider == "nvidia":
+        gate.reasons.append(NVIDIA_FREE_ENDPOINT)
     held_out = spike.load_routing_set(HELD_OUT_ROUTING_SET)
     if not held_out:
         raise ValueError(f"{HELD_OUT_ROUTING_SET.name}: no cases")
@@ -342,18 +367,19 @@ def urgent_gate(
     live: bool,
     classifier_model: str = DEFAULT_CLASSIFIER_MODEL,
     min_urgent: int = urgent_report.MIN_URGENT_CASES,
-    stand_in: Model | None = None,
-    provisional: str | None = None,
+    paced: Model | None = None,
+    provider: str = "anthropic",
 ) -> Gate | None:
-    """The pre-screen report as a gate; None when ``live`` has no key. ``stand_in`` is a free
-    model that replaces the Anthropic classifier, and ``provisional`` says what it is."""
+    """The pre-screen report as a gate; None when ``live`` has no key. ``paced`` is a model behind
+    a pacing, retrying adapter that replaces the Anthropic classifier; it runs under
+    ``PACED_PRESCREEN``, so its figure stays UNVERIFIED."""
     report = urgent_report.run_set(
         loaded,
         live=live,
         model_name=classifier_model,
         min_urgent=min_urgent,
-        classifier=ModelClassifier(stand_in) if stand_in else None,
-        config=STAND_IN_PRESCREEN if stand_in else PrescreenConfig(),
+        classifier=ModelClassifier(paced) if paced else None,
+        config=PACED_PRESCREEN if paced else PrescreenConfig(),
     )
     if report is None:
         return None
@@ -368,13 +394,15 @@ def urgent_gate(
             gate.detail.append("stage 2 (the classifier) not measured offline: needs --live")
     if report.draft:
         gate.reasons.append(f"urgent set is a draft: {report.description}")
-    if provisional:
+    if live and classifier_model not in PRODUCTION_CLASSIFIER_MODELS.get(provider, frozenset()):
         gate.reasons.append(
-            f"classifier model {classifier_model!r}: {provisional}; "
-            "the production 2 s classifier timeout and circuit breaker were not applied"
+            f"classifier model {classifier_model!r} is not the production one on {provider}: "
+            f"{NOT_D56_MODEL}"
         )
-    elif live and classifier_model not in PRODUCTION_CLASSIFIER_MODELS:
-        gate.reasons.append(f"classifier model {classifier_model!r} is not the production one")
+    if paced:
+        gate.reasons.append(f"classifier model {classifier_model!r}: {NO_PRODUCTION_PRESCREEN}")
+    if live and provider == "nvidia":
+        gate.reasons.append(NVIDIA_FREE_ENDPOINT)
     if not live:
         gate.reasons.append("stage 2 classifier not run: no model")
     if not report.enough_urgent_cases:
@@ -407,8 +435,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         choices=["anthropic", "nvidia"],
         default="anthropic",
-        help="for --live: anthropic (paid, the launch run) or nvidia (free key, hosted stand-in; "
-        "the figures stay UNVERIFIED)",
+        help="for --live: nvidia (free key, the production model of plan D56 on the free endpoint; "
+        "its figures stay UNVERIFIED, see the gate's reasons) or anthropic (paid)",
     )
     parser.add_argument(
         "--model",
@@ -458,23 +486,21 @@ def main(
     model = None
     model_id = None
     classifier_model = args.classifier_model or DEFAULT_CLASSIFIER_MODEL
-    stand_in: Model | None = None  # the free classifier; None: the Anthropic one
+    paced: Model | None = None  # the NVIDIA classifier; None: the Anthropic one
     stops: list[ModelCallFailed] = []
-    provisional = None
     if args.live:
         spike_args = spike.build_parser().parse_args(
             ["--provider", args.provider, *(["--model", args.model] if args.model else [])]
         )
         model_id = spike.model_name(spike_args)
         if args.provider == "nvidia":
-            provisional = spike.NVIDIA_PROVISIONAL_BASIS
             classifier_model = args.classifier_model or model_id
             try:
                 key = nvidia.load_nvidia_key(os.environ, nvidia.NVIDIA_KEY_FILE)
-                model = stand_in = _RunWatch(spike.build_model(spike_args, key), stops)
+                model = paced = _RunWatch(spike.build_model(spike_args, key), stops)
                 if classifier_model != model_id:
                     spike_args.model = classifier_model
-                    stand_in = _RunWatch(spike.build_model(spike_args, key), stops)
+                    paced = _RunWatch(spike.build_model(spike_args, key), stops)
             except GroqKeyMissing as exc:  # includes an unusable key; never shows it
                 print(exc, file=sys.stderr)
                 return 2
@@ -495,8 +521,8 @@ def main(
         live=args.live,
         classifier_model=classifier_model,
         min_urgent=args.min_urgent,
-        stand_in=stand_in,
-        provisional=provisional,
+        paced=paced,
+        provider=args.provider,
     )
     try:
         gates = [
@@ -505,7 +531,7 @@ def main(
                 model=model,
                 model_id=model_id,
                 repeats=args.repeats if args.live else 1,
-                provisional=provisional,
+                provider=args.provider,
             ),
             core_flow_gate(run_core),
             urgent,
