@@ -50,7 +50,7 @@ Assumptions made so the plan is complete. Change any of them and the affected se
 | A6 | SMS only at launch for OTP and reminders, through a provider behind an interface; DLT registration starts in Phase 0 | WhatsApp is added later behind the same interface |
 | A7 | Three shifts: 6 AM to 2 PM, 2 PM to 10 PM, 10 PM to 6 AM (overnight, so the clinic runs 24 hours); each doctor works one shift at one branch on their weekly working days; shift times are editable by the admin | Doctors working several shifts or branches need a doctor-to-shift link table |
 | A8 | The orchestrator and the four specialist agents run in one Assistant API service (in-process delegation); patients never see agent names | Separate agent services would add network authentication, latency and deployment overhead |
-| A9 | Hosting is one India-region cloud provider (managed Postgres and Redis); chat text goes to the Claude API under consent with name and phone stripped; the legal advisor rules on cross-border transfer before launch | In-region inference or a different provider changes deployment and the privacy notice |
+| A9 | Hosting is one India-region cloud provider (managed Postgres and Redis); chat text goes to the Claude API under consent with name and phone stripped; the legal advisor rules on cross-border transfer before launch (superseded by D56: NVIDIA-hosted MiniMax; see decision log) | In-region inference or a different provider changes deployment and the privacy notice |
 | A10 | Policy defaults (editable by admin, confirmed with the clinic in Phase 0): hold 5 minutes; 1 active hold per patient; bookings up to 60 days ahead with at least 2 hours' notice; 2 reschedules per appointment; cancel or reschedule allowed until the start time | Values change in the `policies` table only |
 | A11 | Branches have staffed hours for the handoff inbox; outside them, or after 15 minutes unanswered, the patient gets the branch phone number | Staffing model changes the fallback timings |
 
@@ -188,8 +188,8 @@ The generic core (config, fencing, memory, executor, delegation runner, gates fr
 
 | Layer | Choice | Reason |
 |---|---|---|
-| Agent runtime | Python 3.11+, Anthropic Messages API; the orchestrator and each specialist run their own bounded tool loop | Matches blueprint's reference loop, one loop per agent |
-| Model | Claude Sonnet-class for the orchestrator and all four specialist agents at first | Blueprint recommends Sonnet for consumer-facing latency; the eval sweep tests smaller models for the orchestrator and FAQ Agent and picks by cost per completed task |
+| Agent runtime | Python 3.11+, Anthropic Messages API; the orchestrator and each specialist run their own bounded tool loop (superseded by D56: NVIDIA-hosted MiniMax; see decision log) | Matches blueprint's reference loop, one loop per agent |
+| Model | Claude Sonnet-class for the orchestrator and all four specialist agents at first (superseded by D56: NVIDIA-hosted MiniMax; see decision log) | Blueprint recommends Sonnet for consumer-facing latency; the eval sweep tests smaller models for the orchestrator and FAQ Agent and picks by cost per completed task |
 | Agent orchestration | In-process delegation in plain Python: the orchestrator calls a specialist as a tool inside the same Assistant API service | No new framework or extra network service (assumption A8) |
 | Backend API | FastAPI | Typed, async, easy streaming |
 | Database | PostgreSQL (managed, India region) | Relational integrity; exclusion constraints stop double-booking; authoritative store for holds and staged actions |
@@ -663,10 +663,10 @@ The full list of test cases, with IDs and plan references, is in Appendix A.
   - Breach response plan: detect, record and report a breach to the Data Protection Board and affected patients.
   - Patient rights: view, correct and delete their data, with a way to raise a complaint.
   - Host data in India (one India-region provider).
-  - **Cross-border transfer to the Claude API:** chat text is sent to the Claude API under consent in the privacy notice, with name and phone stripped; the legal advisor rules on this before launch. If they require in-region inference, launch waits.
+  - **Cross-border transfer to the Claude API:** chat text is sent to the Claude API under consent in the privacy notice, with name and phone stripped; the legal advisor rules on this before launch. If they require in-region inference, launch waits. (superseded by D56: NVIDIA-hosted MiniMax; see decision log)
   - **Minors:** a minor can only be booked as a dependent profile under a guardian's verified account, with a recorded guardian consent confirmation; confirm the healthcare exemptions with the legal advisor.
 - Secrets in environment variables, never in the repo.
-- Review the Claude API data-handling terms for your deployment.
+- Review the Claude API data-handling terms for your deployment. (superseded by D56: NVIDIA-hosted MiniMax; see decision log)
 
 ---
 
@@ -700,7 +700,7 @@ The full list of test cases, with IDs and plan references, is in Appendix A.
 - Confirm with the clinic: staffed hours per branch, policy defaults (A10), retention periods, roles, specialties.
 - Abuse and safety defaults to confirm: OTP ceiling per branch-allow-listed IP (default 50 per hour) and each branch's outbound IP addresses for the allow-list; anonymous per-IP ceiling (default 100 messages per hour); urgent classifier timeout (default 2 s) and circuit breaker (3 consecutive failures, 60 s skip); global daily anonymous budget (default 1,000 anonymous messages per day (configurable; placeholder: replace with the clinic's accepted daily spend divided by the Phase 0 spike's cost per anonymous message)); and the new retention periods (handoff thread and summary 90 days from ticket close, ticket metadata 3 years, OTP request logs 30 days, operational records 3 years, expired pending actions purged within 24 hours).
 - Start SMS provider DLT registration (sender and templates) now; it is on the critical path for OTP.
-- Send the legal-advisor items (cross-border transfer to the Claude API, the chosen model provider's data-transfer and retention terms (D55), retention including the new classes from D54, minors, and confirmation that the content-free anonymous-urgent counter and unscreened-message flags hold no personal data).
+- Send the legal-advisor items (cross-border transfer to the Claude API (superseded by D56: review cross-border transfer and data-handling terms for NVIDIA, the provider hosting MiniMax; see decision log), the chosen model provider's data-transfer and retention terms (D55), retention including the new classes from D54, minors, and confirmation that the content-free anonymous-urgent counter and unscreened-message flags hold no personal data).
 - **Deliverable:** signed-off requirements and this plan, updated.
 
 ### Phase 1: Foundations (1 to 2 weeks)
@@ -834,7 +834,7 @@ A compressed path to a working pilot, treated as an optimistic stretch goal, not
 | Injection through a specialist's output | Schema-validated results, fenced free text, orchestrator forwards only server-validated components, injection evals |
 | Patient data exposure | Ownership checks, role-based access, staff MFA, log hygiene, PII stripping, minimal delegation briefs |
 | Recycled or changed phone numbers expose appointments | Minimal display, in-person phone changes, dormant-number notice |
-| Cross-border transfer to the Claude API | Consent in the privacy notice, PII stripped, legal-advisor ruling before launch |
+| Cross-border transfer to the Claude API (superseded by D56: NVIDIA-hosted MiniMax; see decision log) | Consent in the privacy notice, PII stripped, legal-advisor ruling before launch |
 | SMS pumping and OTP abuse | OTP rate limits per phone and IP, anonymous sessions limited to FAQ, OTP volume alerts |
 | Model changes cause regressions | Eval suite as a release gate, per-agent model sweep before upgrades |
 | Scope creep | Phase gates; features beyond v1 go to Phase 8 |
@@ -875,7 +875,7 @@ Each entry lists the decision and the sections it changed.
 | # | Decision | Sections |
 |---|---|---|
 | 1 | Shifts are templates; `working_hours` holds the weekly pattern and days off; the assistant says plainly when a specialty has no cover at an hour | 2 (A2, A7), 6, 8.3, 11, 15 |
-| 2 | Chat text goes to the Claude API under consent with name and phone stripped; legal advisor rules on cross-border transfer before launch | 2 (A9), 8.5 (gate 19), 12, 14 (Phase 0), 15 |
+| 2 | Chat text goes to the Claude API under consent with name and phone stripped; legal advisor rules on cross-border transfer before launch (superseded by D56: NVIDIA-hosted MiniMax; see decision log) | 2 (A9), 8.5 (gate 19), 12, 14 (Phase 0), 15 |
 | 3 | Dependents: one phone account owns several patient profiles; patient picks who the appointment is for; minors only as dependents | 1, 3, 6, 7, 8.3, 9.2, 12 |
 | 4 | Staffed hours per branch; 15-minute unanswered fallback with the branch phone number; "never mind" resumes the AI | 2 (A11), 6, 8.6, 9.6, 11, 15 |
 | 5 | Availability computed on demand; signed slot tokens for provenance; holds in their own table with overlap constraint; no `slots` table | 6, 7, 8.5, 11 |
@@ -929,7 +929,7 @@ Each entry lists the decision and the sections it changed.
 | 53 | Anonymous urgent: all branch contacts if none selected; content-free counter; no OTP offer in the urgent card | 8.6, 13 |
 | 54 | Retention classes added: handoff thread and summary 90 days from close, ticket metadata 3 years, OTP logs 30 days, operational records 3 years, expired pending actions purged within 24 hours | 6 (`retention`), 12 |
 | 55 | The model provider is a configuration choice, not hard-coded. Free tiers are for development and the spike only: no free tier may receive real patient text, and no provider that trains on its inputs is acceptable. The production model (a paid API or a self-hosted model in India) is chosen before launch, and reliable tool calling is a requirement for it. The spike (routing, latency, tokens), the urgent-recall gate, the injection tests and the tool-call failure rate are all re-run on the chosen model. Found in the Groq stand-in spike, where `gpt-oss-120b` produced malformed tool calls (HTTP 400 `tool_use_failed`) in one conversation in both designs | 5, 12, 14 |
-| 56 | Recorded 2026-12-17 (closes the model choice left open by D55 and issue #42): the owner chose NVIDIA-hosted MiniMax as the production model, `minimaxai/minimax-m3.1-flash` through the NVIDIA provider (`--provider nvidia`), for the orchestrator, the specialists and the urgent classifier; these are the ids `assistant/assistant/nvidia.py` already uses. The model seam (the Model Gateway, `assistant/assistant/model.py`) stays provider-agnostic: the provider and model are configuration (D55), so a later switch is a configuration change, not a code change. D55 is unchanged and still binds: no real patient text goes to this model until the provider's terms and data handling are confirmed (no training on inputs, retention, and the cross-border ruling that A9 and D2 require, which now apply to this provider in place of the Claude API) and the owner approves any charge; this is open, and NVIDIA's free endpoint is a free tier that may never receive real patient text. Choosing the model does not make the system launch-ready. Before readiness (issue #56): the required live launch gates are validated; the clinician-reviewed urgent set (#24) exists and meets 99% urgent recall; the safety, permission, injection, routing and core-flow gates are met; and the clinic team's accessibility review is done. No spend without the owner's explicit approval | 2 (A9), 5, 12, 14 |
+| 56 | Recorded 2026-12-17 (closes the model choice left open by D55 and issue #42): the owner chose NVIDIA-hosted MiniMax as the production model, `minimaxai/minimax-m3.1-flash` through the NVIDIA provider (`--provider nvidia`), for the orchestrator, the specialists and the urgent classifier; these are the ids `assistant/assistant/nvidia.py` already uses. The model seam (the Model Gateway, `assistant/assistant/model.py`) stays provider-agnostic: the provider and model are configuration (D55), so a later switch is a configuration change, not a code change. D55 is unchanged and still binds: no real patient text goes to this model until the provider's terms and data handling are confirmed (no training on inputs, retention, and the cross-border ruling that A9 and D2 require, which now apply to this provider in place of the Claude API) and the owner approves any charge; this is open, and NVIDIA's free endpoint is a free tier that may never receive real patient text. Choosing the model does not make the system launch-ready. Before readiness (issue #56): the required live launch gates are validated; the clinician-reviewed urgent set (#24) exists and meets 99% urgent recall; the safety, permission, injection, routing and core-flow gates are met; and the clinic team's accessibility review is done. No spend without the owner's explicit approval | 2 (A9), 5, 12, 15, 17 (D2) |
 
 ---
 
