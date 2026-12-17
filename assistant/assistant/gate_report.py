@@ -14,13 +14,16 @@ reuses the spike runner and the pre-screen report rather than reimplementing the
 is configuration: ``--provider nvidia`` (NVIDIA_API_KEY, the free hosted endpoint) runs both
 model gates on the production model chosen in plan D56, NVIDIA-hosted MiniMax; the default,
 ``anthropic``, needs ANTHROPIC_API_KEY and spends money. The core flow cases stay on the scripted
-model under ``--live`` with either provider.
+model under ``--live`` with either provider. Every ``--provider nvidia`` figure stays
+UNVERIFIED: the code cannot tell the free endpoint from a paid one, and plan D55 keeps free tiers
+out of launch figures (``NVIDIA_FREE_ENDPOINT``).
 
 A figure is only ever shown as PASS when nothing about it is a stand-in. Each gate lists why it
 is UNVERIFIED: a scripted model, a model id that is not its provider's production id, a
-classifier run without the production timeout and breaker, a draft urgent set, a set too small to
-resolve 99%, or case sets with no real-model run. A figure below its gate is FAIL whatever else
-is true. Even every gate at PASS is not launch readiness on its own (plan D56).
+classifier run without the production timeout and breaker, the NVIDIA free endpoint, a draft
+urgent set, a set too small to resolve 99%, or case sets with no real-model run. A figure below
+its gate is FAIL whatever else is true. Even every gate at PASS is not launch readiness on its own
+(plan D56).
 
     python -m assistant.gate_report --draft-urgent-set --allow-unverified    # CI, no key
     python -m assistant.gate_report --live --provider nvidia --urgent-set ...  # D56 model, free
@@ -103,6 +106,13 @@ PRODUCTION_CLASSIFIER_MODELS = {
 PACED_PRESCREEN = PrescreenConfig(classifier_timeout_s=3600.0, breaker_failures=sys.maxsize)
 NO_PRODUCTION_PRESCREEN = (
     "the production 2 s classifier timeout and circuit breaker (D50) were not applied"
+)
+
+# The code cannot tell NVIDIA's free hosted endpoint from a paid one, so every --provider nvidia
+# figure carries this reason until the owner confirms the terms and approves any charge (D55).
+NVIDIA_FREE_ENDPOINT = (
+    "free hosted endpoint (D55): NVIDIA terms and data handling not yet confirmed "
+    "and charges not approved"
 )
 
 # Answers that every later request would get too: the key or the model id is wrong.
@@ -321,6 +331,8 @@ def routing_gate(
         gate.reasons.append("scripted oracle model: this checks the harness, not a model")
     elif model_id not in PRODUCTION_MODELS.get(provider, frozenset()):
         gate.reasons.append(f"model {model_id!r} is not a production model id on {provider}")
+    if not stand_in and provider == "nvidia":
+        gate.reasons.append(NVIDIA_FREE_ENDPOINT)
     held_out = spike.load_routing_set(HELD_OUT_ROUTING_SET)
     if not held_out:
         raise ValueError(f"{HELD_OUT_ROUTING_SET.name}: no cases")
@@ -390,6 +402,8 @@ def urgent_gate(
         )
     if paced:
         gate.reasons.append(f"classifier model {classifier_model!r}: {NO_PRODUCTION_PRESCREEN}")
+    if live and provider == "nvidia":
+        gate.reasons.append(NVIDIA_FREE_ENDPOINT)
     if not live:
         gate.reasons.append("stage 2 classifier not run: no model")
     if not report.enough_urgent_cases:
@@ -422,8 +436,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         choices=["anthropic", "nvidia"],
         default="anthropic",
-        help="for --live: nvidia (free key, the production model of plan D56; the urgent figure "
-        "stays UNVERIFIED, see the gate's reasons) or anthropic (paid)",
+        help="for --live: nvidia (free key, the production model of plan D56 on the free endpoint; "
+        "its figures stay UNVERIFIED, see the gate's reasons) or anthropic (paid)",
     )
     parser.add_argument(
         "--model",

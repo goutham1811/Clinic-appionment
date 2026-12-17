@@ -471,12 +471,15 @@ def test_nvidia_default_ids_are_the_production_ids_of_plan_d56(nvidia_live, tmp_
     argv = nvidia_argv(classifier_set(tmp_path))
     code = main(argv, run_tests=fake_tests(1, 1))
     out = capsys.readouterr().out
-    assert "Routing [NFR-06]: need 95%, got 100.0% (100/100): PASS" in out
     assert "production model id" not in out and "not the production one" not in out
     assert spike.NVIDIA_PROVISIONAL_BASIS not in out  # no longer called a stand-in
-    # what stays true still holds the figures back: the classifier ran without D50's limits,
-    # and the safety sets and core flows have no real-model run
+    # D55: the free endpoint is a free tier, so neither model figure from it may read PASS
+    assert "Routing [NFR-06]: need 95%, got 100.0% (100/100): UNVERIFIED" in out
     assert "got 100.0% (299/299): UNVERIFIED" in out
+    assert out.count(f"not a launch result because: {gate_report.NVIDIA_FREE_ENDPOINT}") == 2
+    assert ": PASS" not in out
+    # the classifier also ran without D50's limits, and the safety sets and core flows have no
+    # real-model run
     assert gate_report.NO_PRODUCTION_PRESCREEN in out
     assert out.count("no real-model run of them has been made") == 2
     assert "NOT A LAUNCH RESULT" in out and "every gate met" not in out
