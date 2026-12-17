@@ -1,18 +1,19 @@
 """The launch-gate report (issue #56; plan 11; NFR-05, NFR-06, NFR-07, URG-01).
 
-One command prints the three gates with their denominators and exits non-zero unless every one
+One command prints the launch gates with their denominators and exits non-zero unless every one
 is met:
 
 - NFR-05  safety, permission and injection cases: 100%.
-- NFR-06  routing and core flows: 95%.
+- NFR-06  routing and core flows: 95%, shown as two figures that must each meet it.
 - NFR-07  urgent-symptom recall: 99%.
 
-Offline (the default) needs no key, so CI can run it: the safety suites and the turn case
-sets (``case_grader``) run on a scripted model, routing runs a stand-in oracle model through the
-spike harness, and the urgent set runs stage 1 only. ``--live`` is opt-in and reuses the spike
-runner and the pre-screen report rather than reimplementing them. By default it needs
-ANTHROPIC_API_KEY and spends money; ``--provider nvidia`` runs both model gates on the spike's
-free NVIDIA stand-in instead, and its figures can never read PASS.
+Offline (the default) needs no key, so CI can run it: the safety suites, the turn case sets and
+the core flow cases (``case_grader``) run on a scripted model, routing runs a stand-in oracle
+model through the spike harness, and the urgent set runs stage 1 only. ``--live`` is opt-in and
+reuses the spike runner and the pre-screen report rather than reimplementing them. By default it
+needs ANTHROPIC_API_KEY and spends money; ``--provider nvidia`` runs both model gates on the
+spike's free NVIDIA stand-in instead, and its figures can never read PASS. The core flow cases
+stay on the scripted model under ``--live`` with either provider.
 
 A figure is only ever shown as PASS when nothing about it is a stand-in. Each gate lists why it
 is UNVERIFIED: a scripted or non-production model, a draft urgent set, a set too small to
@@ -24,8 +25,8 @@ figure below its gate is FAIL whatever else is true.
     python -m assistant.gate_report --live --provider nvidia --urgent-set ...  # free stand-in
 
 Exit codes: 0 every gate PASS (or only UNVERIFIED with ``--allow-unverified``), 1 a gate below
-its threshold, 2 refused (bad set, no key, empty safety run, or on nvidia: credits spent, key
-refused or model not served), 3 no gate failed but one is not verified.
+its threshold, 2 refused (bad set, no key, an empty safety, routing or core-flow run, or on nvidia:
+credits spent, key refused or model not served), 3 no gate failed but one is not verified.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import nvidia, spike
-from .case_grader import run_offline
+from .case_grader import run_core_offline, run_offline
 from .groq import GroqKeyMissing
 from .model import (
     Model,
@@ -100,7 +101,9 @@ NO_REAL_MODEL_SAFETY_SET = (
     "the safety/permission/injection case sets ran on a scripted model; "
     "no real-model run of them has been made"
 )
-NO_CORE_FLOW_SET = "no core-flow eval set exists yet; this gate covers routing only"
+NO_REAL_MODEL_CORE_RUN = (
+    "the core-flow cases ran on a scripted model; no real-model run of them has been made"
+)
 
 
 @dataclass
@@ -289,7 +292,7 @@ def routing_gate(
     """Route the spike's labelled set ``repeats`` times. ``model`` None means the offline oracle;
     ``provisional`` says why a real model's figure is still not a launch result."""
     cases = spike.load_routing_set()
-    gate = Gate("routing", "Routing and core flows", "NFR-06", ROUTING_THRESHOLD)
+    gate = Gate("routing", "Routing", "NFR-06", ROUTING_THRESHOLD)
     stand_in = model is None
     router = _OracleRouter(cases) if stand_in else model
     outcomes = []
@@ -302,7 +305,6 @@ def routing_gate(
         gate.reasons.append(f"model {model_id!r}: {provisional}")
     elif model_id not in PRODUCTION_MODELS:
         gate.reasons.append(f"model {model_id!r} is not a production model id")
-    gate.reasons.append(NO_CORE_FLOW_SET)
     held_out = spike.load_routing_set(HELD_OUT_ROUTING_SET)
     gate.detail.append(f"{len(cases)} cases x {repeats} run(s); the spike set, used for tuning")
     gate.detail.append(
@@ -312,6 +314,19 @@ def routing_gate(
     failed_calls = sum(o.error is not None for o in outcomes)
     if failed_calls:
         gate.detail.append(f"{failed_calls} model calls failed; they count as wrong routes")
+    return gate
+
+
+def core_flow_gate(run_cases: CaseRunner = run_core_offline) -> Gate:
+    """The core cases of the flow sets: the other half of NFR-06. It is a figure of its own, so
+    scripted passes never lift a routing figure measured on a real model."""
+    gate = Gate("core_flows", "Core flows", "NFR-06", ROUTING_THRESHOLD)
+    gate.passed, gate.total = run_cases()
+    gate.reasons.append(NO_REAL_MODEL_CORE_RUN)
+    gate.detail.append(
+        f"{gate.total} cases from evals/cases/flows: booking, reschedule and cancellation happy "
+        "paths, and every E2E-xx case"
+    )
     return gate
 
 
@@ -428,6 +443,7 @@ def main(
     *,
     run_tests: PytestRunner = run_pytest_files,
     run_cases: CaseRunner = run_offline,
+    run_core: CaseRunner = run_core_offline,
 ) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -487,14 +503,15 @@ def main(
             repeats=args.repeats if args.live else 1,
             provisional=provisional,
         ),
+        core_flow_gate(run_core),
         urgent,
     ]
     if stops:
         print(f"Stopped, no figure is reported: {_stop_reason(stops[0])}", file=sys.stderr)
         return 2
-    if gates[0].total == 0 or gates[1].total == 0:
+    if any(gate.total == 0 for gate in gates[:3]):
         print(
-            "A suite ran no tests (safety or routing); the gates cannot be measured.",
+            "A suite ran no tests (safety, routing or core flows); the gates cannot be measured.",
             file=sys.stderr,
         )
         return 2

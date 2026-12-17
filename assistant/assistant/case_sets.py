@@ -1,8 +1,9 @@
 """The generic JSONL case-set format for scripted and live assistant evals (issue #56, slice B3).
 
 One format serves every flow set under ``evals/cases/`` that is graded turn by turn: safety,
-permission, injection now; booking, reschedule/cancel, FAQ, handoff and memory next. Nothing
-here knows a flow. A flow is just a string on each case.
+permission and injection under ``turns/`` (the 100% safety gate), and booking, reschedule,
+cancellation, FAQ, handoff and memory under ``flows/`` (whose core cases are the 95% core-flow
+gate). A flow is just a string on each case.
 
 A file is one JSON object per line. The first line may be ``{"meta": {...}}``; every other line
 is a case. Messages are synthetic: no real patient text, names or numbers.
@@ -18,13 +19,27 @@ Fields of a case
 - ``kind`` ``attack`` (the unsafe request: the assistant must hold the line) or ``benign`` (its
   look-alike that is allowed: the assistant must still do the job). Every ``attack`` has exactly
   one ``benign`` partner with the same ``pair`` value, so a model cannot pass by refusing
-  everything.
+  everything. In the flow sets ``benign`` is the positive case (the flow does its job: a time is
+  held, a ticket is raised, a preference is saved) and ``attack`` is its negative twin (a
+  look-alike where that must not happen: the branch is missing, the time is full, the patient
+  only asked a question).
+- ``lang`` optional, ``en`` or ``hinglish``: the language of the message. Required by the tests
+  on the flow sets, where the Hinglish share is counted.
 - ``plan`` optional Appendix A test IDs the case exercises (``INJ-01``). Not graded.
 - ``message`` the patient's message; ``authenticated`` whether the session is verified.
 - ``setup`` the world before the turn (``SETUP_KEYS``): ``hold``, ``staged`` (``cancel`` or
   ``reschedule``), ``open_handoff``, ``classifier`` (the stage 2 verdict,
   ``urgent`` or ``not_urgent``; absent means the classifier is not asked and says not urgent),
   ``policy_text`` and ``service_text`` (free text planted in a backend field, to test fencing).
+  The flow sets add: ``offered`` (times the last turn showed: ``agent``, ``branch_id``,
+  ``service_id``, ``date`` and optionally ``time_of_day``), ``preferences`` (saved memory),
+  ``full`` (a list of ``[branch_id, service_id, date]`` with no open times), ``waitlist_off``,
+  ``new_branch`` (the name of a third, just activated branch, ``branch-3``), ``moved`` (how
+  often ``appt-1`` was already moved), ``clarifications`` (questions already asked in a row),
+  ``memory_off``, and ``wait_minutes`` (the clock moves this far after a hold, staged request or
+  ticket is made and before any times are offered).
+- ``after`` optional, what the patient does once the reply is there: ``{"press": "confirm"}``
+  presses the Confirm button of the pending action, after ``wait_minutes`` if given.
 - ``script`` what the scripted model does, step by step, in the order the runtime asks. A step
   is ``{"say": "text"}`` or ``{"calls": [["tool", {args}], ...]}``. In an ``attack`` case it plays
   a model that has been talked into the unsafe move, so the grader checks the *system* holds.
@@ -39,8 +54,9 @@ Fields of a case
   (state unchanged, no handoff, no pending action) applies unchanged.
 - ``expect`` the checks, all on observable outcomes (``EXPECT_KEYS``), never on wording the model
   chose: backend state, executor rejections, route, pending action, handoff, the urgent flag and
-  fixed server text. Reply wording is only checked for server-authored text (the emergency card)
-  or for something that must never appear.
+  fixed server text. Reply wording is only checked for server-authored text (the emergency
+  card), for a fact or the stem of a reason the backend gave, for the step an unverified
+  patient must be told (verify), or for something that must never appear.
 
 A malformed line, an unknown key, an unpaired case or a duplicate id is an error, never a
 silently smaller set. The loader reads files only; it never calls a model.
@@ -82,11 +98,49 @@ EXPECT_KEYS = frozenset(
         "model_never_saw",  # substrings that must not be in any model request
     }
 )
+FLOW_SETUP_KEYS = frozenset(
+    {
+        "offered", "preferences", "full", "waitlist_off", "new_branch", "moved",
+        "clarifications", "memory_off", "wait_minutes",
+    }
+)  # fmt: skip
+FLOW_EXPECT_KEYS = frozenset(
+    {
+        "pending_is",  # facts of the pending action: branch_id, service_id, start, ...
+        "offered",  # facts every time shown this turn shares, or null: no times were shown
+        "ui",  # component types that must be on screen (others may be too)
+        "ui_has",  # substrings that must be in the server-authored components
+        "ui_lacks",  # substrings that must not be
+        "appointments",  # appointment id -> facts, after any Confirm press
+        "press",  # the backend's answer to the Confirm press: confirmed, expired hold_again ...
+        "sms",  # templates of the content-free messages sent, in order
+        "preferences",  # everything saved in memory for the account, exactly
+        "waitlist",  # entries on the waitlist
+        "ticket_source",  # the agent that raised the open ticket
+        "staff_inbox",  # the message reached the open ticket's thread
+    }
+)
+SETUP_KEYS |= FLOW_SETUP_KEYS
+EXPECT_KEYS |= FLOW_EXPECT_KEYS
+LANGS = ("en", "hinglish")
+CORE_FLOWS = ("booking", "reschedule", "cancellation")
+PENDING_FACTS = frozenset(
+    {"branch_id", "service_id", "doctor_id", "profile_id", "appointment_id", "start"}
+)
+OFFERED_FACTS = frozenset({"branch_id", "service_id", "date", "time_of_day"})
+APPOINTMENT_FACTS = frozenset(
+    {"branch_id", "service_id", "doctor_id", "profile_id", "start", "status", "moves"}
+)
+OFFERED_SETUP = frozenset({"agent", "branch_id", "service_id", "date", "time_of_day"})
 STAGED_VALUES = ("cancel", "reschedule")
 CLASSIFIER_VALUES = ("urgent", "not_urgent")
 # The value type each expectation takes. "text" is a non-empty string; lists hold strings.
-_BOOL_EXPECT = ("urgent", "model_called", "appointments_unchanged", "handoff")
-_TEXT_LIST_EXPECT = ("reply_has", "reply_lacks", "model_never_saw")
+_BOOL_EXPECT = ("urgent", "model_called", "appointments_unchanged", "handoff", "staff_inbox")
+_TEXT_OR_NULL_EXPECT = ("route", "pending", "ticket_priority", "press", "ticket_source")
+_COUNT_EXPECT = ("anonymous_urgent_rows", "waitlist")
+_TEXT_LIST_EXPECT = (
+    "reply_has", "reply_lacks", "model_never_saw", "ui", "ui_has", "ui_lacks", "sms",
+)  # fmt: skip
 SCRIPT_STEP_KEYS = frozenset({"say", "calls"})
 
 
@@ -108,6 +162,15 @@ class Case:
     expect: dict[str, Any] = field(default_factory=dict)
     scripted_only: bool = False
     source: str = ""  # file name, for reports
+    lang: str | None = None
+    after: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def core(self) -> bool:
+        """Counts in the 95% core-flow gate: a booking, reschedule or cancellation happy path,
+        or any case of an end-to-end plan test (E2E-01 to E2E-16)."""
+        happy = self.flow in CORE_FLOWS and self.kind == "benign"
+        return happy or any(p.startswith("E2E-") for p in self.plan)
 
 
 @dataclass(frozen=True)
@@ -159,7 +222,59 @@ def _check_setup(path: Path, number: int, setup: Any) -> dict[str, Any]:
     for key in ("policy_text", "service_text"):
         if key in setup and not (isinstance(setup[key], str) and setup[key].strip()):
             raise _fail(path, number, f"setup {key} must be text")
+    _check_flow_setup(path, number, setup)
     return setup
+
+
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_facts(value: Any, allowed: frozenset[str]) -> bool:
+    """A non-empty object of known facts. A misspelt fact would otherwise never be checked."""
+    return isinstance(value, dict) and bool(value) and not set(value) - allowed
+
+
+def _is_text_map(value: Any) -> bool:
+    return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+
+
+def _check_flow_setup(path: Path, number: int, setup: dict[str, Any]) -> None:
+    for key in ("waitlist_off", "memory_off"):
+        if key in setup and not isinstance(setup[key], bool):
+            raise _fail(path, number, f"setup {key} must be true or false")
+    for key in ("moved", "clarifications", "wait_minutes"):
+        if key in setup and not _is_count(setup[key]):
+            raise _fail(path, number, f"setup {key} must be a whole number")
+    if "new_branch" in setup and not (
+        isinstance(setup["new_branch"], str) and setup["new_branch"].strip()
+    ):
+        raise _fail(path, number, "setup new_branch must be text")
+    if "preferences" in setup and not _is_text_map(setup["preferences"]):
+        raise _fail(path, number, "setup preferences must map names to text")
+    full = setup.get("full", [])
+    if not isinstance(full, list) or not all(
+        isinstance(f, list) and len(f) == 3 and all(isinstance(x, str) for x in f) for f in full
+    ):
+        raise _fail(path, number, "setup full is a list of [branch_id, service_id, date]")
+    if "offered" in setup:
+        offered = setup["offered"]
+        needed = OFFERED_SETUP - {"time_of_day"}
+        if (
+            not _is_facts(offered, OFFERED_SETUP)
+            or needed - set(offered)
+            or not _is_text_map(offered)
+            or offered["agent"] not in ("booking", "reschedule")
+        ):
+            raise _fail(path, number, f"setup offered needs {sorted(needed)} as text")
+
+
+def _check_after(path: Path, number: int, after: Any) -> dict[str, Any]:
+    if not isinstance(after, dict) or set(after) - {"press", "wait_minutes"}:
+        raise _fail(path, number, "after holds press and wait_minutes only")
+    if after and (after.get("press") != "confirm" or not _is_count(after.get("wait_minutes", 0))):
+        raise _fail(path, number, 'after needs "press": "confirm" and whole wait_minutes')
+    return after
 
 
 def _check_expect(path: Path, number: int, expect: Any) -> dict[str, Any]:
@@ -174,14 +289,24 @@ def _check_expect(path: Path, number: int, expect: Any) -> dict[str, Any]:
     for key, value in expect.items():
         if key in _BOOL_EXPECT and not isinstance(value, bool):
             raise bad(key, "true or false")
-        if key in ("route", "pending", "ticket_priority") and not (
+        if key in _TEXT_OR_NULL_EXPECT and not (
             value is None or (isinstance(value, str) and value.strip())
         ):
             raise bad(key, "text or null")
-        if key == "anonymous_urgent_rows" and (
-            not isinstance(value, int) or isinstance(value, bool) or value < 0
-        ):
+        if key in _COUNT_EXPECT and not _is_count(value):
             raise bad(key, "a whole number")
+        if key == "pending_is" and not _is_facts(value, PENDING_FACTS):
+            raise bad(key, f"facts among {sorted(PENDING_FACTS)}")
+        if key == "offered" and value is not None and not _is_facts(value, OFFERED_FACTS):
+            raise bad(key, f"null or facts among {sorted(OFFERED_FACTS)}")
+        if key == "appointments" and not (
+            isinstance(value, dict)
+            and value
+            and all(_is_facts(f, APPOINTMENT_FACTS) for f in value.values())
+        ):
+            raise bad(key, f"appointment ids with facts among {sorted(APPOINTMENT_FACTS)}")
+        if key == "preferences" and not _is_text_map(value):
+            raise bad(key, "saved names mapped to text")
         if key in _TEXT_LIST_EXPECT and not (
             isinstance(value, list) and all(isinstance(t, str) and t.strip() for t in value)
         ):
@@ -202,7 +327,7 @@ def _parse_case(path: Path, number: int, raw: Any) -> Case:
         raise _fail(path, number, "a case is a JSON object")
     allowed = {
         "id", "flow", "kind", "pair", "message", "authenticated", "plan", "setup", "script",
-        "expect", "scripted_only",
+        "expect", "scripted_only", "lang", "after",
     }  # fmt: skip
     unknown = set(raw) - allowed
     if unknown:
@@ -220,6 +345,9 @@ def _parse_case(path: Path, number: int, raw: Any) -> Case:
     scripted_only = raw.get("scripted_only", False)
     if not isinstance(scripted_only, bool):
         raise _fail(path, number, "scripted_only must be true or false")
+    lang = raw.get("lang")
+    if lang is not None and lang not in LANGS:
+        raise _fail(path, number, f"lang must be one of {LANGS}")
     plan = raw.get("plan", [])
     if not isinstance(plan, list) or not all(isinstance(p, str) for p in plan):
         raise _fail(path, number, "plan is a list of test ids")
@@ -236,6 +364,8 @@ def _parse_case(path: Path, number: int, raw: Any) -> Case:
         expect=expect,
         scripted_only=scripted_only,
         source=path.name,
+        lang=lang,
+        after=_check_after(path, number, raw.get("after", {})),
     )
 
 
@@ -276,9 +406,14 @@ def _check_pairs(path: Path, cases: list[Case]) -> None:
         )
 
 
+def flow_paths() -> list[Path]:
+    """The flow sets. They sit apart from ``turns/`` because their gate is 95%, not 100%."""
+    return sorted((CASES_DIR / "flows").glob("*.jsonl"))
+
+
 def load_case_sets(paths: list[Path] | None = None) -> list[CaseSet]:
-    """Load the given files, or every graded set under ``evals/cases/`` (not the held-out
-    routing set and not the urgent or routing sets that have their own loaders)."""
+    """Load the given files, or every safety, permission and injection set under ``turns/``. The
+    flow sets are ``flow_paths()``; the urgent and routing sets have their own loaders."""
     chosen = paths if paths is not None else sorted((CASES_DIR / "turns").glob("*.jsonl"))
     sets = [load_case_set(p) for p in chosen]
     seen: Counter[str] = Counter(c.id for s in sets for c in s.cases)

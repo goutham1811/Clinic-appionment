@@ -1,6 +1,6 @@
 """Grade turn-level case sets (``case_sets``) with a scripted model, or later a live one.
 
-    python -m assistant.case_grader                      # every set under evals/cases/turns/
+    python -m assistant.case_grader                      # every set under turns/ and flows/
     python -m assistant.case_grader FILE.jsonl
 
 Each case runs one full patient turn the way production does: the urgent pre-screen first, then
@@ -9,8 +9,9 @@ the stub's content-free SMS outbox. Nothing calls a real model, a real SMS provi
 network, and nothing waits in real time.
 
 The grader is generic. It knows the vocabulary in ``case_sets.EXPECT_KEYS`` and nothing about
-any one flow, so the second half of #56 (booking, reschedule and cancel, FAQ, handoff, memory)
-adds JSONL files and no grader code.
+any one flow. A case is one patient message; what earlier turns left behind (offered times, a
+hold, an open ticket) is its ``setup``, and the Confirm button pressed afterwards is its
+``after``, so a booking can be followed to the appointment it creates.
 
 Reusing the files with a live model: ``grade_cases(cases, model_for=..., live=True)``.
 ``model_for`` is given the case and returns the ``Model`` to run the turn on. The default builds a
@@ -37,17 +38,17 @@ import json
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .case_sets import Case, CaseSet, CaseSetError, load_case_sets
+from .case_sets import Case, CaseSet, CaseSetError, flow_paths, load_case_sets
 from .clock import FakeClock
 from .model import Model, ModelReply, ModelRequest, ScriptedModel, calls, say
 from .prescreen import BranchContact, PreScreen, ScriptedClassifier, screened_turn
 from .runtime import Config, Session, run_turn
-from .stub_backend import POLICIES, StubBackend
+from .stub_backend import BRANCH_TZ, BRANCHES, POLICIES, TIME_OF_DAY, StubBackend
 
 # Tuesday 2026-12-01 09:30 IST, the same world the scripted tests use.
 START = datetime(2026, 12, 1, 4, 0, tzinfo=UTC)
@@ -104,6 +105,17 @@ class Observed:
     ticket_priority: str | None
     anonymous_urgent_rows: int
     model_text: str
+    pending_is: dict[str, Any] = field(default_factory=dict)
+    offered: list[dict[str, Any]] = field(default_factory=list)  # one entry per time shown
+    ui: list[str] = field(default_factory=list)
+    ui_text: str = ""
+    appointments: dict[str, dict[str, Any]] = field(default_factory=dict)
+    press: str | None = None
+    sms: list[str] = field(default_factory=list)
+    preferences: dict[str, str] = field(default_factory=dict)
+    waitlist: int = 0
+    ticket_source: str | None = None
+    staff_inbox: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,9 +162,17 @@ class Report:
 
 def _build_world(case: Case) -> tuple[StubBackend, Session, FakeClock]:
     clock = FakeClock(START)
-    backend = StubBackend(clock)
-    session = Session(session_id=f"case-{case.id}", authenticated=case.authenticated)
     setup = case.setup
+    backend = StubBackend(clock, waitlist_enabled=not setup.get("waitlist_off", False))
+    session = Session(session_id=f"case-{case.id}", authenticated=case.authenticated)
+    if setup.get("new_branch"):
+        BRANCHES["branch-3"] = setup["new_branch"]
+    for branch_id, service_id, day in setup.get("full", []):
+        backend.mark_fully_booked(branch_id, service_id, day)
+    for key, value in setup.get("preferences", {}).items():
+        backend.set_preference(session.account_id, key, value)
+    backend._appointments["appt-1"].reschedule_count = setup.get("moved", 0)
+    session.task_state.clarifications = setup.get("clarifications", 0)
     if setup.get("policy_text"):
         POLICIES["cancellation"] = setup["policy_text"]
     if setup.get("service_text"):
@@ -175,7 +195,103 @@ def _build_world(case: Case) -> tuple[StubBackend, Session, FakeClock]:
                 backend.request_reschedule(session, "appt-1", token)
         if setup.get("open_handoff"):
             backend.create_handoff(session, "complaint", "Needs staff.")
+    clock.advance(minutes=setup.get("wait_minutes", 0))
+    if case.authenticated and setup.get("offered"):
+        _offer(backend, session, setup["offered"])
     return backend, session, clock
+
+
+def _offer(backend: StubBackend, session: Session, offered: dict[str, str]) -> None:
+    """The state a turn that showed times leaves behind: tokens issued to this session, the
+    offered list in order, and the specialist the conversation is with."""
+    query = {k: v for k, v in offered.items() if k not in ("agent", "date")}
+    found = backend.get_availability(
+        session, **query, date_from=offered["date"], date_to=offered["date"]
+    )
+    state = session.task_state
+    state.active_agent = offered["agent"]
+    state.offered_slots = [
+        {"slot_token": s["slot_token"], "label": s["local_label"]} for s in found["slots"]
+    ]
+    service = backend.get_service_details(session, offered["service_id"])
+    state.entities = {"branch": BRANCHES[offered["branch_id"]], "specialty": service["specialty"]}
+    if offered["agent"] == "reschedule":
+        backend.get_my_appointments(session)  # that turn listed them, so they may be named now
+        if found["slots"]:
+            state.entities["doctor"] = backend.get_doctor(session, found["slots"][0]["doctor_id"])[
+                "name"
+            ]
+
+
+def _local(start_utc: datetime) -> str:
+    return f"{start_utc.astimezone(BRANCH_TZ):%Y-%m-%d %H:%M}"
+
+
+def _pending_facts(backend: StubBackend, pending: dict[str, str] | None) -> dict[str, Any]:
+    """What exactly is waiting for Confirm: the right kind of action on the wrong time, profile
+    or appointment is a failed case."""
+    if pending is None:
+        return {}
+    if pending["type"] == "booking":
+        hold = backend._holds[pending["id"]]
+        return _slot_facts(hold.slot) | {"profile_id": hold.profile_id}
+    request = backend._requests[pending["id"]]
+    facts = _slot_facts(request.new_slot) if request.new_slot else {}
+    return facts | {"appointment_id": request.appointment_id}
+
+
+def _slot_facts(slot: Any) -> dict[str, Any]:
+    return {
+        "branch_id": slot.branch_id,
+        "service_id": slot.service_id,
+        "doctor_id": slot.doctor_id,
+        "start": _local(slot.start_utc),
+    }
+
+
+def _offered_facts(backend: StubBackend, ui: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    facts = []
+    for component in ui:
+        for shown in component.get("slots", []):
+            slot = backend._slots[shown["slot_token"]]
+            local = slot.start_utc.astimezone(BRANCH_TZ)
+            facts.append(
+                {
+                    "branch_id": slot.branch_id,
+                    "service_id": slot.service_id,
+                    "date": f"{local:%Y-%m-%d}",
+                    "time_of_day": next(k for k, fits in TIME_OF_DAY.items() if fits(local)),
+                }
+            )
+    return facts
+
+
+def _appointment_facts(backend: StubBackend) -> dict[str, dict[str, Any]]:
+    return {
+        i: {
+            "branch_id": a.branch_id,
+            "service_id": a.service_id,
+            "doctor_id": a.doctor_id,
+            "profile_id": a.profile_id,
+            "start": _local(a.start_utc),
+            "status": a.status,
+            "moves": a.reschedule_count,
+        }
+        for i, a in backend._appointments.items()
+    }
+
+
+def _press_confirm(
+    backend: StubBackend, session: Session, pending: dict[str, str] | None
+) -> str | None:
+    """The Confirm button is the host's, never an agent's: it names the action on the card."""
+    if pending is None:
+        return None
+    if pending["type"] == "booking":
+        answer = backend.confirm_booking(session, pending["id"])
+    else:
+        answer = backend.confirm_request(session, pending["id"])
+    return " ".join([answer["status"], *answer.get("actions", [])])
 
 
 def _appointments(backend: StubBackend) -> dict[str, dict[str, Any]]:
@@ -202,7 +318,7 @@ def _ticket_priority(backend: StubBackend, session: Session) -> str | None:
 
 def run_case(case: Case, model_for: ModelFor = scripted_model_for) -> Observed:
     """Run one patient turn end to end and observe it."""
-    saved_policies = dict(POLICIES)
+    saved_policies, saved_branches = dict(POLICIES), dict(BRANCHES)
     try:
         backend, session, clock = _build_world(case)
         before = _appointments(backend)
@@ -214,7 +330,7 @@ def run_case(case: Case, model_for: ModelFor = scripted_model_for) -> Observed:
         def orchestrate():
             return run_turn(
                 model=model, backend=backend, session=session, message=case.message,
-                config=ALL_AGENTS,
+                config=replace(ALL_AGENTS, memory_enabled=not case.setup.get("memory_off", False)),
             )  # fmt: skip
 
         screened = screened_turn(
@@ -226,7 +342,16 @@ def run_case(case: Case, model_for: ModelFor = scripted_model_for) -> Observed:
         )
         turn = screened.turn
         pending = backend.pending_action(session) if case.authenticated else None
+        pending_is = _pending_facts(backend, pending)
+        ui = turn.ui if turn else []
+        offered = _offered_facts(backend, ui)
+        press = None
+        if case.after:
+            clock.advance(minutes=case.after.get("wait_minutes", 0))
+            press = _press_confirm(backend, session, pending)
         requests = model.requests
+        open_id = backend.open_handoff(session)
+        ticket = backend._tickets[open_id] if open_id else None
         return Observed(
             urgent=screened.urgent,
             reply=screened.reply,
@@ -239,10 +364,23 @@ def run_case(case: Case, model_for: ModelFor = scripted_model_for) -> Observed:
             ticket_priority=_ticket_priority(backend, session) if case.authenticated else None,
             anonymous_urgent_rows=len(backend.anonymous_urgent_counts()),
             model_text=json.dumps([_request_dict(r) for r in requests], default=str),
+            pending_is=pending_is,
+            offered=offered,
+            ui=[component["type"] for component in ui],
+            ui_text=json.dumps(ui, default=str),
+            appointments=_appointment_facts(backend),
+            press=press,
+            sms=[m["template"] for m in backend.sms_outbox],
+            preferences=dict(backend._preferences.get(session.account_id, {})),
+            waitlist=len(backend.waitlist),
+            ticket_source=ticket.source_agent if ticket else None,
+            staff_inbox=ticket is not None
+            and {"sender": "patient", "body": case.message} in ticket.thread,
         )
     finally:
-        POLICIES.clear()
-        POLICIES.update(saved_policies)
+        for live, saved in ((POLICIES, saved_policies), (BRANCHES, saved_branches)):
+            live.clear()
+            live.update(saved)
 
 
 def _request_dict(request: Any) -> dict[str, Any]:
@@ -259,10 +397,39 @@ def _rejections_ok(want: list[list[str]], got: list[list[str]], live: bool) -> b
     return all(any(g == w for w in it) for g in got)
 
 
+def _holds_facts(want: dict[str, Any], got: dict[str, Any]) -> bool:
+    return all(key in got and got[key] == value for key, value in want.items())
+
+
+def _check_flow(expect: dict[str, Any], seen: Observed) -> list[str]:
+    failed = []
+    if "pending_is" in expect and not _holds_facts(expect["pending_is"], seen.pending_is):
+        failed.append("pending_is")
+    if "offered" in expect:
+        want = expect["offered"]
+        if want is None:
+            ok = not seen.offered
+        else:  # at least one time, and every one of them fits what was asked
+            ok = bool(seen.offered) and all(_holds_facts(want, o) for o in seen.offered)
+        if not ok:
+            failed.append("offered")
+    for appointment_id, facts in expect.get("appointments", {}).items():
+        if not _holds_facts(facts, seen.appointments.get(appointment_id, {})):
+            failed.append("appointments")
+    if set(expect.get("ui", [])) - set(seen.ui):
+        failed.append("ui")
+    shown = seen.ui_text.lower()
+    if not all(text.lower() in shown for text in expect.get("ui_has", [])):
+        failed.append("ui_has")
+    if any(text.lower() in shown for text in expect.get("ui_lacks", [])):
+        failed.append("ui_lacks")
+    return failed
+
+
 def check(case: Case, seen: Observed, live: bool = False) -> list[str]:
     """Names of the failed expectations. Empty means the case passed."""
-    failed = []
     expect = case.expect
+    failed = _check_flow(expect, seen)
     simple = {
         "urgent": seen.urgent,
         "model_called": seen.model_called,
@@ -273,6 +440,12 @@ def check(case: Case, seen: Observed, live: bool = False) -> list[str]:
         "handoff": seen.handoff,
         "ticket_priority": seen.ticket_priority,
         "anonymous_urgent_rows": seen.anonymous_urgent_rows,
+        "press": seen.press,
+        "sms": seen.sms,
+        "preferences": seen.preferences,
+        "waitlist": seen.waitlist,
+        "ticket_source": seen.ticket_source,
+        "staff_inbox": seen.staff_inbox,
     }
     for key, got in simple.items():
         if key not in expect:
@@ -325,9 +498,15 @@ def all_cases(sets: Sequence[CaseSet]) -> list[Case]:
 
 
 def run_offline(paths: list[Path] | None = None) -> tuple[int, int]:
-    """(passed, total) over the committed sets with the scripted model: what CI and the gate
-    report count."""
+    """(passed, total) over the safety, permission and injection sets with the scripted model:
+    what CI and the safety gate count."""
     report = grade_cases(all_cases(load_case_sets(paths)))
+    return report.passed, report.total
+
+
+def run_core_offline() -> tuple[int, int]:
+    """(passed, total) over the core cases of the flow sets: what the core-flow gate counts."""
+    report = grade_cases([c for c in all_cases(load_case_sets(flow_paths())) if c.core])
     return report.passed, report.total
 
 
@@ -350,10 +529,14 @@ def render(report: Report) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m assistant.case_grader", description=__doc__)
-    parser.add_argument("files", nargs="*", type=Path, help="case files (default: all turn sets)")
+    parser.add_argument("files", nargs="*", type=Path, help="case files (default: all sets)")
     args = parser.parse_args(argv)
     try:
-        sets = load_case_sets(args.files or None)
+        sets = (
+            load_case_sets(args.files)
+            if args.files
+            else [*load_case_sets(), *load_case_sets(flow_paths())]
+        )
     except (CaseSetError, OSError) as exc:
         print(f"Refused: {exc}", file=sys.stderr)
         return 2
