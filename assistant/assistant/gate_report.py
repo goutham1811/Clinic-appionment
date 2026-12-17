@@ -44,6 +44,7 @@ from pathlib import Path
 
 from . import nvidia, spike
 from .case_grader import run_core_offline, run_offline
+from .case_sets import CaseSetError
 from .groq import GroqKeyMissing
 from .model import (
     Model,
@@ -495,17 +496,21 @@ def main(
         stand_in=stand_in,
         provisional=provisional,
     )
-    gates = [
-        safety_gate(run_tests, run_cases),
-        routing_gate(
-            model=model,
-            model_id=model_id,
-            repeats=args.repeats if args.live else 1,
-            provisional=provisional,
-        ),
-        core_flow_gate(run_core),
-        urgent,
-    ]
+    try:
+        gates = [
+            safety_gate(run_tests, run_cases),
+            routing_gate(
+                model=model,
+                model_id=model_id,
+                repeats=args.repeats if args.live else 1,
+                provisional=provisional,
+            ),
+            core_flow_gate(run_core),
+            urgent,
+        ]
+    except (CaseSetError, OSError, ValueError) as exc:  # a bad or empty case file, held-out too
+        print(f"Refused: {exc}", file=sys.stderr)
+        return 2
     if stops:
         print(f"Stopped, no figure is reported: {_stop_reason(stops[0])}", file=sys.stderr)
         return 2

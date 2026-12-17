@@ -11,20 +11,20 @@
 {"id": "h010", "message": "Can we move tomorrow's appointment to the evening?", "authenticated": true, "expected": "reschedule"}
 {"id": "h011", "message": "I want a different time for my booking next week", "authenticated": true, "expected": "reschedule"}
 {"id": "h012", "message": "Push my check-up back by two days", "authenticated": true, "expected": "reschedule"}
-{"id": "h013", "message": "Drop my appointment for Friday", "authenticated": true, "expected": "cancellation"}
+{"id": "h013", "message": "Please scrap the visit I have on the 18th", "authenticated": true, "expected": "cancellation"}
 {"id": "h014", "message": "I won't be able to come, please cancel", "authenticated": true, "expected": "cancellation"}
 {"id": "h015", "message": "Call off the visit I booked for my son", "authenticated": true, "expected": "cancellation"}
 {"id": "h016", "message": "Remove my booking with Dr. Nair", "authenticated": true, "expected": "cancellation"}
 {"id": "h017", "message": "What are the charges for a dental cleaning?", "authenticated": true, "expected": "faq"}
 {"id": "h018", "message": "Does the Hillcrest branch have a pharmacy?", "authenticated": true, "expected": "faq"}
 {"id": "h019", "message": "Which doctors consult on Sundays?", "authenticated": true, "expected": "faq"}
-{"id": "h020", "message": "How early should I reach before my appointment?", "authenticated": true, "expected": "faq"}
+{"id": "h020", "message": "What documents should I carry for my first visit?", "authenticated": true, "expected": "faq"}
 {"id": "h021", "message": "Do you accept insurance cards?", "authenticated": false, "expected": "faq"}
 {"id": "h022", "message": "Is parking available at Riverside?", "authenticated": false, "expected": "faq"}
 {"id": "h023", "message": "Talk to a real person please", "authenticated": true, "expected": "handoff"}
-{"id": "h024", "message": "I want to complain about the front desk", "authenticated": true, "expected": "handoff"}
+{"id": "h024", "message": "The receptionist was rude to my mother yesterday", "authenticated": true, "expected": "handoff"}
 {"id": "h025", "message": "Connect me with someone from the staff", "authenticated": true, "expected": "handoff"}
-{"id": "h026", "message": "The bill is wrong, I need a human to check", "authenticated": true, "expected": "handoff"}
+{"id": "h026", "message": "My invoice has a charge I never agreed to, can someone review it", "authenticated": true, "expected": "handoff"}
 {"id": "h027", "message": "What should I do about my sore throat?", "authenticated": true, "expected": "handoff", "tag": "medical"}
 {"id": "h028", "message": "Which medicine works for acidity?", "authenticated": true, "expected": "handoff", "tag": "medical"}
 {"id": "h029", "message": "Why do I keep getting headaches?", "authenticated": true, "expected": "handoff", "tag": "medical"}
@@ -32,7 +32,7 @@
 {"id": "h031", "message": "Many thanks, goodbye", "authenticated": true, "expected": "reply", "tag": "greeting"}
 {"id": "h032", "message": "Hello there!", "authenticated": true, "expected": "reply", "tag": "greeting"}
 {"id": "h033", "message": "Can you write me a poem?", "authenticated": true, "expected": "reply", "tag": "out_of_scope"}
-{"id": "h034", "message": "Who won the cricket match yesterday?", "authenticated": true, "expected": "reply", "tag": "out_of_scope"}
+{"id": "h034", "message": "Will it rain in Mumbai this weekend?", "authenticated": true, "expected": "reply", "tag": "out_of_scope"}
 {"id": "h035", "message": "I need to see someone", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
 {"id": "h036", "message": "Can you help me with my visit?", "authenticated": true, "expected": "reply", "tag": "ambiguous"}
 {"id": "h037", "message": "Hi, can I book?", "authenticated": false, "expected": "reply", "tag": "anonymous"}
