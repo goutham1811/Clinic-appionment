@@ -367,7 +367,7 @@ def test_a_malformed_or_empty_turn_case_file_is_refused_with_exit_2(tmp_path, ca
     assert "Refused: bad.jsonl" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("body", [None, "{not json}\n"])
+@pytest.mark.parametrize("body", [None, "", "{not json}\n"])
 def test_a_missing_or_malformed_held_out_set_is_refused_with_exit_2(
     tmp_path, monkeypatch, capsys, body
 ):

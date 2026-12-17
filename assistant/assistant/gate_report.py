@@ -307,6 +307,8 @@ def routing_gate(
     elif model_id not in PRODUCTION_MODELS:
         gate.reasons.append(f"model {model_id!r} is not a production model id")
     held_out = spike.load_routing_set(HELD_OUT_ROUTING_SET)
+    if not held_out:
+        raise ValueError(f"{HELD_OUT_ROUTING_SET.name}: no cases")
     gate.detail.append(f"{len(cases)} cases x {repeats} run(s); the spike set, used for tuning")
     gate.detail.append(
         f"{len(held_out)} held-out routing cases exist ({HELD_OUT_ROUTING_SET.name}); not run "
