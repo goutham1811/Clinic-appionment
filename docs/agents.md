@@ -145,7 +145,9 @@ Anthropic key is available yet. The adapter is `assistant/assistant/gemini.py`, 
    one, so its report starts with a PROVISIONAL banner, its decision line reads
    "Fold FAQ and Cancellation into the orchestrator: PROVISIONAL GO / NO-GO / NOT DECIDED", and
    `results.json` has `"provisional": true`. Record it in the table below with that label. It
-   does not settle NFR-04 until the same command is re-run on the production model:
+   does not settle NFR-04 until the spike is re-run on the production model (plan D56:
+   NVIDIA-hosted `minimaxai/minimax-m3.1-flash`; see "Production model" under "Recorded result").
+   The model is chosen by configuration; this command measures the paid Anthropic model instead:
 
    ```bash
    cd assistant && python -m assistant.spike --provider anthropic --model claude-sonnet-5-5 --out /tmp/spike-results
@@ -230,6 +232,27 @@ task state, and `ui` and `pending_action` are filled in by the server, never by 
 
 ## Recorded result
 
+**Production model (plan D56, decided 2026-12-17).** The owner chose NVIDIA-hosted MiniMax as the
+production model: `minimaxai/minimax-m3.1-flash` through `--provider nvidia` (the default in
+`assistant/assistant/nvidia.py`), for the orchestrator, the specialists and the urgent classifier.
+This closes the model choice that #42 left open. The `Model` seam (`assistant/assistant/model.py`)
+stays provider-agnostic: the provider and model are configuration (`--provider`, `--model`,
+`ASSISTANT_MODEL`), so a later switch needs no code change. What this does not change:
+
+- The figures below are still not a launch result. The 2026-12-15 NVIDIA run measured this model,
+  but on NVIDIA's free endpoint with synthetic cases only, and it is labelled PROVISIONAL. NFR-02
+  latency was missed on it (p50 26.12 s, p95 64.41 s). NFR-04 is not settled; the owner records
+  that decision.
+- D55 still binds: the free endpoint never receives real patient text, and the production model
+  receives none until the provider's terms and data handling are confirmed and the owner approves
+  any charge. That item is open. No spend without the owner's explicit approval.
+- Launch readiness (issue #56) still needs the live launch gates validated, the clinician-reviewed
+  urgent set (#24) passing 99% recall, the safety, permission, injection, routing and core-flow
+  requirements met, and the clinic team's accessibility review; see `docs/launch-gates.md`.
+
+The entries below are kept as recorded; where they say the production model is not chosen or that
+#42 stays open, D56 has since closed that choice.
+
 **Status: PROVISIONAL (Groq free tier, `openai/gpt-oss-120b`, not the production model). Two runs:
 the original run (2026-12-03) completed 4 of 8 paired turns, and the re-run (2026-12-04, scenarios 0
 and 1 only, from the merged connection-retry fix) brings the total to 6 of 8 completed. NFR-04 is NOT settled.** Re-run on the production model is still needed. The FAQ and Cancellation slices (#44, #46) were meant to wait for
@@ -307,7 +330,7 @@ no daily budget (HTTP 402, spent credits, stops the run cleanly). Synthetic case
   credit stop was hit.
 - **Decision.** Folding FAQ and Cancellation is **PROVISIONAL GO** by the plan 8.8 rule (a missed
   NFR-02 threshold means fold), but the miss is driven by this model's per-call latency, so the
-  go is weak and not final. NFR-04 is not settled. Re-run on the production model (command above).
+  go is weak and not final. NFR-04 is not settled. Re-run on the production model (see "Production model" at the top of this section).
 
 Where each number comes from:
 
@@ -387,8 +410,11 @@ Schedule re-estimate (NFR-04): none is made from a provisional result. The fold 
 no backend or UI change (plan 4.6); it removes the FAQ and Cancellation agents and their slices
 and puts their flows in the orchestrator.
 
-To make this final, re-run on the production model with `ANTHROPIC_API_KEY` set in your own
-terminal, and replace this section with its output:
+To make this final, re-run the spike on the production model (D56, NVIDIA-hosted
+`minimaxai/minimax-m3.1-flash`, `--provider nvidia` as above) on the endpoint production will use,
+once the open D55 item is cleared and any charge is approved, and replace this section with its
+output. The spike code still labels every NVIDIA run PROVISIONAL. To measure the paid Anthropic
+model instead (by configuration), set `ANTHROPIC_API_KEY` in your own terminal and run:
 
 ```bash
 cd assistant && python -m assistant.spike --provider anthropic --model claude-sonnet-5-5 --out /tmp/spike-results
