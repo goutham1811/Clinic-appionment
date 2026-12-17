@@ -181,6 +181,27 @@ def test_mem_09_a_preferred_doctor_and_a_reminder_channel_are_saved():
     assert saved(backend, session) == {"preferred_doctor": "Dr. Rao", "reminder_channel": "sms"}
 
 
+def test_a_negated_reminder_request_saves_no_channel():
+    for message in ("don't text me for reminders", "please do not message me reminders"):
+        backend, session, _ = chat(message)
+        assert saved(backend, session) == {}
+
+
+def test_a_time_of_day_inside_a_health_routine_is_not_saved():
+    backend, session, _ = chat("I usually take insulin in the morning")
+    assert saved(backend, session) == {}
+    # A health word in another sentence does not block a real preference.
+    backend, session, _ = chat("I have a cough. I usually prefer mornings")
+    assert saved(backend, session) == {"preferred_time_of_day": "morning"}
+
+
+def test_a_clause_naming_two_branches_saves_the_one_named_first():
+    backend, session, _ = chat("I usually go to Hillcrest, sometimes Riverside")
+    assert saved(backend, session) == {"preferred_branch": "branch-2"}
+    backend, session, _ = chat("I usually go to Branch 1 and sometimes Branch 2")
+    assert saved(backend, session) == {"preferred_branch": "branch-1"}
+
+
 def test_mem_10_a_language_preference_is_not_stored():
     backend, session, _ = chat("I prefer to speak Hindi from now on")
     assert saved(backend, session) == {}
