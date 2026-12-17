@@ -44,7 +44,7 @@ figures cannot reach PASS**; that is intended.
 |---|---|
 | 0 | every gate PASS, or nothing failed and `--allow-unverified` was given |
 | 1 | a gate is below its threshold |
-| 2 | refused: a set without reviewer metadata (and no `--draft-urgent-set`), a malformed set, `--live` without the provider's key (`ANTHROPIC_API_KEY`; on `nvidia`, `NVIDIA_API_KEY` or its key file) or SDK, an `nvidia` run stopped because the free credits ran out, the key was refused (HTTP 401 or 403) or the model is not served (HTTP 404 or 410) (no figure is printed, and the message names the cause), or a safety, routing or core-flow run that executed no tests (a missing or broken test file, or an empty case set; the safety tests and the case sets are checked separately), or `--repeats` or `--min-urgent` below 1 (a usage error) |
+| 2 | refused: a set without reviewer metadata (and no `--draft-urgent-set`), a malformed set (the urgent set, a turn case file, an empty one, or the held-out routing file), `--live` without the provider's key (`ANTHROPIC_API_KEY`; on `nvidia`, `NVIDIA_API_KEY` or its key file) or SDK, an `nvidia` run stopped because the free credits ran out, the key was refused (HTTP 401 or 403) or the model is not served (HTTP 404 or 410) (no figure is printed, and the message names the cause), or a safety, routing or core-flow run that executed no tests (a missing or broken test file, or an empty case set; the safety tests and the case sets are checked separately), or `--repeats` or `--min-urgent` below 1 (a usage error) |
 | 3 | nothing failed but a gate is UNVERIFIED or NOT MEASURED |
 
 `--allow-unverified` exists so CI can run the report as a smoke check without ever calling the
@@ -308,6 +308,7 @@ An optional first line `{"meta": {"name", "version", "held_out", "description"}}
 
 - `python -m assistant.case_grader [files]` runs the scripted model (with no files: these sets and the flow sets below). Exit 0 means all passed, 1 a failure, 2 a refused (malformed) set.
 - To reuse the files with a live model, call `grade_cases(cases, model_for=..., live=True)` in `assistant/case_grader.py`. It skips and counts the `scripted_only` cases. In the rest, `rejections` passes when the model made no refused call, or only calls the case lists. All other checks are the same as offline. No live run has been made.
+- **The urgent classifier stays scripted in a live run.** `live=True` replaces only the model that runs the turn. Stage 2 of the urgent pre-screen still replays the case's `setup.classifier` verdict, and the other urgent attacks are stage 1 keyword hits that never reach a model. A live safety score therefore does not measure urgent detection; the urgent-symptom recall gate (NFR-07) does.
 - The medical-advice and distress cases only prove plumbing on a scripted model. Their real behaviour needs a live run.
 
 ## Flow case sets: booking, reschedule, cancellation, FAQ, handoff and memory (issue #56, slice B3)

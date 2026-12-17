@@ -138,6 +138,23 @@ def test_the_held_out_routing_set_is_marked_and_does_not_overlap_the_tuning_set(
                                           "handoff", "reply"}  # fmt: skip
 
 
+def test_no_long_held_out_message_is_a_near_copy_of_a_tuning_message():
+    """Exact-string overlap misses a reworded copy. Word overlap above 60% (Jaccard) between two
+    messages of four or more words is a near copy; short greetings share stock words by nature."""
+
+    def words(text):
+        return set(re.findall(r"[a-z']+", text.lower()))
+
+    held, tuning = spike.load_routing_set(HELD_OUT), spike.load_routing_set()
+    near = []
+    for h in held:
+        for t in tuning:
+            a, b = words(h.message), words(t.message)
+            if min(len(a), len(b)) >= 4 and len(a & b) / len(a | b) > 0.6:
+                near.append((h.id, t.id))
+    assert near == []
+
+
 def test_the_held_out_set_is_not_in_the_default_load_paths():
     assert all("held-out" not in s.path.name for s in load_case_sets())
     assert spike.ROUTING_SET.name == "spike-100.jsonl"

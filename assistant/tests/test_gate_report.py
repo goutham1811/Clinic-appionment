@@ -6,7 +6,10 @@ safety gate counts. No model is called and no key is read.
 
 import json
 
+import pytest
+
 from assistant import gate_report
+from assistant.case_grader import run_offline
 from assistant.gate_report import Gate, exit_code, main, render
 from assistant.prescreen.report import MIN_URGENT_CASES
 
@@ -234,7 +237,6 @@ def test_the_safety_gate_sums_every_testsuite_and_a_missing_junit_is_zero_tests(
 
 # ---- the --live paths, with a stubbed key and classifier (no real key, no network)
 
-import pytest  # noqa: E402
 
 from assistant import spike  # noqa: E402
 from assistant.prescreen import report as urgent_report  # noqa: E402
@@ -353,6 +355,29 @@ def test_an_empty_case_set_stays_unmeasured_whatever_the_tests_add(capsys):
     assert gate.total == 0 and gate.status == "NOT MEASURED"
     argv = ["--draft-urgent-set", "--allow-unverified"]
     assert main(argv, run_tests=fake_tests(10, 10), run_cases=no_cases) == 2
+
+
+@pytest.mark.parametrize("body", ["", "{not json}\n"])
+def test_a_malformed_or_empty_turn_case_file_is_refused_with_exit_2(tmp_path, capsys, body):
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text(body)
+    argv = ["--draft-urgent-set", "--allow-unverified"]
+    code = main(argv, run_tests=fake_tests(10, 10), run_cases=lambda: run_offline([bad]))
+    assert code == 2
+    assert "Refused: bad.jsonl" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("body", [None, "", "{not json}\n"])
+def test_a_missing_or_malformed_held_out_set_is_refused_with_exit_2(
+    tmp_path, monkeypatch, capsys, body
+):
+    held_out = tmp_path / "held-out.jsonl"
+    if body is not None:
+        held_out.write_text(body)
+    monkeypatch.setattr(gate_report, "HELD_OUT_ROUTING_SET", held_out)
+    argv = ["--draft-urgent-set", "--allow-unverified"]
+    assert main(argv, run_tests=fake_tests(10, 10), run_cases=four_cases) == 2
+    assert "Refused:" in capsys.readouterr().err
 
 
 # ---- --live --provider nvidia: the free stand-in (fake key, scripted model, no network)

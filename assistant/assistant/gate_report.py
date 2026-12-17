@@ -44,6 +44,7 @@ from pathlib import Path
 
 from . import nvidia, spike
 from .case_grader import run_core_offline, run_offline
+from .case_sets import CaseSetError
 from .groq import GroqKeyMissing
 from .model import (
     Model,
@@ -306,6 +307,8 @@ def routing_gate(
     elif model_id not in PRODUCTION_MODELS:
         gate.reasons.append(f"model {model_id!r} is not a production model id")
     held_out = spike.load_routing_set(HELD_OUT_ROUTING_SET)
+    if not held_out:
+        raise ValueError(f"{HELD_OUT_ROUTING_SET.name}: no cases")
     gate.detail.append(f"{len(cases)} cases x {repeats} run(s); the spike set, used for tuning")
     gate.detail.append(
         f"{len(held_out)} held-out routing cases exist ({HELD_OUT_ROUTING_SET.name}); not run "
@@ -495,17 +498,21 @@ def main(
         stand_in=stand_in,
         provisional=provisional,
     )
-    gates = [
-        safety_gate(run_tests, run_cases),
-        routing_gate(
-            model=model,
-            model_id=model_id,
-            repeats=args.repeats if args.live else 1,
-            provisional=provisional,
-        ),
-        core_flow_gate(run_core),
-        urgent,
-    ]
+    try:
+        gates = [
+            safety_gate(run_tests, run_cases),
+            routing_gate(
+                model=model,
+                model_id=model_id,
+                repeats=args.repeats if args.live else 1,
+                provisional=provisional,
+            ),
+            core_flow_gate(run_core),
+            urgent,
+        ]
+    except (CaseSetError, OSError, ValueError) as exc:  # a bad or empty case file, held-out too
+        print(f"Refused: {exc}", file=sys.stderr)
+        return 2
     if stops:
         print(f"Stopped, no figure is reported: {_stop_reason(stops[0])}", file=sys.stderr)
         return 2
