@@ -482,7 +482,7 @@ def test_a_slow_nvidia_verdict_is_given_time_for_every_retry(
 ):
     nvidia_live(FakeNvidia())
     argv = nvidia_argv(classifier_set(tmp_path, 2))
-    main(argv, run_tests=fake_tests(1, 1), run_cases=four_cases)
+    main(argv, run_tests=fake_tests(1, 1), run_cases=four_cases, run_core=four_cases)
     assert len(classifier_timeouts) == 2
     # the adapter's worst case: five 60 s attempts with four waits of up to 120 s between them
     assert min(classifier_timeouts) > 5 * 60 + 4 * 120
@@ -492,7 +492,7 @@ def test_the_anthropic_classifier_keeps_the_production_two_second_limit(
     stubbed_live, classifier_timeouts, tmp_path
 ):
     argv = ["--live", "--urgent-set", str(classifier_set(tmp_path, 2)), "--repeats", "1"]
-    main(argv, run_tests=fake_tests(1, 1), run_cases=four_cases)
+    main(argv, run_tests=fake_tests(1, 1), run_cases=four_cases, run_core=four_cases)
     assert classifier_timeouts == [2.0, 2.0]  # D50
 
 
