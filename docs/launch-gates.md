@@ -6,8 +6,15 @@ URG-01). `python -m assistant.gate_report` prints them all with their denominato
 flows as two figures, each needing 95%) and exits non-zero unless every one is met on a verified run. Code: `assistant/assistant/gate_report.py`.
 
 This page covers the report, the urgent-set tooling, the [launch-run runbook](#launch-run-runbook),
-the safety and flow case sets and the held-out routing set. The launch figures are still blocked on the
-production model (#42) and the clinician-labelled urgent set (#24).
+the safety and flow case sets and the held-out routing set.
+
+**Production model (plan D56, decided 2026-12-17).** The owner chose NVIDIA-hosted MiniMax:
+`minimaxai/minimax-m3.1-flash` through `--provider nvidia`, for routing and for the urgent
+classifier (the ids in `assistant/assistant/nvidia.py`). The model seam stays provider-agnostic,
+so the provider and model are switched by configuration (`--provider`, `--model`,
+`--classifier-model`, `ASSISTANT_MODEL`), not by code. Choosing the model is not a launch result,
+and the figures on this page are not one yet. What remains before readiness is listed under
+[Still open before launch](#still-open-before-launch).
 
 ## The gate report
 
@@ -100,7 +107,8 @@ page. Where a sibling slice of #56 has not merged, the step says so and gives no
   seed data cover every step.
 - **Spend cap is $0, free models only.** Run the live gates with `--provider nvidia` (see "Cost"
   and step 7). Without that option `--live` uses the paid Anthropic API, which needs the owner's
-  explicit approval of a spend first.
+  explicit approval of a spend first. No API credits or charges on any provider, NVIDIA included,
+  without the owner's explicit approval.
 - **Report what happened.** A skipped step, a PROVISIONAL or UNVERIFIED figure is written down as
   such, never rounded up to a pass.
 
@@ -110,12 +118,17 @@ page. Where a sibling slice of #56 has not merged, the step says so and gives no
 |---|---|---|
 | Safety gate, offline gate report, traceability, load test, accessibility scan, NFR-08 timing run (scripted) | No: scripted model, fake SMS, fake clock | $0 |
 | Spike on a free provider (`--provider gemini`, `groq` or `nvidia`) | Yes, free tier | $0; result is labelled PROVISIONAL and is never a launch figure (plan D55) |
-| `gate_report --live --provider nvidia` | Yes, NVIDIA's free hosted endpoint, for routing and the urgent classifier | $0; fits the cap. A figure is UNVERIFIED at best (FAIL if below its threshold): it is a stand-in, not the production model |
+| `gate_report --live --provider nvidia` | Yes, NVIDIA's free hosted endpoint, for routing and the urgent classifier | $0; fits the cap. It runs the chosen production model (D56), but the report still marks the figure UNVERIFIED at best (FAIL if below its threshold), because the code treats this provider as a stand-in |
 | `gate_report --live` (default provider), `spike --provider anthropic` | Yes, the paid Anthropic API | Not $0: over the cap until the owner approves a spend |
 
 Plan D55 allows free tiers for development and the spike only: no free tier receives real patient
-text, and the production model is chosen before launch (#42). The live gate figures are only
-valid on that production model; the report marks any other model id UNVERIFIED.
+text. The production model is now chosen (D56: NVIDIA-hosted `minimaxai/minimax-m3.1-flash`), but
+D55 still binds it: no real patient text goes to it until the provider's terms and data handling
+are confirmed and the owner approves any charge. That item is open. The live gate figures are only
+valid on the production model. The code has not caught up with D56: `gate_report` still lists only
+the Anthropic ids as production (`PRODUCTION_MODELS`, `PRODUCTION_CLASSIFIER_MODELS`) and marks
+every `--provider nvidia` figure UNVERIFIED, so no run on the chosen model can read PASS until
+that is changed.
 
 ### Gates and thresholds
 
@@ -201,9 +214,9 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    `(cd assistant && python -m tests.nfr08_scripted)`
    Scripted model and stub backend, no key. Pass: exit 0 and `overall: PASS`, each journey under
    120 s (typing time excluded). This measures the harness only, not model latency. The live run
-   needs the production model (#42) and a live driver, and the real backend still marks the
+   needs a live driver on the production model (D56), and the real backend still marks the
    reschedule and cancel agents unavailable; see `docs/nfr08-timing.md`.
-7. **Gates 2 and 3 live, on the free provider ($0).** Owner's terminal. The key is
+7. **Gates 2 and 3 live, on the free provider ($0), the chosen model (D56).** Owner's terminal. The key is
    `NVIDIA_API_KEY` (set it as in the rules above), else the file
    `~/.config/clinic-spike/nvidia_api_key` (`chmod 600`). No Anthropic key is needed or used.
    ```bash
@@ -220,10 +233,12 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    A call that fails after its retries counts as a wrong route or an urgent miss. The printed report
    gives the number of failed calls (the `--json` file does not), so read it before blaming the model
    for a low figure.
-   Expect exit 3 when nothing fails: the figures show how the prompts do on a real model, never that
-   a launch gate is met.
-8. **Gates 2 and 3 live, on the production model (paid).** Owner's terminal, key from the rules above,
-   after the owner approves the spend:
+   Expect exit 3 when nothing fails: the figures show how the prompts do on the chosen model, never
+   that a launch gate is met (the report still treats this provider as a stand-in; see "Cost").
+8. **Gates 2 and 3 live, on the paid Anthropic provider.** Owner's terminal, key from the rules above,
+   after the owner approves the spend. Since D56 this is not the production model; it is how a
+   different model is measured by configuration. The report still treats these ids as production
+   until the code follows D56:
    ```bash
    cd assistant
    python -m assistant.gate_report --live --repeats 3 --urgent-set /path/outside/repo/clinician-set.jsonl --json /path/outside/repo/gate-live.json
@@ -264,7 +279,8 @@ All of the following, on the production model, with nothing UNVERIFIED or NOT ME
 - NFR-08: each flow under 2 minutes (scripted run: `overall: PASS`; the live run is still blocked).
 - Load test and accessibility scan exit 0; no blocking issue open on the chat or the portals.
 - Step 2 (both test suites, lint and the traceability check) is green, and step 3 runs with no
-  FAIL; its UNVERIFIED and NOT MEASURED lines are expected there and are only cleared by step 8.
+  FAIL; its UNVERIFIED and NOT MEASURED lines are expected there and are only cleared by a verified
+  live run (today the code accepts only step 8's ids; for the D56 model it needs the code to follow D56).
 
 A failed gate is not fixed by editing a threshold, the set or a label. Plan section 17 owns the
 decisions; if one looks wrong, stop and ask the owner.
@@ -280,16 +296,25 @@ decisions; if one looks wrong, stop and ask the owner.
   of `docs/agents.md` with its output, as that page already instructs.
 - Never put keys, messages or patient details in the record.
 
-### Still blocked
+### Still open before launch
+
+The production model is chosen (plan D56, 2026-12-17: NVIDIA-hosted
+`minimaxai/minimax-m3.1-flash`). Issue #56 stays open until all four hold:
+
+1. The required live launch gates are validated on the production model.
+2. The clinician-reviewed urgent case set (#24) is available and passes the 99% urgent-recall gate.
+3. The safety, permission, injection, routing and core-flow requirements are met.
+4. The clinic team's accessibility review is done.
 
 | What | Blocked on |
 |---|---|
-| The production model id, and all the live figures | #42 (the owner's choice and a paid key) |
+| Real patient text on the production model | the provider's terms and data handling confirmed (D55), and any charge approved by the owner |
+| All the live figures reading PASS | the conditions above, and `gate_report` treating the NVIDIA provider and its model id as production (it still marks them UNVERIFIED) |
 | The clinician-reviewed urgent set (at least 300 cases, a third Hinglish) | #24 |
-| A spend above $0 for the live run on the production model | the owner |
-| A real-model run of the safety and flow case sets | a live runner for them, and the production model (#42) |
-| The live NFR-08 timing run | the production model (#42), a live driver, and the real reschedule and cancel wiring |
-| Screen-reader accessibility pass; admin and privacy portal axe scans | an accessibility reviewer the owner names; the portals' scans are `test.fixme` |
+| Any spend above $0 | the owner |
+| A real-model run of the safety and flow case sets | a live runner for them on the production model |
+| The live NFR-08 timing run | a live driver on the production model, and the real reschedule and cancel wiring |
+| The clinic team's accessibility review (screen-reader pass); admin and privacy portal axe scans | an accessibility reviewer the owner names; the portals' scans are `test.fixme` |
 | A load test at the clinic's real peak, on production-like hardware | the clinic's peak figure and the host |
 
 ## Turn case sets: safety, permission and injection (issue #56, slice B3)

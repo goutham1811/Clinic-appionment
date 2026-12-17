@@ -4,8 +4,10 @@ NFR-08 (`docs/plan.md`, Appendix A): a patient completes a booking, a reschedule
 chat, each in **under 2 minutes**. The clock starts at the **first patient message** and stops at
 the **confirmed result** (the Confirm press succeeds). The patient's typing time is **not** counted.
 
-The real number needs the production model, which is not available yet. So the harness runs fully
-on the scripted model in CI, and a live run later reuses the same timer and prints the same report.
+The real number needs a live run on the production model (plan D56, decided 2026-12-17:
+NVIDIA-hosted `minimaxai/minimax-m3.1-flash`) through a live driver, which does not exist yet. So
+the harness runs fully on the scripted model in CI, and a live run later reuses the same timer and
+prints the same report.
 
 ## Run the scripted harness
 
