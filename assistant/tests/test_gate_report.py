@@ -380,7 +380,8 @@ def test_a_missing_or_malformed_held_out_set_is_refused_with_exit_2(
     assert "Refused:" in capsys.readouterr().err
 
 
-# ---- --live --provider nvidia: the free stand-in (fake key, scripted model, no network)
+# ---- --live --provider nvidia: the D56 production model on the free endpoint (fake key,
+# scripted model, no network)
 
 from assistant import nvidia  # noqa: E402
 from assistant.groq import QuotaStop  # noqa: E402
@@ -461,22 +462,79 @@ def test_live_on_nvidia_runs_both_model_gates_without_an_anthropic_key(
     captured = capsys.readouterr()
     assert built == [("nvidia", nvidia.DEFAULT_NVIDIA_MODEL, FAKE_NVIDIA_KEY)]
     assert model.roles.count("prescreen") == MIN_URGENT_CASES
-    assert "got 100.0% (299/299): UNVERIFIED" in captured.out  # a stand-in never reads PASS
-    assert "got 100.0% (100/100): UNVERIFIED" in captured.out
-    assert captured.out.count(spike.NVIDIA_PROVISIONAL_BASIS) == 2
     assert FAKE_NVIDIA_KEY not in captured.out + captured.err
     assert code == 3
 
 
-def test_nvidia_stays_unverified_even_when_given_production_model_ids(
-    nvidia_live, tmp_path, capsys
+def test_nvidia_default_ids_are_the_production_ids_of_plan_d56(nvidia_live, tmp_path, capsys):
+    nvidia_live(FakeNvidia())
+    argv = nvidia_argv(classifier_set(tmp_path))
+    code = main(argv, run_tests=fake_tests(1, 1))
+    out = capsys.readouterr().out
+    assert "Routing [NFR-06]: need 95%, got 100.0% (100/100): PASS" in out
+    assert "production model id" not in out and "not the production one" not in out
+    assert spike.NVIDIA_PROVISIONAL_BASIS not in out  # no longer called a stand-in
+    # what stays true still holds the figures back: the classifier ran without D50's limits,
+    # and the safety sets and core flows have no real-model run
+    assert "got 100.0% (299/299): UNVERIFIED" in out
+    assert gate_report.NO_PRODUCTION_PRESCREEN in out
+    assert out.count("no real-model run of them has been made") == 2
+    assert "NOT A LAUNCH RESULT" in out and "every gate met" not in out
+    assert code == 3
+    assert main(argv + ["--allow-unverified"], run_tests=fake_tests(1, 1)) == 0
+    assert "NOT A LAUNCH RESULT" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "names, flagged",
+    [
+        (
+            ["--model", "org/other"],
+            [
+                "'org/other' is not a production model id on nvidia",
+                "'org/other' is not the production one on nvidia",  # the classifier follows it
+            ],
+        ),
+        (
+            ["--model", spike.DEFAULT_MODEL, "--classifier-model", "claude-haiku-5-5"],
+            [
+                f"{spike.DEFAULT_MODEL!r} is not a production model id on nvidia",
+                "'claude-haiku-5-5' is not the production one on nvidia",
+            ],
+        ),
+    ],
+)
+def test_on_nvidia_a_model_id_other_than_its_default_is_still_flagged(
+    nvidia_live, tmp_path, capsys, names, flagged
 ):
     nvidia_live(FakeNvidia())
-    names = ["--model", spike.DEFAULT_MODEL, "--classifier-model", "claude-haiku-5-5"]
-    main(nvidia_argv(classifier_set(tmp_path), *names), run_tests=fake_tests(1, 1))
+    code = main(nvidia_argv(classifier_set(tmp_path), *names), run_tests=fake_tests(1, 1))
     out = capsys.readouterr().out
-    assert "got 100.0% (299/299): UNVERIFIED" in out
-    assert out.count(spike.NVIDIA_PROVISIONAL_BASIS) == 2
+    for why in flagged:
+        assert why in out
+    assert ": PASS" not in out
+    assert code == 3
+
+
+def test_on_nvidia_a_draft_or_small_urgent_set_stays_unverified(nvidia_live, tmp_path, capsys):
+    nvidia_live(FakeNvidia())
+    argv = ["--live", "--provider", "nvidia", "--draft-urgent-set", "--repeats", "1"]
+    code = main(argv, run_tests=fake_tests(1, 1))
+    out = capsys.readouterr().out
+    urgent = [line for line in out.splitlines() if line.startswith("Urgent-symptom recall")]
+    assert urgent[0].endswith(": UNVERIFIED")  # the fake catches every case: 100% of a draft
+    assert "urgent set is a draft" in out and "too few" in out.lower()
+    assert "NOT A LAUNCH RESULT" in out
+    assert code == 3
+
+
+def test_the_anthropic_path_keeps_its_own_production_ids_only():
+    oracle = gate_report._OracleRouter(gate_report.spike.load_routing_set())
+    on_anthropic = gate_report.routing_gate(model=oracle, model_id=nvidia.DEFAULT_NVIDIA_MODEL)
+    assert on_anthropic.status == "UNVERIFIED"
+    assert any("not a production model id on anthropic" in why for why in on_anthropic.reasons)
+    default = gate_report.routing_gate(model=oracle, model_id=spike.DEFAULT_MODEL)
+    assert default.status == "PASS" and default.reasons == []
 
 
 def test_a_separate_nvidia_classifier_model_is_built_on_nvidia_too(nvidia_live, tmp_path):
