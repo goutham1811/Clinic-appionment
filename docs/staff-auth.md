@@ -19,7 +19,13 @@ is locked.
   `MFA_ENCRYPTION_KEY` before it is stored. Hosted environments refuse to start without that key.
   Losing the key means every staff member must enrol their authenticator again.
 - A session ends after 30 idle minutes. There is no remembered device.
-- Every attempt, successful or not, is written to `audit_log` (`staff.login`). Entries hold the
+- `POST /staff/auth/logout` ends the caller's own session on the server at once, so its token stops
+  working. Other sessions of the same account stay open. It is written to `audit_log`
+  (`staff.logout`) with the account id and no token. The portal's "Sign out" button calls it and
+  signs the browser out at once. If the call fails, the sign-in form says the sign-out could not be
+  confirmed, because the session may still be open on the server. A `401` shows no notice: the
+  session had already ended.
+- Every login attempt, successful or not, is written to `audit_log` (`staff.login`). Entries hold the
   account id, the result, a coarse reason and a keyed hash of the client IP. They never hold
   passwords, codes or email addresses.
 

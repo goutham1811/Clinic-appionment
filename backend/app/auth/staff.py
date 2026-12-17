@@ -28,7 +28,12 @@ from app.auth.crypto import keyed_hash
 from app.auth.passwords import SCRYPT_N, hash_password, verify_password
 from app.auth.secret_box import SecretBox
 from app.auth.sessions import utc_iso
-from app.auth.staff_sessions import IDLE_TIMEOUT, StaffSession, create_staff_session
+from app.auth.staff_sessions import (
+    IDLE_TIMEOUT,
+    StaffSession,
+    create_staff_session,
+    delete_staff_session,
+)
 from app.auth.totp import new_secret, provisioning_uri, verify_code
 from app.config import Settings
 from app.metrics import Metrics
@@ -275,6 +280,19 @@ class StaffAuthService:
                 self._email_admins(alert_to, user.id, user.role)
             raise InvalidLogin
         return login
+
+    def logout(self, session: StaffSession, now: datetime) -> None:
+        """End the caller's own session, audited. Their other sessions stay open."""
+        with self._engine.begin() as conn:
+            if delete_staff_session(conn, session.session_id):
+                write_audit(
+                    conn,
+                    actor=f"user:{session.user_id}",
+                    action="staff.logout",
+                    entity="user",
+                    entity_id=session.user_id,
+                    at=now,
+                )
 
     def _check_code(self, user, totp_code: str, now: datetime) -> int | None:
         if not user.mfa_secret:

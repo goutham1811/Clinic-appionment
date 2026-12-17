@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.auth.crypto import hash_token
 from app.auth.secret_box import SecretBox
-from app.auth.staff import RoleNotAllowed, create_staff_user
+from app.auth.staff import STAFF_ROLES, RoleNotAllowed, create_staff_user
 from app.auth.totp import code_at
 from tests.auth_helpers import login as patient_login
 from tests.staff_helpers import (
@@ -148,6 +148,58 @@ def test_session_tokens_are_stored_hashed(client, db, settings, clock):
     with db.connect() as conn:
         stored = conn.execute(text("SELECT token_hash FROM staff_sessions")).scalar_one()
     assert stored == hash_token(session["session_token"])
+
+
+def test_logout_ends_the_session_on_the_server(client, db, settings, clock):
+    session = login(client, clock, make_staff(db, settings))
+    assert client.post("/staff/auth/logout", headers=bearer(session)).status_code == 204
+    assert session_count(db) == 0
+    assert client.get("/staff/auth/session", headers=bearer(session)).status_code == 401
+    assert client.post("/staff/auth/logout", headers=bearer(session)).status_code == 401
+
+
+@pytest.mark.parametrize("role", STAFF_ROLES)
+def test_every_staff_role_can_log_out(client, db, settings, clock, role):
+    session = login(client, clock, make_staff(db, settings, role=role))
+    assert client.post("/staff/auth/logout", headers=bearer(session)).status_code == 204
+    assert session_count(db) == 0
+
+
+def test_logout_leaves_other_sessions_open(client, db, settings, clock):
+    user = make_staff(db, settings)
+    first = login(client, clock, user)
+    clock.advance(seconds=30)  # a code works once
+    second = login(client, clock, user)
+    colleague = login(client, clock, make_staff(db, settings))
+
+    assert client.post("/staff/auth/logout", headers=bearer(first)).status_code == 204
+    assert client.get("/staff/auth/session", headers=bearer(first)).status_code == 401
+    assert client.get("/staff/auth/session", headers=bearer(second)).status_code == 200
+    assert client.get("/staff/auth/session", headers=bearer(colleague)).status_code == 200
+
+
+def test_logout_without_a_staff_session_is_refused(client, db, settings, clock, sms):
+    login(client, clock, make_staff(db, settings))
+    patient_session = patient_login(client, sms)
+    assert client.post("/staff/auth/logout").status_code == 401
+    unknown = {"Authorization": "Bearer not-a-real-token"}
+    assert client.post("/staff/auth/logout", headers=unknown).status_code == 401
+    assert client.post("/staff/auth/logout", headers=bearer(patient_session)).status_code == 401
+    assert session_count(db) == 1
+    assert audit_rows(db, "staff.logout") == []
+
+
+def test_logout_is_audited_without_the_token(client, db, settings, clock):
+    user = make_staff(db, settings)
+    session = login(client, clock, user)
+    client.post("/staff/auth/logout", headers=bearer(session))
+
+    [row] = audit_rows(db, "staff.logout")
+    assert row.actor == f"user:{user.id}" and row.at == clock.now()
+    assert row.entity == "user" and row.entity_id == str(user.id)
+    dump = str([tuple(map(str, r)) for r in audit_rows(db)])
+    assert session["session_token"] not in dump
+    assert hash_token(session["session_token"]) not in dump
 
 
 def test_auth14_every_login_attempt_is_audited(client, db, settings, clock):
