@@ -75,7 +75,9 @@ def extract_preferences(message: str, branches: list[dict[str, str]]) -> dict[st
     found: dict[str, str] = {}
     for match in _TIME.finditer(message):
         before = message[max(0, match.start() - 20) : match.start()]
-        if not _NEGATED.search(match.group(1)) and not _NEGATED.search(before):
+        if _NEGATED.search(match.group(1)) or _NEGATED.search(before):
+            continue
+        if not _HEALTH.search(_sentence_around(message, match)):  # a routine, not a preference
             found["preferred_time_of_day"] = match.group(2).lower()
     clause = _BRANCH_CLAUSE.search(message)
     if clause and not _NEGATED.search(clause.group()):
@@ -85,18 +87,33 @@ def extract_preferences(message: str, branches: list[dict[str, str]]) -> dict[st
     doctor = _DOCTOR_STATED.search(message)
     if doctor:
         found["preferred_doctor"] = doctor.group(1)
-    if _REMINDER.search(message):
-        found["reminder_channel"] = "sms"
+    reminder = _REMINDER.search(message)
+    if reminder:
+        before = message[max(0, reminder.start() - 20) : reminder.start()]
+        if not _NEGATED.search(before) and not _NEGATED.search(reminder.group()):
+            found["reminder_channel"] = "sms"
     return found
 
 
+def _sentence_around(message: str, match: re.Match[str]) -> str:
+    start = max(message.rfind(c, 0, match.start()) for c in ".!?") + 1
+    ends = [i for i in (message.find(c, match.end()) for c in ".!?") if i >= 0]
+    return message[start : min(ends) if ends else len(message)]
+
+
 def _resolve_branch(clause: str, branches: list[dict[str, str]]) -> str | None:
+    """The branch named first in the clause: the one the patient puts first is the one they
+    prefer ("I usually go to Hillcrest, sometimes Riverside")."""
     number = re.search(r"branch\s*(\d+)", clause)
+    best: tuple[int, str] | None = None
     for branch in branches:
-        first_word = branch["name"].split()[0].lower()
-        if first_word in clause or (number and branch["branch_id"] == f"branch-{number.group(1)}"):
-            return branch["branch_id"]
-    return None
+        spots = [clause.find(branch["name"].split()[0].lower())]
+        if number and branch["branch_id"] == f"branch-{number.group(1)}":
+            spots.append(number.start())
+        spots = [i for i in spots if i >= 0]
+        if spots and (best is None or min(spots) < best[0]):
+            best = (min(spots), branch["branch_id"])
+    return best[1] if best else None
 
 
 def remember(backend: Any, session: Any, message: str, *, enabled: bool = True) -> list[str]:
