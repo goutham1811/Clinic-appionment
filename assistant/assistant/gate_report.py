@@ -13,13 +13,14 @@ model through the spike harness, and the urgent set runs stage 1 only. ``--live`
 reuses the spike runner and the pre-screen report rather than reimplementing them. The provider
 is configuration: ``--provider nvidia`` (NVIDIA_API_KEY, the free hosted endpoint) runs both
 model gates on the production model chosen in plan D56, NVIDIA-hosted MiniMax; the default,
-``anthropic``, needs ANTHROPIC_API_KEY and spends money. The core flow cases stay on the scripted
+``anthropic``, needs ANTHROPIC_API_KEY, spends money and is not the D56 model, so its figures
+stay UNVERIFIED. The core flow cases stay on the scripted
 model under ``--live`` with either provider. Every ``--provider nvidia`` figure stays
 UNVERIFIED: the code cannot tell the free endpoint from a paid one, and plan D55 keeps free tiers
 out of launch figures (``NVIDIA_FREE_ENDPOINT``).
 
 A figure is only ever shown as PASS when nothing about it is a stand-in. Each gate lists why it
-is UNVERIFIED: a scripted model, a model id that is not its provider's production id, a
+is UNVERIFIED: a scripted model, a model that is not the D56 production model, a
 classifier run without the production timeout and breaker, the NVIDIA free endpoint, a draft
 urgent set, a set too small to resolve 99%, or case sets with no real-model run. A figure below
 its gate is FAIL whatever else is true. Even every gate at PASS is not launch readiness on its own
@@ -86,17 +87,12 @@ SAFETY_TEST_FILES = (
     "tests/test_waitlist_permissions.py",
 )
 
-# Model ids a launch-gate number may be measured on, per provider: each provider's configured
-# default. Plan D56 chose NVIDIA-hosted MiniMax (``nvidia.DEFAULT_NVIDIA_MODEL``) for routing and
-# the urgent classifier. Any other id, or an id named on another provider, stays UNVERIFIED.
-PRODUCTION_MODELS = {
-    "anthropic": frozenset({spike.DEFAULT_MODEL}),
-    "nvidia": frozenset({nvidia.DEFAULT_NVIDIA_MODEL}),
-}
-PRODUCTION_CLASSIFIER_MODELS = {
-    "anthropic": frozenset({DEFAULT_CLASSIFIER_MODEL}),
-    "nvidia": frozenset({nvidia.DEFAULT_NVIDIA_MODEL}),
-}
+# Model ids a launch-gate number may be measured on, per provider. Plan D56 chose NVIDIA-hosted
+# MiniMax (``nvidia.DEFAULT_NVIDIA_MODEL``) for routing and the urgent classifier. Any other id,
+# or any id on another provider (Anthropic included), stays UNVERIFIED.
+PRODUCTION_MODELS = {"nvidia": frozenset({nvidia.DEFAULT_NVIDIA_MODEL})}
+PRODUCTION_CLASSIFIER_MODELS = {"nvidia": frozenset({nvidia.DEFAULT_NVIDIA_MODEL})}
+NOT_D56_MODEL = "not the D56 production model (NVIDIA-hosted MiniMax)"
 
 # The NVIDIA-hosted model reasons for many seconds and its adapter paces and retries, so
 # production's 2 s classifier limit (D50) would count slowness as a miss. The adapter bounds every
@@ -330,7 +326,9 @@ def routing_gate(
     if stand_in:
         gate.reasons.append("scripted oracle model: this checks the harness, not a model")
     elif model_id not in PRODUCTION_MODELS.get(provider, frozenset()):
-        gate.reasons.append(f"model {model_id!r} is not a production model id on {provider}")
+        gate.reasons.append(
+            f"model {model_id!r} is not a production model id on {provider}: {NOT_D56_MODEL}"
+        )
     if not stand_in and provider == "nvidia":
         gate.reasons.append(NVIDIA_FREE_ENDPOINT)
     held_out = spike.load_routing_set(HELD_OUT_ROUTING_SET)
@@ -398,7 +396,8 @@ def urgent_gate(
         gate.reasons.append(f"urgent set is a draft: {report.description}")
     if live and classifier_model not in PRODUCTION_CLASSIFIER_MODELS.get(provider, frozenset()):
         gate.reasons.append(
-            f"classifier model {classifier_model!r} is not the production one on {provider}"
+            f"classifier model {classifier_model!r} is not the production one on {provider}: "
+            f"{NOT_D56_MODEL}"
         )
     if paced:
         gate.reasons.append(f"classifier model {classifier_model!r}: {NO_PRODUCTION_PRESCREEN}")

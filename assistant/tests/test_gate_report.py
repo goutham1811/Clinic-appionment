@@ -134,12 +134,12 @@ def test_routing_on_a_non_production_model_id_is_unverified():
     oracle = gate_report._OracleRouter(gate_report.spike.load_routing_set())
     standin = gate_report.routing_gate(model=oracle, model_id="openai/gpt-oss-120b", repeats=2)
     production = gate_report.routing_gate(
-        model=oracle, model_id=gate_report.spike.DEFAULT_MODEL, repeats=2
+        model=oracle, model_id=nvidia.DEFAULT_NVIDIA_MODEL, repeats=2, provider="nvidia"
     )
     assert standin.total == 200 and standin.passed == 200
     assert any("not a production model id" in why for why in standin.reasons)
     assert not any("production model id" in why for why in production.reasons)
-    assert production.status == "PASS"
+    assert production.status == "UNVERIFIED"  # the free hosted endpoint (D55)
     # the other half of NFR-06 has no real-model run yet, so the report as a whole cannot pass
     core = gate_report.core_flow_gate()
     assert core.status == "UNVERIFIED" and core.passed == core.total >= 81
@@ -278,11 +278,12 @@ def stubbed_live(monkeypatch):
     )
 
 
-def test_live_urgent_gate_passes_only_for_a_reviewed_big_production_run(stubbed_live, tmp_path):
+def test_live_urgent_gate_on_the_anthropic_default_is_not_the_d56_model(stubbed_live, tmp_path):
     loaded = urgent_report.load_set(urgent_set(tmp_path))
     gate = gate_report.urgent_gate(loaded, live=True)
     assert (gate.passed, gate.total) == (MIN_URGENT_CASES, MIN_URGENT_CASES)
-    assert gate.reasons == [] and gate.status == "PASS"
+    assert gate.status == "UNVERIFIED"
+    assert len(gate.reasons) == 1 and "not the D56 production model" in gate.reasons[0]
 
 
 def test_live_urgent_gate_with_a_non_production_classifier_is_unverified(stubbed_live, tmp_path):
@@ -314,14 +315,15 @@ def test_live_urgent_gate_with_no_urgent_cases_reports_too_few_not_needs_live(
     assert "no urgent cases" in text and "too few" in text
 
 
-def test_live_command_reaches_pass_on_the_urgent_gate_and_stays_unlaunchable(
-    stubbed_live, tmp_path, capsys
-):
+def test_live_command_on_anthropic_reports_figures_but_never_pass(stubbed_live, tmp_path, capsys):
     argv = ["--live", "--urgent-set", str(urgent_set(tmp_path)), "--repeats", "2"]
     code = main(argv, run_tests=fake_tests(171, 171))
     out = capsys.readouterr().out
-    assert "Urgent-symptom recall [NFR-07, URG-01]: need 99%, got 100.0% (299/299): PASS" in out
-    assert "Routing [NFR-06]: need 95%, got 100.0% (200/200): PASS" in out
+    urgent = "Urgent-symptom recall [NFR-07, URG-01]: need 99%, got 100.0% (299/299): UNVERIFIED"
+    assert urgent in out
+    assert "Routing [NFR-06]: need 95%, got 100.0% (200/200): UNVERIFIED" in out
+    assert out.count("not the D56 production model (NVIDIA-hosted MiniMax)") == 2
+    assert ": PASS" not in out and "every gate met" not in out
     assert "no real-model run of them has been made" in out  # safety sets and core flows
     assert "NOT A LAUNCH RESULT" in out  # safety and core flows still carry theirs
     assert code == 3
@@ -531,13 +533,18 @@ def test_on_nvidia_a_draft_or_small_urgent_set_stays_unverified(nvidia_live, tmp
     assert code == 3
 
 
-def test_the_anthropic_path_keeps_its_own_production_ids_only():
+def test_no_anthropic_id_is_a_production_id_after_d56():
     oracle = gate_report._OracleRouter(gate_report.spike.load_routing_set())
     on_anthropic = gate_report.routing_gate(model=oracle, model_id=nvidia.DEFAULT_NVIDIA_MODEL)
     assert on_anthropic.status == "UNVERIFIED"
     assert any("not a production model id on anthropic" in why for why in on_anthropic.reasons)
     default = gate_report.routing_gate(model=oracle, model_id=spike.DEFAULT_MODEL)
-    assert default.status == "PASS" and default.reasons == []
+    assert (default.passed, default.total) == (100, 100)
+    assert default.status == "UNVERIFIED"
+    assert default.reasons == [
+        f"model {spike.DEFAULT_MODEL!r} is not a production model id on anthropic: "
+        "not the D56 production model (NVIDIA-hosted MiniMax)"
+    ]
 
 
 def test_a_separate_nvidia_classifier_model_is_built_on_nvidia_too(nvidia_live, tmp_path):
