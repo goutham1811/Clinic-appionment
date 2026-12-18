@@ -24,7 +24,8 @@ log = logging.getLogger(__name__)
 BATCH = 200
 
 _DETAILS = (
-    "SELECT a.status AS appointment_status, a.start_at, d.display_name AS doctor_name, "
+    "SELECT a.status AS appointment_status, a.account_id, a.start_at, "
+    "d.display_name AS doctor_name, "
     "b.timezone, pa.phone, pa.notification_channel, pa.consent_flags "
     "FROM appointments a JOIN doctors d ON d.id = a.doctor_id "
     "JOIN branches b ON b.id = d.branch_id, patient_accounts pa "
@@ -59,9 +60,6 @@ def send_confirmation(engine: Engine, sms: SmsProvider, appointment_id: int, now
         if not _has_phone(row):  # a walk-in profile may have no number: nothing to send to
             return False
         body = render("booking_confirmation", doctor=row.doctor_name, when=_when(row))
-        account_id = conn.execute(
-            text("SELECT account_id FROM appointments WHERE id = :ap"), {"ap": appointment_id}
-        ).scalar_one()
     sent = _try_send(sms, row.phone, body)
     with engine.begin() as conn:
         conn.execute(
@@ -70,7 +68,7 @@ def send_confirmation(engine: Engine, sms: SmsProvider, appointment_id: int, now
                 "sent_at) VALUES (:a, 'booking_confirmation', 'sms', :s, :ap, :at)"
             ),
             {
-                "a": account_id,
+                "a": row.account_id,
                 "s": "sent" if sent else "failed",
                 "ap": appointment_id,
                 "at": now if sent else None,

@@ -17,6 +17,7 @@ from sqlalchemy import Connection, Engine, text
 from app.audit import write_audit
 from app.auth.sessions import HARD_CAP, IDLE_TIMEOUT, utc_iso
 from app.config import Settings
+from app.consent import consents_to_sms
 from app.metrics import Metrics
 from app.notifications.sms import SmsProvider
 from app.notifications.templates import render
@@ -439,10 +440,6 @@ def patient_messages(engine: Engine, account_id: int) -> list[dict[str, Any]]:
     return [_message_view(row) for row in rows]
 
 
-def _consents_to_sms(account: Any) -> bool:
-    return account.notification_channel == "sms" and account.consent_flags.get("sms") is True
-
-
 def _chat_is_open(conn: Connection, account_id: int, now: datetime) -> bool:
     """The patient's chat is open while a session is within its idle timeout and hard cap."""
     return bool(
@@ -515,8 +512,9 @@ def staff_reply(
         ).one()
         nudge_to = (
             account.phone
-            if account.phone is not None
-            and _consents_to_sms(account)
+            if account.phone
+            and account.phone.strip()
+            and consents_to_sms(account.notification_channel, account.consent_flags)
             and not _chat_is_open(conn, handoff.account_id, now)
             else None
         )
