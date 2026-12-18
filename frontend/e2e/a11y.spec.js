@@ -52,6 +52,7 @@ async function stubStaff(page) {
       json: { session_token: "t", session_id: 1, user_id: 1, role: "staff", branch_id: 1, idle_timeout_seconds: 1800 },
     }),
   );
+  await page.route("**/branches/1", (route) => route.fulfill({ json: { id: 1, name: "Test branch", timezone: "Asia/Kolkata" } }));
   await page.route("**/staff/doctors", (route) =>
     route.fulfill({ json: { doctors: [{ id: 7, display_name: "Dr. A", shift_name: "Morning", working_hours: [] }] } }),
   );

@@ -16,7 +16,9 @@ const when = (iso) =>
 
 function Ticket({ id, onChanged }) {
   const [ticket, setTicket] = useState(null);
+  // A load error replaces the ticket; a failed reply or acknowledge is shown beside it.
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [reply, setReply] = useState("");
 
   // Opening a ticket is the audited view; there is no other way to read a conversation.
@@ -34,24 +36,28 @@ function Ticket({ id, onChanged }) {
 
   async function send(event) {
     event.preventDefault();
+    setActionError("");
     try {
       await api(`/staff/handoffs/${id}/reply`, { method: "POST", body: { body: reply } });
-      setReply("");
-      await load();
-      onChanged();
     } catch (e) {
-      setError(e.message);
+      setActionError(e.message);
+      return;
     }
+    setReply("");
+    await load();
+    onChanged();
   }
 
   async function acknowledge() {
+    setActionError("");
     try {
       await api(`/staff/handoffs/${id}/acknowledge`, { method: "POST" });
-      await load();
-      onChanged();
     } catch (e) {
-      setError(e.message);
+      setActionError(e.message);
+      return;
     }
+    await load();
+    onChanged();
   }
 
   if (error) return <p role="alert" className="text-sm text-red-700">{error}</p>;
@@ -79,6 +85,7 @@ function Ticket({ id, onChanged }) {
           ))}
         </ul>
       </section>
+      {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
       {handoff.priority === "urgent" && !handoff.urgent_acknowledged && (
         <button onClick={acknowledge} className="rounded border px-2 py-1 text-sm">Acknowledge urgent</button>
       )}
@@ -95,7 +102,7 @@ function Ticket({ id, onChanged }) {
   );
 }
 
-export default function Inbox() {
+export default function Inbox({ active }) {
   const [handoffs, setHandoffs] = useState([]);
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
@@ -109,10 +116,14 @@ export default function Inbox() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  // The Inbox stays mounted while another tab is shown, so the selected ticket and the reply draft
+  // survive a tab switch. The ticket list is refreshed each time the Inbox is shown again.
+  useEffect(() => {
+    if (active) load();
+  }, [active, load]);
 
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-4">
+    <main hidden={!active} className="mx-auto max-w-5xl space-y-4 p-4">
       <h1 className="text-xl font-semibold">Inbox</h1>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <div className="grid gap-4 md:grid-cols-[18rem_1fr]">

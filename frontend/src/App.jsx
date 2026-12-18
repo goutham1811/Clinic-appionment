@@ -52,6 +52,8 @@ function Login({ onLoggedIn, notice }) {
 export default function App() {
   const [session, setSession] = useState(null);
   const [view, setView] = useState("schedule");
+  // The Inbox mounts on first visit and then stays mounted, so a tab switch keeps its state.
+  const [inboxOpened, setInboxOpened] = useState(false);
   const [signOutNotice, setSignOutNotice] = useState("");
   if (!session) return <Login onLoggedIn={setSession} notice={signOutNotice} />;
   const signOut = () => {
@@ -65,15 +67,21 @@ export default function App() {
     setToken(null);
     setSession(null);
     setView("schedule");
+    setInboxOpened(false);
+  };
+  const showInbox = () => {
+    setView("inbox");
+    setInboxOpened(true);
   };
   return (
     <>
       <nav aria-label="Portal" className="mx-auto flex max-w-5xl gap-4 px-4 pt-4 text-sm">
         <button onClick={() => setView("schedule")} aria-current={view === "schedule"} className="underline">Schedule</button>
-        <button onClick={() => setView("inbox")} aria-current={view === "inbox"} className="underline">Inbox</button>
+        <button onClick={showInbox} aria-current={view === "inbox"} className="underline">Inbox</button>
         <button onClick={signOut} className="ml-auto underline">Sign out</button>
       </nav>
-      {view === "inbox" ? <Inbox /> : <Schedule />}
+      {inboxOpened && <Inbox active={view === "inbox"} />}
+      {view === "schedule" && <Schedule branchId={session.branch_id} />}
     </>
   );
 }
