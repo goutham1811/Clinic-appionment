@@ -176,9 +176,7 @@ function WalkInBooking({ doctors, timeZone, onBooked }) {
   );
 }
 
-export default function Schedule({ branchId }) {
-  const [timeZone, setTimeZone] = useState(null);
-  const [branchError, setBranchError] = useState("");
+export default function Schedule({ timeZone, branchError }) {
   const [doctors, setDoctors] = useState([]);
   const [appointments, setAppointments] = useState([]);
   const [error, setError] = useState("");
@@ -201,12 +199,6 @@ export default function Schedule({ branchId }) {
   }, [from, to]);
 
   useEffect(() => { load(); }, [load]);
-
-  useEffect(() => {
-    api(`/branches/${branchId}`)
-      .then((branch) => setTimeZone(branch.timezone))
-      .catch(() => setBranchError("We could not load the branch timezone. Reload the page before booking or blocking time."));
-  }, [branchId]);
 
   async function act(id, action) {
     try {

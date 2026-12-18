@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 
-// Both branches are in India. The server sends UTC; staff see branch time with the full date.
-const BRANCH_TIMEZONE = "Asia/Kolkata";
-const when = (iso) =>
+// The server sends UTC; staff see branch time, in the branch's own timezone, with the full date.
+const when = (iso, timeZone) =>
   new Intl.DateTimeFormat("en-IN", {
-    timeZone: BRANCH_TIMEZONE,
+    timeZone,
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -14,7 +13,7 @@ const when = (iso) =>
     minute: "2-digit",
   }).format(new Date(iso));
 
-function Ticket({ id, onChanged }) {
+function Ticket({ id, timeZone, onChanged }) {
   const [ticket, setTicket] = useState(null);
   // A load error replaces the ticket; a failed reply or acknowledge is shown beside it.
   const [error, setError] = useState("");
@@ -79,7 +78,7 @@ function Ticket({ id, onChanged }) {
             <li key={m.id}>
               <span className="font-medium">{m.sender === "staff" ? "Staff" : "Patient"}</span>
               {" · "}
-              <span className="text-slate-500">{when(m.created_at)}</span>
+              <span className="text-slate-500">{timeZone && when(m.created_at, timeZone)}</span>
               <p>{m.body}</p>
             </li>
           ))}
@@ -102,7 +101,7 @@ function Ticket({ id, onChanged }) {
   );
 }
 
-export default function Inbox({ active }) {
+export default function Inbox({ active, timeZone, branchError }) {
   const [handoffs, setHandoffs] = useState([]);
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
@@ -125,6 +124,7 @@ export default function Inbox({ active }) {
   return (
     <main hidden={!active} className="mx-auto max-w-5xl space-y-4 p-4">
       <h1 className="text-xl font-semibold">Inbox</h1>
+      {branchError && <p role="alert" className="text-sm text-red-700">{branchError}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <div className="grid gap-4 md:grid-cols-[18rem_1fr]">
         <ul aria-label="Open tickets" className="space-y-2">
@@ -136,12 +136,12 @@ export default function Inbox({ active }) {
                 className="w-full rounded bg-white p-2 text-left text-sm shadow"
               >
                 Ticket {h.id} · {h.priority} · {h.reason_code}
-                <span className="block text-slate-500">Opened {when(h.opened_at)}</span>
+                <span className="block text-slate-500">Opened {timeZone && when(h.opened_at, timeZone)}</span>
               </button>
             </li>
           ))}
         </ul>
-        {selected && <Ticket key={selected} id={selected} onChanged={load} />}
+        {selected && <Ticket key={selected} id={selected} timeZone={timeZone} onChanged={load} />}
       </div>
     </main>
   );

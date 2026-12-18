@@ -144,3 +144,20 @@ test("switching tabs keeps the selected ticket and the reply draft", async ({ pa
   await expect(ticket).toBeVisible();
   await expect(ticket.getByLabel("Reply text")).toHaveValue("Draft reply");
 });
+
+test("inbox times are shown in the branch timezone from the server, not a fixed IST", async ({ page }) => {
+  // 17:00 UTC is 21:00 in Dubai (UTC+4, no daylight saving); in India it would be 22:30.
+  await stubPortal(page, { timezone: "Asia/Dubai" });
+  await stubInbox(page, { replies: (route) => route.fulfill({ json: {} }) });
+  await signIn(page);
+  await page.getByRole("button", { name: "Inbox" }).click();
+
+  const listed = page.getByRole("button", { name: /Ticket 3/ });
+  await expect(listed).toContainText(/Opened .*4 March 2026.*09:00\s*pm/i);
+  await expect(listed).not.toContainText(/10:30/);
+
+  await listed.click();
+  const message = page.getByRole("list", { name: "Messages" }).getByRole("listitem");
+  await expect(message).toContainText(/4 March 2026.*09:00\s*pm/i);
+  await expect(message).not.toContainText(/10:30/);
+});
