@@ -7,12 +7,14 @@ one doctor on the morning shift every day.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import time, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
 
-from tests.factories import make_appointment
+from app.changes import _still_taken
+from tests.factories import make_appointment, make_doctor, make_shift
 from tests.test_bookings import (  # noqa: F401  (fixtures)
     TODAY,
     TOMORROW,
@@ -184,6 +186,28 @@ def test_a_cancel_that_is_confirmed_after_the_start_changes_nothing(client, clin
     assert appointment(clinic.db, soon).status == "confirmed"
 
 
+def _appointment_at(clinic, patient, start_at):
+    with clinic.db.begin() as conn:
+        return make_appointment(
+            conn,
+            account_id=patient.account_id,
+            profile_id=patient.profile_id,
+            start_at=start_at,
+            doctor_id=clinic.doctor,
+            service_id=clinic.service,
+            branch_id=clinic.branch,
+        )
+
+
+def test_bkg_18_cancelling_at_the_exact_start_time_is_refused(client, clinic, alice):
+    starting = _appointment_at(clinic, alice, ist(TODAY, 9))  # it is 09:00 now
+    response = cancel(alice, starting)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "not_changeable"
+    assert rows(clinic.db, "SELECT * FROM pending_actions") == []
+    assert appointment(clinic.db, starting).status == "confirmed"
+
+
 # ---- BKG-20 to BKG-24: reschedule ----
 
 
@@ -299,6 +323,115 @@ def test_bkg_24_rescheduling_an_appointment_that_has_started_is_refused(client, 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "not_changeable"
     assert rows(clinic.db, "SELECT * FROM pending_actions") == []
+
+
+def test_bkg_24_rescheduling_at_the_exact_start_time_is_refused(client, clinic, alice):
+    starting = _appointment_at(clinic, alice, ist(TODAY, 9))  # it is 09:00 now
+    response = reschedule(alice, starting, alice.token_for(clinic, TOMORROW, 11))
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "not_changeable"
+    assert rows(clinic.db, "SELECT * FROM pending_actions") == []
+
+
+def test_a_reschedule_that_is_confirmed_after_the_start_changes_nothing(
+    client, clinic, alice, bob, clock
+):
+    soon = _appointment_at(clinic, alice, ist(TODAY, 9, 5))
+    before = appointment(clinic.db, soon)
+    pending = stage_reschedule(alice, clinic, soon, 11)
+    clock.advance(minutes=6)  # the appointment has now started
+    response = confirm(alice, pending["id"])
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "request_not_allowed"
+
+    assert appointment(clinic.db, soon) == before
+    (row,) = rows(clinic.db, "SELECT status FROM pending_actions WHERE id = :id", id=pending["id"])
+    assert row.status == "expired"
+    assert bob.offered(clinic, TOMORROW, 11)  # the staged new time is released
+    assert rows(clinic.db, "SELECT * FROM audit_log WHERE action = 'appointment.rescheduled'") == []
+
+
+def test_a_reschedule_to_a_different_doctor_moves_the_appointment_to_that_doctor(
+    client, clinic, alice, bob
+):
+    with clinic.db.begin() as conn:
+        specialty = conn.execute(
+            text("SELECT specialty_id FROM doctors WHERE id = :d"), {"d": clinic.doctor}
+        ).scalar_one()
+        afternoon = make_shift(conn, "Afternoon", time(14, 0), time(22, 0))
+        other = make_doctor(
+            conn,
+            branch_id=clinic.branch,
+            specialty_id=specialty,
+            shift_id=afternoon,
+            service_ids=[clinic.service],
+            name="Dr. Other",
+        )
+    appointment_id = book(alice, clinic, 10)
+    pending = stage_reschedule(alice, clinic, appointment_id, 15)  # only the other doctor works
+    assert pending["doctor_id"] == other
+    assert not bob.offered(clinic, TOMORROW, 15)  # the other doctor's time is reserved
+
+    response = confirm(alice, pending["id"])
+    assert response.status_code == 200, response.text
+    row = appointment(clinic.db, appointment_id)
+    assert (row.doctor_id, row.branch_id) == (other, clinic.branch)
+    assert (row.start_at, row.end_at) == (ist(TOMORROW, 15), ist(TOMORROW, 15, 30))
+    assert row.reschedule_count == 1
+    assert bob.offered(clinic, TOMORROW, 10)  # the first doctor's time is free again
+    assert not bob.offered(clinic, TOMORROW, 15)
+    (audit,) = rows(clinic.db, "SELECT * FROM audit_log WHERE action = 'appointment.rescheduled'")
+    assert (audit.before["doctor_id"], audit.after["doctor_id"]) == (clinic.doctor, other)
+
+
+def test_the_reschedule_audit_records_the_same_fields_before_and_after(client, clinic, alice):
+    appointment_id = book(alice, clinic, 10)
+    pending = stage_reschedule(alice, clinic, appointment_id, 11, day=DAY_AFTER)
+    assert confirm(alice, pending["id"]).status_code == 200
+
+    (audit,) = rows(clinic.db, "SELECT * FROM audit_log WHERE action = 'appointment.rescheduled'")
+    assert audit.before == {
+        "start_at": "2026-03-03T04:30:00+00:00",
+        "end_at": "2026-03-03T05:00:00+00:00",
+        "doctor_id": clinic.doctor,
+        "reschedule_count": 0,
+    }
+    assert audit.after == {
+        "start_at": "2026-03-04T05:30:00+00:00",
+        "end_at": "2026-03-04T06:00:00+00:00",
+        "doctor_id": clinic.doctor,
+        "pending_action_id": pending["id"],
+        "reschedule_count": 1,
+    }
+    # The pending action is what caused the change, so only "after" names it.
+    assert set(audit.before) == set(audit.after) - {"pending_action_id"}
+
+
+def _span(doctor_id, start_hour, start_minute, end_hour, end_minute):
+    return SimpleNamespace(
+        doctor_id=doctor_id,
+        start_at=ist(TOMORROW, start_hour, start_minute),
+        end_at=ist(TOMORROW, end_hour, end_minute),
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "new", "expected"),
+    [
+        ("reschedule", _span(1, 10, 15, 10, 45), True),  # overlaps the old time, same doctor
+        ("reschedule", _span(1, 9, 45, 10, 15), True),  # overlaps its start
+        ("reschedule", _span(1, 10, 0, 10, 30), True),  # the very same time
+        ("reschedule", _span(1, 10, 30, 11, 0), False),  # starts as the old time ends
+        ("reschedule", _span(1, 9, 30, 10, 0), False),  # ends as the old time starts
+        ("reschedule", _span(2, 10, 15, 10, 45), False),  # overlaps, but another doctor
+        ("cancel", _span(1, 10, 15, 10, 45), False),  # a cancel always frees the time
+    ],
+)
+def test_the_old_time_is_still_taken_only_when_the_new_time_overlaps_it_on_the_same_doctor(
+    kind, new, expected
+):
+    old = _span(1, 10, 0, 10, 30)
+    assert _still_taken(kind, new, old) is expected
 
 
 # ---- BKG-25: expiry ----
