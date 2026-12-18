@@ -277,7 +277,8 @@ def _present_service(backend: Any, session: Session, args: dict[str, Any], sink:
         "price_kind": details["price_kind"],
     }
     if doctor_id:
-        card["doctor_name"] = backend.get_doctor(session, doctor_id)["name"]
+        doctor = backend.get_doctor(session, doctor_id)
+        card["doctor_name"] = doctor.get("display_name") or doctor["name"]
     sink.ui.append(card)
     return {"presented": True}
 
