@@ -740,23 +740,50 @@ def test_staff_scheduling_responses_carry_no_chat_text_names_or_phones(client, c
             {"h": handoff, "b": CHAT_TEXT, "now": clock.now()},
         )
     person = walk_in(client, clinic)
+    hours_url = f"/staff/doctors/{clinic.doctor_a}/working-hours"
+    without_wednesday = [
+        {"weekday": d, "start_time": "06:00", "end_time": "14:00"} for d in range(7) if d != 2
+    ]
     responses = [
-        client.get("/staff/doctors", headers=clinic.a),
-        client.get(
-            "/staff/calendar",
-            params={"date_from": WED.isoformat(), "date_to": THU.isoformat()},
-            headers=clinic.a,
+        (200, client.get("/staff/doctors", headers=clinic.a)),
+        (
+            200,
+            client.get(
+                "/staff/calendar",
+                params={"date_from": WED.isoformat(), "date_to": THU.isoformat()},
+                headers=clinic.a,
+            ),
         ),
-        client.get(f"/staff/appointments/{clinic.appointment}", headers=clinic.a),
-        block(client, clinic, window(WED, 9, 12)),  # the conflict list
-        book(client, clinic, person, ist(THU, 10)),
-        client.get(f"/staff/doctors/{clinic.doctor_a}/time-off", headers=clinic.a),
+        (200, client.get(f"/staff/appointments/{clinic.appointment}", headers=clinic.a)),
+        (409, block(client, clinic, window(WED, 9, 12))),  # the conflict list
+    ]
+    booked = book(client, clinic, person, ist(THU, 10))
+    responses += [
+        (201, booked),
+        (200, client.get(f"/staff/doctors/{clinic.doctor_a}/time-off", headers=clinic.a)),
+        # Working-hours and shift refusals carry the conflict list too.
+        (409, client.put(hours_url, json={"hours": without_wednesday}, headers=clinic.a)),
+        (409, client.put(shift_url(clinic), json={"shift_id": clinic.overnight}, headers=clinic.a)),
+        (200, move(client, clinic, ist(WED, 13))),
+        (
+            200,
+            client.post(
+                f"/staff/appointments/{booked.json()['appointment_id']}/cancel", headers=clinic.a
+            ),
+        ),
+    ]
+    start_earlier_today(clinic.db, clinic.appointment)
+    responses += [
+        (200, client.post(f"/staff/appointments/{clinic.appointment}/no-show", headers=clinic.a)),
+        # Nothing confirmed is left, so the same edits now succeed.
+        (200, client.put(hours_url, json={"hours": without_wednesday}, headers=clinic.a)),
+        (200, client.put(shift_url(clinic), json={"shift_id": clinic.overnight}, headers=clinic.a)),
     ]
 
     forbidden_text = (CHAT_TEXT, PATIENT_PHONE, PATIENT_NAME, "Walk In Person", "1990-01-01")
     forbidden_keys = {"name", "phone", "email", "date_of_birth", "body", "summary"}
-    for response in responses:
-        assert response.status_code in (200, 201, 409), response.text
+    for expected, response in responses:
+        assert response.status_code == expected, (response.request.url, response.text)
         for needle in forbidden_text:
             assert needle not in response.text
         assert not (forbidden_keys & keys_of(response.json()))
