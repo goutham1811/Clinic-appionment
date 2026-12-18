@@ -309,6 +309,10 @@ def spaced(code: str, sep: str = " ") -> str:
     return f"{code[:3]}{sep}{code[3:]}"
 
 
+def forms(code: str) -> list[str]:
+    return [code, spaced(code), spaced(code, "-")]
+
+
 @pytest.mark.parametrize("sep", [" ", "-", " - "])
 def test_a_code_typed_with_a_space_or_dash_between_the_digits_signs_in(
     client, db, settings, clock, sep
@@ -320,37 +324,106 @@ def test_a_code_typed_with_a_space_or_dash_between_the_digits_signs_in(
 
 def test_a_wrong_code_with_a_space_gets_the_same_401_as_one_without(client, db, settings, clock):
     user = make_staff(db, settings)
-    wrong = wrong_code(user, clock)
-    plain = attempt_login(client, clock, user, code=wrong)
-    with_space = attempt_login(client, clock, user, code=spaced(wrong))
-    with_dash = attempt_login(client, clock, user, code=spaced(wrong, "-"))
+    first, second, third = forms(wrong_code(user, clock))
+    plain = attempt_login(client, clock, user, code=first)
+    with_space = attempt_login(client, clock, user, code=second)
+    with_dash = attempt_login(client, clock, user, code=third)
     assert plain.status_code == with_space.status_code == with_dash.status_code == 401
-    assert plain.json() == with_space.json() == with_dash.json()
+    assert plain.content == with_space.content == with_dash.content
 
 
-def test_a_spaced_replay_of_a_used_step_is_refused(client, db, settings, clock):
+def test_a_used_step_cannot_be_replayed_in_another_typed_form(client, db, settings, clock):
     user = make_staff(db, settings)
     code = code_at(user.totp_secret, clock.now())
-    assert attempt_login(client, clock, user, code=code).status_code == 200
-    assert attempt_login(client, clock, user, code=spaced(code)).status_code == 401
+    assert attempt_login(client, clock, user, code=spaced(code)).status_code == 200
+    assert attempt_login(client, clock, user, code=code).status_code == 401
     assert attempt_login(client, clock, user, code=spaced(code, "-")).status_code == 401
+    assert attempt_login(client, clock, user, code=spaced(code)).status_code == 401
 
 
-def test_five_wrong_spaced_codes_still_lock_the_account(client, db, settings, clock):
+@pytest.mark.parametrize("form", [1, 2])
+def test_five_wrong_codes_typed_with_a_separator_lock_the_account(
+    client, db, settings, clock, form
+):
     user = make_staff(db, settings)
-    wrong = spaced(wrong_code(user, clock))
-    for _ in range(5):
+    wrong = forms(wrong_code(user, clock))[form]
+    for _ in range(4):
         assert attempt_login(client, clock, user, code=wrong).status_code == 401
+    assert user_row(db, user.id).locked_until is None
+    assert attempt_login(client, clock, user, code=wrong).status_code == 401
     assert user_row(db, user.id).locked_until is not None
-    assert attempt_login(client, clock, user).status_code == 401
+    assert attempt_login(client, clock, user).status_code == 401  # right code, still locked
 
 
-def test_the_login_logs_never_contain_the_code(client, db, settings, clock, caplog):
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "{a}\t{b}",
+        "{a}\u00a0{b}",
+        "{a}\u2013{b}",
+        "{a}\u2014{b}",
+        "{a}_{b}",
+        "{a}.{b}",
+    ],
+)
+def test_other_separators_are_refused_with_the_generic_401(client, db, settings, clock, typed):
+    user = make_staff(db, settings)
+    code = code_at(user.totp_secret, clock.now())
+    response = attempt_login(client, clock, user, code=typed.format(a=code[:3], b=code[3:]))
+    assert response.status_code == 401
+    assert "session_token" not in response.text
+
+
+def test_full_width_digits_are_refused(client, db, settings, clock):
+    user = make_staff(db, settings)
+    code = code_at(user.totp_secret, clock.now())
+    full_width = "".join(chr(ord("0") + 0xFEE0 + int(d)) for d in code)
+    assert attempt_login(client, clock, user, code=full_width).status_code == 401
+
+
+def test_the_wrong_number_of_digits_is_refused_even_with_separators(client, db, settings, clock):
+    user = make_staff(db, settings)
+    code = code_at(user.totp_secret, clock.now())
+    for typed in (f"{code[:2]} {code[2:5]}", f"{code[:3]} {code[3:]}0", f"{code[:3]} {code[3:5]}"):
+        assert attempt_login(client, clock, user, code=typed).status_code == 401
+    assert attempt_login(client, clock, user).status_code == 200  # the right code still works
+
+
+def test_an_over_long_code_is_refused_before_it_is_cleaned(client, db, settings, clock):
+    user = make_staff(db, settings)
+    code = code_at(user.totp_secret, clock.now())
+    padded = code[:3] + " " * 30 + code[3:]
+    assert len(padded) > 32
+    response = attempt_login(client, clock, user, code=padded)
+    assert response.status_code == 422
+    assert "session_token" not in response.text
+    assert user_row(db, user.id).failed_logins == 0
+
+
+def test_login_logs_and_audit_rows_never_hold_a_code(client, db, settings, clock, caplog):
     user = make_staff(db, settings)
     good = code_at(user.totp_secret, clock.now())
     wrong = wrong_code(user, clock)
+    sent = set(forms(good) + forms(wrong))
     with caplog.at_level("DEBUG"):
-        attempt_login(client, clock, user, code=spaced(good))
-        attempt_login(client, clock, user, code=spaced(wrong))
-    for code in (good, wrong, spaced(good), spaced(wrong), spaced(good, "-")):
+        for typed in forms(wrong):
+            assert attempt_login(client, clock, user, code=typed).status_code == 401
+        assert attempt_login(client, clock, user, code=spaced(good)).status_code == 200
+        # a damaged stored secret is the path that really logs during login
+        other = make_staff(db, settings)
+        with db.begin() as conn:
+            conn.execute(
+                text("UPDATE users SET mfa_secret = 'damaged' WHERE id = :id"), {"id": other.id}
+            )
+        for typed in forms(wrong_code(other, clock)) + forms(
+            code_at(other.totp_secret, clock.now())
+        ):
+            assert attempt_login(client, clock, other, code=typed).status_code == 401
+    sent |= set(forms(code_at(other.totp_secret, clock.now())) + forms(wrong_code(other, clock)))
+    assert any("could not be decrypted" in r.getMessage() for r in caplog.records)
+    for code in sent:
         assert code not in caplog.text
+    audit_text = " ".join(repr(tuple(row)) for row in audit_rows(db))
+    assert audit_rows(db)  # the attempts did write audit rows
+    for code in sent:
+        assert code not in audit_text

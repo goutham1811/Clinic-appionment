@@ -9,6 +9,13 @@ Needs Python 3.11+, Node 22+ and Docker.
 
 ## 1. PostgreSQL and Redis
 
+First check that nothing else holds the ports this guide uses (a clash makes the portal and
+`curl localhost:8000/...` talk to the wrong server):
+
+```bash
+ss -ltnp | grep -E ':8000|:5432|:6379'
+```
+
 ```bash
 docker compose up -d db redis     # PostgreSQL 16 on 5432 (also creates clinic_test) and Redis 7 on 6379
 ```
@@ -97,13 +104,6 @@ npm run dev                       # http://localhost:5173, proxies to the backen
 ```
 
 If the backend is not on port 8000, start the portal with `BACKEND_URL=http://localhost:<port> npm run dev`.
-Before step 1, check that nothing else holds the ports this guide uses (a clash makes the portal
-and `curl localhost:8000/...` talk to the wrong server):
-
-```bash
-ss -ltnp | grep -E ':8000|:5432|:6379'
-```
-
 | Page | Address | Sign in with |
 |---|---|---|
 | Staff portal (Schedule, Inbox) | http://localhost:5173/ | staff login above plus its authenticator code |
