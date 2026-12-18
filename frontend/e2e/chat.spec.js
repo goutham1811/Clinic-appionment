@@ -415,6 +415,85 @@ test("a child's dependent form shows the server's refusal and keeps the form", a
   await expect(form.getByRole("alert")).toHaveText("A guardian must confirm consent to add a child.");
 });
 
+// A second press while the first request is still out must not send it again (issue #98, C1).
+test("the dependent form's button is disabled while the request is out, so a double press adds one dependent", async ({ page }) => {
+  const calls = await stubBackend(page, { turns: [stream({ type: "ui", component: { type: "dependent_form" } }, { type: "done" })] });
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  await page.route("**/profiles", async (route) => {
+    await gate;
+    await route.fulfill({ status: 201, json: { id: 3, label: "Profile 3 (child)", relationship: "child", is_minor: true, guardian_consent_at: "2026-03-03T10:00:00Z", preferred_branch_id: null } });
+  });
+  await openChat(page);
+  await say(page, "Add a dependent");
+  const form = page.getByRole("form", { name: "Add a dependent" });
+  await form.getByLabel("Name").fill("Test Child");
+  await form.getByLabel("Date of birth").fill("2018-05-06");
+  await form.getByLabel(/guardian/i).check();
+  const button = form.getByRole("button", { name: "Add dependent" });
+  await button.click();
+
+  await expect(button).toBeDisabled();
+  await button.dispatchEvent("click");
+  await form.evaluate((f) => f.requestSubmit());
+  release();
+
+  await expect(page.getByText("Profile 3 (child) was added.")).toBeVisible();
+  expect(calls.filter((c) => c.path === "/profiles" && c.method === "POST")).toHaveLength(1);
+});
+
+test("the dependent form's button is enabled again after a refusal", async ({ page }) => {
+  await stubBackend(page, { turns: [stream({ type: "ui", component: { type: "dependent_form" } }, { type: "done" })] });
+  await page.route("**/profiles", (route) =>
+    route.fulfill({ status: 422, json: { detail: { code: "guardian_consent_required", message: "A guardian must confirm consent to add a child." } } }),
+  );
+  await openChat(page);
+  await say(page, "Add a dependent");
+  const form = page.getByRole("form", { name: "Add a dependent" });
+  await form.getByLabel("Name").fill("Test Child");
+  await form.getByLabel("Date of birth").fill("2018-05-06");
+  await form.getByRole("button", { name: "Add dependent" }).click();
+
+  await expect(form.getByRole("alert")).toBeVisible();
+  await expect(form.getByRole("button", { name: "Add dependent" })).toBeEnabled();
+});
+
+for (const step of ["Send code", "Verify"]) {
+  test(`the OTP step's ${step} button is disabled while the request is out, so a double press sends once`, async ({ page }) => {
+    const calls = await stubBackend(page, { turns: [stream({ type: "otp_required" }, { type: "done" })] });
+    const path = step === "Send code" ? "/auth/otp/request" : "/auth/otp/verify";
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    await page.route("**/auth/otp/request", async (route) => {
+      if (step === "Send code") await gate;
+      await route.fulfill({ status: 202, json: { status: "sent", expires_in_seconds: 300 } });
+    });
+    await page.route("**/auth/otp/verify", async (route) => {
+      await gate;
+      await route.fulfill({ status: 401, json: { detail: { code: "invalid_code", message: "That code is wrong or has expired." } } });
+    });
+    await openChat(page);
+    await say(page, "Book me a dentist");
+    const form = page.getByRole("form", { name: "Verify your phone" });
+    await form.getByLabel("Phone number").fill("+910000000009");
+    if (step === "Verify") {
+      await form.getByRole("button", { name: "Send code" }).click();
+      await form.getByLabel("Code").fill("000000");
+    }
+    const button = form.getByRole("button", { name: step });
+    await button.click();
+
+    await expect(button).toBeDisabled();
+    await button.dispatchEvent("click");
+    await form.evaluate((f) => f.requestSubmit());
+    release();
+
+    await expect(form.getByRole("button", { name: "Verify" })).toBeEnabled();
+    if (step === "Verify") await expect(form.getByRole("alert")).toHaveText("That code is wrong or has expired.");
+    expect(calls.filter((c) => c.path === path)).toHaveLength(1);
+  });
+}
+
 // UI-06: the card shows the real name the host joined; the chat text carries none.
 test("UI-06: a child's appointment card shows the name, the chat text does not", async ({ page }) => {
   await stubBackend(page, { turns: [stream({ type: "text", delta: "That time is held for Profile 2 (child)." }, { type: "ui", component: HOLD_CARD }, { type: "done" })] });

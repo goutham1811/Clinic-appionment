@@ -8,6 +8,9 @@ export default function OtpStep({ onVerified }) {
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
   const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  // A ref, not the state, so a second submit before the re-render is still refused.
+  const inFlight = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -18,11 +21,17 @@ export default function OtpStep({ onVerified }) {
 
   const run = (fn) => async (event) => {
     event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
     setError(null);
     try {
       await fn();
     } catch (err) {
-      setError(err.message);
+      if (mounted.current) setError(err.message);
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
 
@@ -33,7 +42,7 @@ export default function OtpStep({ onVerified }) {
       onSubmit={run(async () => {
         if (!sent) {
           await api("/auth/otp/request", { method: "POST", body: { phone } });
-          setSent(true);
+          if (mounted.current) setSent(true);
         } else {
           const session = await api("/auth/otp/verify", { method: "POST", body: { phone, code } });
           if (!mounted.current) return;
@@ -58,7 +67,7 @@ export default function OtpStep({ onVerified }) {
           {error}
         </p>
       )}
-      <button className="min-h-11 rounded bg-teal-700 px-4 text-white" type="submit">
+      <button className="min-h-11 rounded bg-teal-700 px-4 text-white" type="submit" disabled={busy}>
         {sent ? "Verify" : "Send code"}
       </button>
     </form>
