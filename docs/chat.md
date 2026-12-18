@@ -22,11 +22,19 @@ The patient chat is a second page of the front-end app: `frontend/chat.html`, co
 | `chips` | `items` | quick-reply buttons that send their text. Offered times become chips |
 | `ui` | `component` | `appointment` card (`kind` `hold`, `id` the hold id as a string, `doctor_name`, `label`, `profile_label`, `patient_name`, `actions`) |
 | `ui` | `component` | `handoff_offer` (`branch_id`, `reason_code` `agent_error`), sent with the unavailable message (the branch phone, never model wording) when the orchestrator or a specialist the turn needs is disabled, or the rollout state cannot be read; also `reason_code` `patient_request` for a signed-in patient whose non-English message no specialist acted on (the reply carries the branch phone; anonymous visitors get the phone only) |
+| `ui` | `component` | `handoff_status`, the card "Clinic contact": the server's `message` and a call link to `branch_phone`. Sent in two cases. On an urgent message from a verified patient, with the ticket it opened (`handoff_id`, `priority`, `message` the desk's notice, `branch_phone`). And while a handoff ticket is open, when it has had no staff reply for 15 minutes during staffed hours, or from the moment the desk opens for a ticket queued overnight (plan D4): `branch_phone`, `emergency_line` (`"112 or 108"` on an urgent ticket, else `null`) and `message` ("We have not been able to reply yet. You can call the branch on ...", led by the emergency line on an urgent ticket). That second turn has no `text` event, because the assistant stays out while a ticket is open, so this card is all the patient sees and it must always be shown |
+| `ui` | `component` | `resume` (`actions` `["resume_booking"]`, `resume_token`, `resume_until`), the "Resume booking" button after an urgent message released a hold (plan D51). The endpoint forwards it, but this backend never sends it yet: the release returns no resume token and there is no resume endpoint, so the page shows nothing for it |
 | `anon_session` | `token` | anonymous only, when the server issues a new session id; the page keeps it and sends it back in the `X-Anonymous-Session` header. Not shown |
 | `otp_required` | none | the verification step; after it, the same message is sent again with the new session |
 | `done` | none | end of the turn |
 
 The page also understands `progress` and a `dependent_form` component. The endpoint does not send them yet.
+
+The page shows nothing for any other `ui` component. What the assistant makes but the endpoint does not send:
+
+- `service` (name, duration, preparation, price) and `policy` (title and body) cards, from the FAQ Agent's `present_service` and `present_policy` tools. `_events` in `backend/app/api/assistant.py` drops them, so the patient sees only the reply text. How they should reach the patient is pending a decision.
+- `slots` are not sent as a component: they become a `chips` event.
+- `emergency_card`, for an urgent ticket opened by a tool call. The endpoint drops it too; on an urgent turn the same server guidance is in the `text` event.
 
 `patient_name` is joined by the server for the card only (plan 8.4); the model never sees it and chat text carries none.
 
