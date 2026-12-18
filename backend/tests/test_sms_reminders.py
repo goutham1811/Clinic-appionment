@@ -38,7 +38,7 @@ def phone_of(db, account_id):
         ).scalar_one()
 
 
-def notifications(db, type_=None):
+def notifications(db):
     return rows(db, "SELECT * FROM notifications ORDER BY id")
 
 
@@ -50,7 +50,7 @@ def test_sms_01_confirming_with_consent_sends_the_confirmation(client, clinic, a
     assert "Tuesday 3 March 2026" in message.body  # the full date, in branch time
     assert "10:00" in message.body
     sent = [n for n in notifications(clinic.db) if n.type == "booking_confirmation"]
-    assert [n.status for n in sent] == ["sent"]
+    assert [(n.status, n.account_id) for n in sent] == [("sent", alice.account_id)]
 
 
 def test_sms_01_pressing_confirm_again_does_not_send_a_second_sms(client, clinic, alice, sms):

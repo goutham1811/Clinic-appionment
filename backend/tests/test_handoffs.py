@@ -576,6 +576,52 @@ def test_hnd08_an_account_that_never_gave_consent_gets_no_sms(
     assert sms.sent == []
 
 
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_hnd07_a_blank_phone_gets_no_nudge(seeded_db, client, sms, clock, settings, blank):
+    patient, handoff_id, staff = away_patient_with_ticket(
+        seeded_db, client, sms, clock, settings, consent=True
+    )
+    with seeded_db.begin() as conn:
+        conn.execute(
+            text("UPDATE patient_accounts SET phone = :p WHERE id = :a"),
+            {"p": blank, "a": patient.account_id},
+        )
+    sms.clear()
+
+    assert reply(client, staff, handoff_id).status_code == 201
+
+    assert sms.sent == []
+    assert rows(seeded_db, "SELECT * FROM notifications") == []
+
+
+def test_hnd08_the_nudge_asks_the_one_consent_rule(
+    seeded_db, client, sms, clock, settings, monkeypatch
+):
+    """The nudge decides consent through ``app.consent.consents_to_sms``, the rule every SMS
+    uses, not a copy of it: when that rule says no, nothing goes out even with the flag set."""
+    import app.consent
+    import app.handoffs
+
+    assert app.handoffs.consents_to_sms is app.consent.consents_to_sms
+    asked = []
+
+    def refuse(channel, flags):
+        asked.append((channel, flags))
+        return False
+
+    monkeypatch.setattr(app.handoffs, "consents_to_sms", refuse)
+    patient, handoff_id, staff = away_patient_with_ticket(
+        seeded_db, client, sms, clock, settings, consent=True
+    )
+    sms.clear()
+
+    assert reply(client, staff, handoff_id).status_code == 201
+
+    assert asked == [("sms", {"sms": True})]
+    assert sms.sent == []
+    assert rows(seeded_db, "SELECT * FROM notifications") == []
+
+
 def test_hnd09_the_link_starts_a_fresh_session_where_the_reply_is_visible(
     seeded_db, client, sms, clock, settings
 ):
