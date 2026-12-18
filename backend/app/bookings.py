@@ -199,9 +199,17 @@ def _lock_account(conn: Connection, account_id: int) -> None:
 def _lock_doctor(conn: Connection, doctor_id: int) -> int | None:
     """Serialize writes for one doctor. Returns the branch.
 
-    Lock order, everywhere: the account, then the doctor, then pending_actions rows. ``_reserve``
-    marks other accounts' lapsed rows expired while it holds the doctor, so a request that locks
-    its own row first and the doctor second can deadlock with it (see ``_load_locked``).
+    Lock order: the account, then the doctor, then pending_actions rows. Every path that locks a
+    doctor follows it. ``_reserve`` marks other accounts' lapsed rows expired while it holds the
+    doctor, so a request that locks its own row first and the doctor second can deadlock with it
+    (see ``_load_locked``).
+
+    One path takes no doctor lock: ``changes.request_cancel`` takes the account lock and then
+    marks this account's own lapsed row expired (it reserves nothing, so it needs no doctor).
+    That cannot deadlock: an account has at most one pending row (the
+    ``pending_actions_one_per_account`` index), so the only lock it can wait for is that one row,
+    and while it waits it holds nothing but its own account lock, which another account's
+    ``_reserve`` never asks for.
     """
     return conn.execute(
         text("SELECT branch_id FROM doctors WHERE id = :d FOR NO KEY UPDATE"), {"d": doctor_id}
@@ -216,6 +224,11 @@ def _load_locked(
     The row is read unlocked first only to learn its doctor. The account lock the caller holds
     already serializes this account's writes, and the only other writer, ``_expire_lapsed``, moves
     a lapsed row from pending to expired, so the locked re-read below is what the caller trusts.
+
+    The doctor locked is the row's own doctor. For a reschedule to another doctor that is the new
+    doctor, not the appointment's current one. That is enough: the move needs the new doctor's
+    time held still, and the old doctor's appointment row is changed only under its own
+    ``FOR UPDATE`` lock, so leaving the old doctor unlocked frees time but cannot double-book it.
     """
     doctor_id = _load(conn, hold_id, account_id, now, kind=kind).doctor_id
     _lock_doctor(conn, doctor_id)

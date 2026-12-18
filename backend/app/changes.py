@@ -10,7 +10,8 @@ changes until the patient presses Confirm, and only the backend applies it.
 * Neither offers "Hold again": a lapsed request is simply gone and the appointment is as it was.
 
 Locking follows the order written in ``bookings._lock_doctor``: the patient account, then the
-doctor, then the pending_actions row, and the appointment row last.
+doctor, then the pending_actions row, and the appointment row last. Staging a cancel is the one
+path that takes no doctor lock (it reserves nothing); see ``bookings._lock_doctor``.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -287,14 +288,8 @@ def confirm_change(
             text("UPDATE pending_actions SET status = 'confirmed' WHERE id = :id"),
             {"id": pending_id},
         )
-        still_taken = (
-            kind == "reschedule"
-            and row.doctor_id == appointment.doctor_id
-            and row.start_at < appointment.end_at
-            and appointment.start_at < row.end_at
-        )
         freed = None
-        if not still_taken:
+        if not _still_taken(kind, row, appointment):
             freed = FreedTime(
                 branch_id=appointment.branch_id,
                 doctor_id=appointment.doctor_id,
@@ -313,6 +308,20 @@ def confirm_change(
             appointment_id=appointment_id,
             freed=freed,
         )
+
+
+def _still_taken(kind: str, pending: Any, appointment: Any) -> bool:
+    """Whether the appointment's old time stays booked after the change is applied.
+
+    Only a reschedule to the same doctor at a time that overlaps the old one keeps it taken; then
+    the old time must not be offered to the waitlist as freed.
+    """
+    return (
+        kind == "reschedule"
+        and pending.doctor_id == appointment.doctor_id
+        and pending.start_at < appointment.end_at
+        and appointment.start_at < pending.end_at
+    )
 
 
 def _apply_cancel(
@@ -380,7 +389,12 @@ def _apply_reschedule(
         entity="appointment",
         entity_id=appointment.id,
         at=now,
-        before={"start_at": appointment.start_at.astimezone(UTC).isoformat()},
+        before={
+            "start_at": appointment.start_at.astimezone(UTC).isoformat(),
+            "end_at": appointment.end_at.astimezone(UTC).isoformat(),
+            "doctor_id": appointment.doctor_id,
+            "reschedule_count": appointment.reschedule_count,
+        },
         after={
             "start_at": pending.start_at.astimezone(UTC).isoformat(),
             "end_at": pending.end_at.astimezone(UTC).isoformat(),

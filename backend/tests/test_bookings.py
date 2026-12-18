@@ -290,6 +290,35 @@ def test_confirm_belongs_to_the_account_that_holds(client, clinic, alice, bob):
     assert alice.confirm(hold["id"]).status_code == 200
 
 
+def test_the_hold_routes_do_not_touch_a_cancel_or_reschedule_request(client, clinic, alice, bob):
+    """A hold id and a staged change id share one id space (pending_actions); the hold routes
+    must refuse the change's id as unknown and leave the request and the appointment alone."""
+    staged = {}
+    for patient, path, body in (
+        (alice, "cancel", None),
+        (bob, "reschedule", {"slot_token": bob.token_for(clinic, TOMORROW, 12)}),
+    ):
+        hold = patient.hold_at(clinic, 10 if patient is alice else 11)
+        appointment_id = patient.confirm(hold["id"]).json()["appointment_id"]
+        response = client.post(
+            f"/appointments/{appointment_id}/{path}", json=body, headers=patient.headers
+        )
+        assert response.status_code == 201, response.text
+        staged[path] = (patient, appointment_id, response.json()["id"])
+
+    for patient, appointment_id, pending_id in staged.values():
+        assert patient.confirm(pending_id).status_code == 404
+        assert patient.discard(pending_id).status_code == 404
+        assert patient.hold_again(pending_id).status_code == 404
+        (row,) = rows(clinic.db, "SELECT status FROM pending_actions WHERE id = :id", id=pending_id)
+        assert row.status == "pending"
+        (appointment,) = rows(
+            clinic.db, "SELECT status FROM appointments WHERE id = :id", id=appointment_id
+        )
+        assert appointment.status == "confirmed"
+    assert len(appointments(clinic.db)) == 2  # no booking was made from a change request
+
+
 def test_confirm_needs_a_verified_session(client, clinic, alice):
     hold = alice.hold_at(clinic, 10)
     assert client.post(f"/holds/{hold['id']}/confirm").status_code == 401
