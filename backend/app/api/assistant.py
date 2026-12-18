@@ -180,7 +180,7 @@ def _events(result, turn) -> list[dict[str, Any]]:
             events.append({"type": "chips", "items": chips})
         elif kind == "appointment":
             events.append({"type": "ui", "component": _card(item)})
-        elif kind in ("handoff_status", "resume", "handoff_offer"):
+        elif kind in ("handoff_status", "resume", "handoff_offer", "service", "policy"):
             events.append({"type": "ui", "component": item})
     if turn is not None and not result.urgent:
         if any(r.reason == "unauthenticated" for r in turn.rejections):
