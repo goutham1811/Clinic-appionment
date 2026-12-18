@@ -7,10 +7,8 @@ Plan sections 8.7 and 12 (D35, D54). Rules live in `backend/app/privacy.py` and
 - **Retention:** every class in the `retention` table has a purger. Change `keep_days` and the next
   run follows it; no code change. `memory_fact` is NULL (kept until the patient deletes it).
 - **Waitlist:** an entry is kept 30 days after its window ends, then removed (class
-  `expired_waitlist_entry`, D58). Entries inside their window are never touched. The row comes from `app/defaults.py` (installed by
-  migration 0001 on fresh databases); an already-migrated database gets it only when the defaults
-  install is re-run: call `install_defaults(conn)` from `app.defaults` inside an `engine.begin()`
-  block (idempotent, `ON CONFLICT DO NOTHING`).
+  `expired_waitlist_entry`). Entries inside their window are never touched. Existing databases need
+  the defaults re-installed to get the row; see plan D58.
 - **Chats:** `chat_messages` holds the transcript (90 days). `outage_records` and
   `anonymous_urgent_counts` are content-free operational records (3 years).
 - **Memory:** `GET /account/memory`, `DELETE /account/memory/{id}`, `DELETE /account/memory`.
