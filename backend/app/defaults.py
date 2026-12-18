@@ -19,7 +19,6 @@ POLICIES = [
     ("max_reschedules", "Reschedules per appointment", 2),
     ("staged_request_minutes", "Staged request lifetime", 10),
     ("slot_token_minutes", "Slot token lifetime", 10),
-    ("cancel_until_start", "Cancel or reschedule allowed until the start time", True),
 ]
 
 # Retention defaults from plan section 12 (D15, D46, D54). keep_days None: kept until the
