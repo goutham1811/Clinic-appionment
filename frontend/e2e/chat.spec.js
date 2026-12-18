@@ -580,6 +580,53 @@ test("an urgent ticket's handoff status shows the branch phone beside the emerge
   await expect(card.getByRole("link", { name: /\+910000000001/ })).toHaveAttribute("href", "tel:+910000000001");
 });
 
+// Issue #98: the FAQ Agent's service and policy cards are shown as plain text in the server's words.
+test("the FAQ Agent's service and policy cards are shown as plain text", async ({ page }) => {
+  await stubBackend(page, {
+    turns: [
+      stream(
+        { type: "text", delta: "Here are the details." },
+        {
+          type: "ui",
+          component: {
+            type: "service",
+            name: "Test consultation",
+            duration_min: 30,
+            prep_instructions: "Bring old reports.",
+            price: "650.00",
+            currency: "INR",
+            price_kind: "from",
+          },
+        },
+        {
+          type: "ui",
+          component: {
+            type: "service",
+            name: "Test consultation",
+            duration_min: 30,
+            prep_instructions: "",
+            price: "800.00",
+            currency: "INR",
+            price_kind: "doctor",
+            doctor_name: "Dr. Test Rao",
+          },
+        },
+        { type: "ui", component: { type: "policy", key: "test_visitors", title: "Visitors", body: "One visitor may come with each patient." } },
+        { type: "done" },
+      ),
+    ],
+  });
+  await openChat(page);
+  await say(page, "What does a consultation cost?");
+
+  const from = page.getByText("Price: from INR 650.00");
+  await expect(from).toContainText("Test consultation");
+  await expect(from).toContainText("30 minutes");
+  await expect(from).toContainText("Preparation: Bring old reports.");
+  await expect(page.getByText("Price with Dr. Test Rao: INR 800.00")).not.toContainText("Preparation");
+  await expect(page.getByText("One visitor may come with each patient.")).toContainText("Visitors");
+});
+
 test("emergency guidance shows on every message, including when the turn fails", async ({ page }) => {
   await stubBackend(page);
   await page.route("**/assistant/turn", (route) => route.fulfill({ status: 500, json: { detail: { message: "boom" } } }));

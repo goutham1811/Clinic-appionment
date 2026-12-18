@@ -188,11 +188,12 @@ function Item({ item, onChip, onSessionEnded, onDependentAdded }) {
     if (item.component.type === "handoff_offer") return <HandoffOffer offer={item.component} />;
     if (item.component.type === "handoff_status") return <HandoffStatus status={item.component} />;
     if (item.component.type === "dependent_form") return <DependentForm onAdded={onDependentAdded} onSessionEnded={onSessionEnded} />;
-    return null;
+    const text = cardText(item.component);
+    return text ? <Reply text={text} /> : null;
   }
   return (
     <div className="space-y-2">
-      {item.text && <p className="w-fit max-w-[85%] whitespace-pre-line rounded-lg bg-white p-2 text-sm shadow-sm">{item.text}</p>}
+      {item.text && <Reply text={item.text} />}
       <div className="flex flex-wrap gap-2">
         {item.chips.map((chip) => (
           <button key={chip} className="min-h-11 rounded-full border border-teal-700 px-3 text-sm text-teal-800" onClick={() => onChip(chip)}>
@@ -202,4 +203,25 @@ function Item({ item, onChip, onSessionEnded, onDependentAdded }) {
       </div>
     </div>
   );
+}
+
+function Reply({ text }) {
+  return <p className="w-fit max-w-[85%] whitespace-pre-line rounded-lg bg-white p-2 text-sm shadow-sm">{text}</p>;
+}
+
+// The FAQ Agent's service and policy cards, shown as plain text in the server's own words: the
+// price, duration and policy text come from the backend, never from the model.
+function cardText(card) {
+  if (card.type === "service") {
+    const price = `${card.currency} ${card.price}`;
+    const lines = [
+      card.name,
+      `${card.duration_min} minutes`,
+      card.price_kind === "doctor" ? `Price with ${card.doctor_name}: ${price}` : `Price: from ${price}`,
+    ];
+    if (card.prep_instructions) lines.push(`Preparation: ${card.prep_instructions}`);
+    return lines.join("\n");
+  }
+  if (card.type === "policy") return [card.title, card.body].filter(Boolean).join("\n");
+  return null;
 }

@@ -521,6 +521,82 @@ def test_three_anonymous_faq_answers_in_one_session_are_reported_as_three(
     assert response.json()["overall"]["anonymous_faq"]["answers"] == 3
 
 
+def test_the_faq_agents_service_and_policy_cards_reach_the_patient(rig_for, clinic, db):
+    """The FAQ Agent's ``present_service`` and ``present_policy`` cards are forwarded as ``ui``
+    events, with the backend's own price, duration and policy text (issue #98)."""
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE services SET prep_instructions = 'Bring old reports.', price = 650 "
+                "WHERE id = :id"
+            ),
+            {"id": clinic.service},
+        )
+        conn.execute(
+            text(
+                "UPDATE doctor_services SET price_override = 720 "
+                "WHERE doctor_id = :d AND service_id = :s"
+            ),
+            {"d": clinic.doctor, "s": clinic.service},
+        )
+        conn.execute(
+            text("UPDATE doctors SET display_name = 'Dr. Sample Priced' WHERE id = :d"),
+            {"d": clinic.doctor},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO policies (key, title, body) "
+                "VALUES ('test_visitors', 'Visitors', 'One visitor may come with each patient.')"
+            )
+        )
+    service = {"service_id": str(clinic.service)}
+    with_doctor = service | {"doctor_id": str(clinic.doctor)}
+    rig = rig_for(
+        [
+            calls(("delegate", {"agent": "faq", "intent": "ask_price", "entities": {}})),
+            calls(("get_service_details", service)),
+            calls(("present_service", service)),
+            calls(("get_service_details", with_doctor)),
+            calls(("present_service", with_doctor)),
+            calls(("get_policy", {"key": "test_visitors"})),
+            calls(("present_policy", {"key": "test_visitors"})),
+            calls(("submit_result", {"status": "done", "facts": ["The cards are shown."]})),
+            say("Here are the details."),
+        ]
+    )
+
+    events = Anon(rig).say("what does a consultation cost, and can someone come with me?")
+
+    components = [e["component"] for e in events if e["type"] == "ui"]
+    assert components == [
+        {
+            "type": "service",
+            "name": "Test consultation",
+            "duration_min": 30,
+            "prep_instructions": "Bring old reports.",
+            "price": "650.00",
+            "currency": "INR",
+            "price_kind": "from",
+        },
+        {
+            "type": "service",
+            "name": "Test consultation",
+            "duration_min": 30,
+            "prep_instructions": "Bring old reports.",
+            "price": "720.00",
+            "currency": "INR",
+            "price_kind": "doctor",
+            "doctor_name": "Dr. Sample Priced",
+        },
+        {
+            "type": "policy",
+            "key": "test_visitors",
+            "title": "Visitors",
+            "body": "One visitor may come with each patient.",
+        },
+    ]
+
+
 # ------------------------------------------------------------------ privacy of logs and audit
 
 
