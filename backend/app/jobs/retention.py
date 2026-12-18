@@ -145,6 +145,13 @@ def _delete_otp_logs(conn: Connection, cutoff: datetime) -> int:
     ).rowcount
 
 
+def _delete_expired_waitlist_entries(conn: Connection, cutoff: datetime) -> int:
+    # Matching ignores an entry once its window has passed; the row is kept for keep_days after
+    # window_end (30 by default, D58) and then removed. Entries still inside their window, or
+    # inside the grace period, are untouched.
+    return conn.execute(text("DELETE FROM waitlist WHERE window_end < :c"), {"c": cutoff}).rowcount
+
+
 PURGERS: dict[str, Purger] = {
     "chat_transcript": _delete_chat_messages,
     "memory_fact": _delete_memory_facts,
@@ -155,6 +162,7 @@ PURGERS: dict[str, Purger] = {
     "handoff_metadata": _delete_handoff_metadata,
     "expired_pending_action": _delete_expired_pending_actions,
     "otp_request_log": _delete_otp_logs,
+    "expired_waitlist_entry": _delete_expired_waitlist_entries,
 }
 
 

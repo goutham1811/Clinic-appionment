@@ -44,6 +44,7 @@ def test_retention_defaults_are_seeded_from_the_plan(seeded_db):
     assert rows["otp_request_log"] == 30
     assert rows["operational_record"] == 3 * 365
     assert rows["expired_pending_action"] == 1
+    assert rows["expired_waitlist_entry"] == 30
 
 
 def test_prv_04_the_job_follows_a_changed_retention_value(seeded_db, clock):
@@ -208,3 +209,67 @@ def test_otp_request_logs_are_purged_after_30_days(db):
     assert results["otp_request_log"] == 1
     with db.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM otp_requests")).scalar_one() == 1
+
+
+def add_waitlist_entry(db, window_end):
+    with db.begin() as conn:
+        row = conn.execute(text("SELECT id, account_id FROM patient_profiles LIMIT 1")).first()
+        if row is None:
+            account_id, profile_id = make_account(conn)
+        else:
+            profile_id, account_id = row
+        _doctor_id, service_id, _branch_id = first_doctor_and_service(conn)
+        conn.execute(
+            text(
+                "INSERT INTO waitlist (account_id, profile_id, service_id, window_start, "
+                "window_end, status) VALUES (:a, :p, :s, :ws, :we, 'waiting')"
+            ),
+            {
+                "a": account_id,
+                "p": profile_id,
+                "s": service_id,
+                "ws": window_end - timedelta(days=3),
+                "we": window_end,
+            },
+        )
+
+
+def test_expired_waitlist_entries_are_purged_30_days_after_their_window_ends(seeded_db, clock):
+    now = clock.now()
+    for window_end in (
+        now - timedelta(days=30, seconds=1),  # just outside the 30 days: removed
+        now - timedelta(days=29, hours=23),  # just inside: kept
+        now - timedelta(days=5),  # expired, inside the grace period: kept
+        now + timedelta(days=2),  # still inside its window: kept
+    ):
+        add_waitlist_entry(seeded_db, window_end)
+    with seeded_db.connect() as conn:
+        appointments_before = count(seeded_db, "appointments")
+        accounts_before = count(seeded_db, "patient_accounts")
+
+    assert run_retention(seeded_db, now)["expired_waitlist_entry"] == 1
+
+    with seeded_db.connect() as conn:
+        left = (
+            conn.execute(text("SELECT window_end FROM waitlist ORDER BY window_end"))
+            .scalars()
+            .all()
+        )
+    assert left == sorted(
+        [
+            now - timedelta(days=29, hours=23),
+            now - timedelta(days=5),
+            now + timedelta(days=2),
+        ]
+    )
+    # Other tables are not touched.
+    assert count(seeded_db, "appointments") == appointments_before
+    assert count(seeded_db, "patient_accounts") == accounts_before
+
+
+def test_the_waitlist_grace_period_follows_the_retention_row(seeded_db, clock):
+    add_waitlist_entry(seeded_db, clock.now() - timedelta(days=10))
+    assert run_retention(seeded_db, clock.now())["expired_waitlist_entry"] == 0
+    set_keep_days(seeded_db, "expired_waitlist_entry", 7)
+    assert run_retention(seeded_db, clock.now())["expired_waitlist_entry"] == 1
+    assert count(seeded_db, "waitlist") == 0
