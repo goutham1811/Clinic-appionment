@@ -21,6 +21,9 @@ Admin = Annotated[StaffSession, Depends(require_roles("admin"))]
 PrivacyOfficer = Annotated[StaffSession, Depends(require_roles("privacy_officer"))]
 
 
+_CODE_SEPARATORS = str.maketrans("", "", " -")
+
+
 class LoginBody(BaseModel):
     """The code is required: a password alone is never enough (D21)."""
 
@@ -57,6 +60,14 @@ class BreakGlassBody(BaseModel):
         return value
 
 
+def _normalise_code(code: str) -> str:
+    """An authenticator app shows ``215 649``: drop spaces and dashes before the check.
+
+    The result goes only to the code check; a wrong code is refused exactly as before.
+    """
+    return code.strip().translate(_CODE_SEPARATORS)
+
+
 def _not_found() -> HTTPException:
     return HTTPException(
         status_code=404, detail={"code": "not_found", "message": "No such staff account."}
@@ -70,7 +81,7 @@ def login(body: LoginBody, request: Request) -> dict:
         result = state.staff_auth.login(
             body.email,
             body.password,
-            body.totp_code.strip(),
+            _normalise_code(body.totp_code),
             client_ip(request, state.settings.trusted_proxy_hops),
             state.clock.now(),
         )

@@ -130,3 +130,30 @@ def test_the_app_never_imports_it():
     )
     done = subprocess.run([sys.executable, "-c", probe], cwd=BACKEND, check=False)
     assert done.returncode == 0
+
+
+MISMATCH_LINE = (
+    "The stored authenticator secret was made with a different MFA_ENCRYPTION_KEY; "
+    "use the same key as the backend, or reset the local database."
+)
+
+
+@pytest.mark.parametrize("argv", [[], ["code", "staff"], ["code", "admin"]])
+def test_a_key_mismatch_prints_one_plain_line_and_exits_1(
+    seeded_db, env, monkeypatch, capsys, argv
+):
+    env("local")
+    dev_users.main([])
+    first_settings_secret = dev_users.totp_secret_for(seeded_db, Settings(), dev_users.STAFF_EMAIL)
+    capsys.readouterr()
+    monkeypatch.setenv("MFA_ENCRYPTION_KEY", "a-different-invented-key-for-the-test")
+    code = dev_users.main(argv)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out == ""
+    lines = captured.err.strip().splitlines()
+    assert lines == [MISMATCH_LINE]
+    assert "Traceback" not in captured.err
+    assert first_settings_secret not in captured.err
+    assert "different-invented-key" not in captured.err
+    assert dev_users.DEMO_PASSWORD not in captured.err
