@@ -104,6 +104,7 @@ npm run dev                       # http://localhost:5173, proxies to the backen
 ```
 
 If the backend is not on port 8000, start the portal with `BACKEND_URL=http://localhost:<port> npm run dev`.
+
 | Page | Address | Sign in with |
 |---|---|---|
 | Staff portal (Schedule, Inbox) | http://localhost:5173/ | staff login above plus its authenticator code |
