@@ -33,6 +33,7 @@ RETENTION = [
     ("otp_request_log", 30),
     ("operational_record", 3 * 365),
     ("expired_pending_action", 1),
+    ("expired_waitlist_entry", 30),  # D58: days after the entry's window ends
 ]
 
 
