@@ -16,6 +16,7 @@ It prints no phone numbers or names.
 import sys
 from datetime import UTC, datetime
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy import Engine, text
 
 from app.auth.secret_box import SecretBox
@@ -109,8 +110,21 @@ def _fail(message: str) -> int:
     return 1
 
 
+KEY_MISMATCH = (
+    "The stored authenticator secret was made with a different MFA_ENCRYPTION_KEY; "
+    "use the same key as the backend, or reset the local database."
+)
+
+
 def main(argv: list[str], settings: Settings | None = None) -> int:
-    settings = settings or Settings()
+    try:
+        return _run(argv, settings or Settings())
+    except InvalidToken:
+        # One plain line: no traceback, and nothing about the key, the secret or the value.
+        return _fail(KEY_MISMATCH)
+
+
+def _run(argv: list[str], settings: Settings) -> int:
     if settings.environment != "local":
         return _fail(
             "seed.dev_users creates accounts with published demo passwords, so it runs only "

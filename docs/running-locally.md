@@ -65,6 +65,16 @@ python -m seed.dev_users code admin
 ```
 
 To use a phone app instead, add the printed secret to it as a time-based (TOTP) entry.
+A code shown as `215 649` or `215-649` works as typed; the login ignores spaces and dashes.
+
+If a login fails with the same 401 each time, check these in order:
+
+- **Key.** The backend and `python -m seed.dev_users` must use the same `MFA_ENCRYPTION_KEY`.
+  They do if neither sets it. If they differ, `seed.dev_users` prints one line saying so and exits
+  with 1; use the same key for both, or reset the local database.
+- **Lockout.** Five wrong attempts lock the account for 15 minutes. Running
+  `python -m seed.dev_users` again clears the lockout.
+- **Used code.** Each code is accepted once; wait for the next 30-second code.
 
 ## 4. Run the backend and the worker
 
@@ -84,6 +94,14 @@ includes the `assistant/` package.
 cd frontend
 npm ci
 npm run dev                       # http://localhost:5173, proxies to the backend on port 8000
+```
+
+If the backend is not on port 8000, start the portal with `BACKEND_URL=http://localhost:<port> npm run dev`.
+Before step 1, check that nothing else holds the ports this guide uses (a clash makes the portal
+and `curl localhost:8000/...` talk to the wrong server):
+
+```bash
+ss -ltnp | grep -E ':8000|:5432|:6379'
 ```
 
 | Page | Address | Sign in with |

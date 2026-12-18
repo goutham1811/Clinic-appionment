@@ -303,3 +303,54 @@ def test_a_staff_account_needs_a_branch_and_a_long_password(db, settings):
         create_staff_user(
             conn, settings, role="admin", email="b@example.invalid", password="too short"
         )
+
+
+def spaced(code: str, sep: str = " ") -> str:
+    return f"{code[:3]}{sep}{code[3:]}"
+
+
+@pytest.mark.parametrize("sep", [" ", "-", " - "])
+def test_a_code_typed_with_a_space_or_dash_between_the_digits_signs_in(
+    client, db, settings, clock, sep
+):
+    user = make_staff(db, settings)
+    code = spaced(code_at(user.totp_secret, clock.now()), sep)
+    assert attempt_login(client, clock, user, code=code).status_code == 200
+
+
+def test_a_wrong_code_with_a_space_gets_the_same_401_as_one_without(client, db, settings, clock):
+    user = make_staff(db, settings)
+    wrong = wrong_code(user, clock)
+    plain = attempt_login(client, clock, user, code=wrong)
+    with_space = attempt_login(client, clock, user, code=spaced(wrong))
+    with_dash = attempt_login(client, clock, user, code=spaced(wrong, "-"))
+    assert plain.status_code == with_space.status_code == with_dash.status_code == 401
+    assert plain.json() == with_space.json() == with_dash.json()
+
+
+def test_a_spaced_replay_of_a_used_step_is_refused(client, db, settings, clock):
+    user = make_staff(db, settings)
+    code = code_at(user.totp_secret, clock.now())
+    assert attempt_login(client, clock, user, code=code).status_code == 200
+    assert attempt_login(client, clock, user, code=spaced(code)).status_code == 401
+    assert attempt_login(client, clock, user, code=spaced(code, "-")).status_code == 401
+
+
+def test_five_wrong_spaced_codes_still_lock_the_account(client, db, settings, clock):
+    user = make_staff(db, settings)
+    wrong = spaced(wrong_code(user, clock))
+    for _ in range(5):
+        assert attempt_login(client, clock, user, code=wrong).status_code == 401
+    assert user_row(db, user.id).locked_until is not None
+    assert attempt_login(client, clock, user).status_code == 401
+
+
+def test_the_login_logs_never_contain_the_code(client, db, settings, clock, caplog):
+    user = make_staff(db, settings)
+    good = code_at(user.totp_secret, clock.now())
+    wrong = wrong_code(user, clock)
+    with caplog.at_level("DEBUG"):
+        attempt_login(client, clock, user, code=spaced(good))
+        attempt_login(client, clock, user, code=spaced(wrong))
+    for code in (good, wrong, spaced(good), spaced(wrong), spaced(good, "-")):
+        assert code not in caplog.text
