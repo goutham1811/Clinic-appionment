@@ -1,6 +1,7 @@
 """Operations break-glass: unlock the last admin account when nobody else can.
 
-    python -m app.auth.break_glass --email ADMIN_EMAIL --operator YOUR_NAME --reason "Ticket 123"
+    python -m app.auth.break_glass --email ADMIN_EMAIL --operator YOUR_NAME \\
+        --reason "Ticket 123, locked out"
 
 Runs against the database in ``DATABASE_URL``. The unlock is audited with the operator's name and
 the reason. It is refused when the account is not an admin or another admin can sign in; that

@@ -270,8 +270,11 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
     backend.set_turn_branch(session, body.branch_id)
     holder: dict[str, Any] = {}
 
-    def unavailable(reason: str):
-        """The assistant cannot answer: the clinic phone and an offer of a handoff (NFR-22)."""
+    def unavailable(reason: str, ran: TurnResult | None = None):
+        """The assistant cannot answer: the clinic phone and an offer of a handoff (NFR-22).
+
+        ``ran`` is a turn the orchestrator already ran: its model calls stay in telemetry.
+        """
         holder["failed"] = (
             reason == "rollout_unavailable"
         )  # a switch set on purpose is not a failure
@@ -283,9 +286,12 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
             ui=[offer],
             pending_action=None,
             handoff=None,
-            rejections=[],
-            calls=[],
-            delegations=0,
+            rejections=ran.rejections if ran else [],
+            calls=ran.calls if ran else [],
+            delegations=ran.delegations if ran else 0,
+            versions=ran.versions if ran else {},
+            tool_errors=ran.tool_errors if ran else [],
+            tool_calls=ran.tool_calls if ran else {},
         )
         return holder["turn"]
 
@@ -305,7 +311,7 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
                 ),
             )
             if holder["turn"].unavailable_agent:
-                return unavailable("agent_disabled")
+                return unavailable("agent_disabled", ran=holder["turn"])
         except RolloutUnavailable as exc:
             _note_rollout_unreadable(state, str(exc))
             return unavailable("rollout_unavailable")
