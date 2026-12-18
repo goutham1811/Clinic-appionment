@@ -51,7 +51,7 @@ Assumptions made so the plan is complete. Change any of them and the affected se
 | A7 | Three shifts: 6 AM to 2 PM, 2 PM to 10 PM, 10 PM to 6 AM (overnight, so the clinic runs 24 hours); each doctor works one shift at one branch on their weekly working days; shift times are editable by the admin | Doctors working several shifts or branches need a doctor-to-shift link table |
 | A8 | The orchestrator and the four specialist agents run in one Assistant API service (in-process delegation); patients never see agent names | Separate agent services would add network authentication, latency and deployment overhead |
 | A9 | Hosting is one India-region cloud provider (managed Postgres and Redis); chat text goes to the Claude API under consent with name and phone stripped; the legal advisor rules on cross-border transfer before launch (superseded by D56: NVIDIA-hosted MiniMax; see decision log) | In-region inference or a different provider changes deployment and the privacy notice |
-| A10 | Policy defaults (editable by admin, confirmed with the clinic in Phase 0): hold 5 minutes; 1 active hold per patient; bookings up to 60 days ahead with at least 2 hours' notice; 2 reschedules per appointment; cancel or reschedule allowed until the start time | Values change in the `policies` table only |
+| A10 | Policy defaults (editable by admin, confirmed with the clinic in Phase 0): hold 5 minutes; 1 active hold per patient; bookings up to 60 days ahead with at least 2 hours' notice; 2 reschedules per appointment; cancel or reschedule allowed until the start time (the editable `cancel_until_start` setting was removed by D57; the rule stays fixed in the backend) | Values change in the `policies` table only |
 | A11 | Branches have staffed hours for the handoff inbox; outside them, or after 15 minutes unanswered, the patient gets the branch phone number | Staffing model changes the fallback timings |
 
 Questions for the clinic owner (all answered):
@@ -868,7 +868,7 @@ A compressed path to a working pilot, treated as an optimistic stretch goal, not
 
 ---
 
-## 17. Decision log (v3 to v5, with amendments 39 to 56)
+## 17. Decision log (v3 to v5, with amendments 39 to 57)
 
 Each entry lists the decision and the sections it changed.
 
@@ -880,7 +880,7 @@ Each entry lists the decision and the sections it changed.
 | 4 | Staffed hours per branch; 15-minute unanswered fallback with the branch phone number; "never mind" resumes the AI | 2 (A11), 6, 8.6, 9.6, 11, 15 |
 | 5 | Availability computed on demand; signed slot tokens for provenance; holds in their own table with overlap constraint; no `slots` table | 6, 7, 8.5, 11 |
 | 6 | Anonymous sessions get the orchestrator and FAQ Agent only; OTP unlocks the other agents | 1, 3, 4.2, 7.1, 8.2, 9.1, 11 |
-| 7 | Policy defaults: 5-minute hold, 1 active hold, 60-day window with 2-hour notice, 2 reschedules, cancel or reschedule until start; stored as typed `policies` values | 2 (A10), 6, 8.5, 9.3 |
+| 7 | Policy defaults: 5-minute hold, 1 active hold, 60-day window with 2-hour notice, 2 reschedules, cancel or reschedule until start; stored as typed `policies` values (amended by D57: the cancel-until-start setting is no longer an admin-editable policy) | 2 (A10), 6, 8.5, 9.3 |
 | 8 | Two-stage urgent pre-screen (keywords then classifier), recall-tuned, English and Hinglish test set as a launch gate. Interim plain breathing and unconscious phrase list at stage 1 (issue #83), reviewed and extended by the clinician under #24, Hinglish included | 1, 8.2, 11, 14, 15 |
 | 9 | Time off or shift change refused while confirmed appointments exist in the window; staff move or cancel first | 6, 9.7, 11, 15 |
 | 10 | Staff create unverified walk-in profiles keyed on phone; merged on first OTP login | 6, 9.7 |
@@ -930,6 +930,7 @@ Each entry lists the decision and the sections it changed.
 | 54 | Retention classes added: handoff thread and summary 90 days from close, ticket metadata 3 years, OTP logs 30 days, operational records 3 years, expired pending actions purged within 24 hours | 6 (`retention`), 12 |
 | 55 | The model provider is a configuration choice, not hard-coded. Free tiers are for development and the spike only: no free tier may receive real patient text, and no provider that trains on its inputs is acceptable. The production model (a paid API or a self-hosted model in India) is chosen before launch, and reliable tool calling is a requirement for it. The spike (routing, latency, tokens), the urgent-recall gate, the injection tests and the tool-call failure rate are all re-run on the chosen model. Found in the Groq stand-in spike, where `gpt-oss-120b` produced malformed tool calls (HTTP 400 `tool_use_failed`) in one conversation in both designs | 5, 12, 14 |
 | 56 | Recorded 2026-12-17 (closes the model choice left open by D55 and issue #42): the owner chose NVIDIA-hosted MiniMax as the production model, `minimaxai/minimax-m3.1-flash` through the NVIDIA provider (`--provider nvidia`), for the orchestrator, the specialists and the urgent classifier; these are the ids `assistant/assistant/nvidia.py` already uses. The model seam (the Model Gateway, `assistant/assistant/model.py`) stays provider-agnostic: the provider and model are configuration (D55), so a later switch is a configuration change, not a code change. D55 is unchanged and still binds: no real patient text goes to this model until the provider's terms and data handling are confirmed (no training on inputs, retention, and the cross-border ruling that A9 and D2 require, which now apply to this provider in place of the Claude API) and the owner approves any charge; this is open, and NVIDIA's free endpoint is a free tier that may never receive real patient text. Choosing the model does not make the system launch-ready. Before readiness (issue #56): the required live launch gates are validated; the clinician-reviewed urgent set (#24) exists and meets 99% urgent recall; the safety, permission, injection, routing and core-flow gates are met; and the clinic team's accessibility review is done. No spend without the owner's explicit approval | 2 (A9), 5, 12, 14 (Phase 0), 15, 17 (D2) |
+| 57 | Recorded 2026-12-18 (amends decision 7 and A10): the owner decided to remove the admin-editable `cancel_until_start` policy and not to wire it in. The backend never read it; the rule is fixed in `backend/app/changes.py`, where a cancel or reschedule is refused once the appointment has started (`start_at <= now`) and allowed before it. Cancellation and rescheduling behave exactly as before (BKG-18, BKG-19, BKG-24). The setting is gone from the admin policy rules and the seeded defaults. No migration: a `cancel_until_start` row already in a database is ignored by the backend, and the admin API treats it as a text-only key (a value edit is refused with 422). | 2 (A10), 17 (decision 7) |
 
 ---
 

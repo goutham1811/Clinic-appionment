@@ -29,7 +29,7 @@ def test_migrations_run_from_an_empty_database_and_back(settings):
             policies = conn.execute(text("SELECT count(*) FROM policies")).scalar_one()
             branches = conn.execute(text("SELECT count(*) FROM branches")).scalar_one()
         # Defaults ship with the schema; the demo clinic does not.
-        assert (retention, policies, branches) == (9, 8, 0)
+        assert (retention, policies, branches) == (9, 7, 0)
 
         command.downgrade(cfg, "base")
         with scratch.connect() as conn:

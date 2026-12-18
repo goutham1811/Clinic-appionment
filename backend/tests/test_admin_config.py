@@ -728,7 +728,6 @@ def test_saving_a_policy_with_its_current_value_changes_nothing(client, db, admi
         ("booking_window_days", -5),
         ("booking_window_days", 2.5),
         ("min_notice_hours", -1),
-        ("cancel_until_start", 1),
         ("hold_minutes", None),
     ],
 )
@@ -738,9 +737,23 @@ def test_a_policy_value_must_fit_its_type(client, db, admin, key, value):
     assert policy_row(db, key).version == before.version
 
 
-def test_a_boolean_policy_takes_true_or_false(client, admin):
-    changed = ok(call(client, admin, "PUT", "/admin/policies/cancel_until_start", {"value": False}))
-    assert changed["value"] is False
+def test_cancel_until_start_is_no_longer_an_admin_policy(client, db, admin):
+    """D57: the setting was never read. A stale stored row is listed as text only and a value
+    edit is refused; nothing in the backend reads it."""
+    from app.defaults import POLICIES
+
+    assert "cancel_until_start" not in {key for key, _t, _v in POLICIES}
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO policies (key, title, value) "
+                "VALUES ('cancel_until_start', 't', 'true')"
+            )
+        )
+    listed = ok(call(client, admin, "GET", "/admin/policies"))["policies"]
+    assert "cancel_until_start" in {p["key"] for p in listed}
+    response = call(client, admin, "PUT", "/admin/policies/cancel_until_start", {"value": False})
+    assert response.status_code == 422
 
 
 def test_policy_rules_cannot_be_invented(client, admin):

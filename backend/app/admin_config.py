@@ -43,7 +43,6 @@ POLICY_RULES: dict[str, tuple[str, int]] = {
     "max_reschedules": ("int", 0),
     "staged_request_minutes": ("int", 1),
     "slot_token_minutes": ("int", 1),
-    "cancel_until_start": ("bool", 0),
 }
 
 
@@ -695,13 +694,9 @@ def _check_policy_value(key: str, value: Any) -> None:
         raise AdminError(
             422, "invalid_policy", f"{key} carries text only; the backend reads no value from it."
         )
-    kind, minimum = rule
-    if kind == "bool":
-        valid = type(value) is bool
-        wanted = "true or false"
-    else:
-        valid = type(value) is int and minimum <= value <= MAX_POLICY_INT
-        wanted = f"a whole number from {minimum} to {MAX_POLICY_INT}"
+    _kind, minimum = rule
+    valid = type(value) is int and minimum <= value <= MAX_POLICY_INT
+    wanted = f"a whole number from {minimum} to {MAX_POLICY_INT}"
     if not valid:
         raise AdminError(422, "invalid_policy", f"{key} must be {wanted}.")
 
