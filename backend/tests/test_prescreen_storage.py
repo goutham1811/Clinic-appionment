@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from assistant.clock import FakeClock
@@ -33,6 +34,7 @@ from app.prescreen_storage import (
     make_prescreen_redis,
 )
 
+BACKEND_DIR = Path(__file__).resolve().parent.parent  # the worker imports ``tests.*``
 NOW = datetime(2026, 3, 2, 3, 30, tzinfo=UTC)
 BRANCHES = [BranchContact("branch-1", "Test Branch", "000")]
 NOT_BOOKING = "What are your timings on Sunday"
@@ -272,7 +274,7 @@ def run_worker(settings, session: str, failures: int) -> dict:
             sys.executable, "-m", "tests.prescreen_worker",
             settings.redis_url, settings.database_url, session, str(failures),
         ],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, timeout=60, check=False, cwd=BACKEND_DIR,
     )  # fmt: skip
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout.strip().splitlines()[-1])

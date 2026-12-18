@@ -11,6 +11,7 @@ import logging
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from assistant.model import say
@@ -27,6 +28,7 @@ from tests.test_assistant_turn import (  # noqa: F401  (fixtures)
     rig_for,
 )
 
+BACKEND_DIR = Path(__file__).resolve().parent.parent  # the workers import ``tests.*``
 AGENTS = ("orchestrator", "booking", "reschedule", "cancellation", "faq")
 SENTINEL = "zzqx-sentinel"
 SENTINEL_MESSAGE = f"my {SENTINEL} head hurts, call {SENTINEL}-name on +910000099999"
@@ -174,6 +176,7 @@ def spawn(settings, refresh, agent, what):
             agent,
             what,
         ],
+        cwd=BACKEND_DIR,
         stdout=subprocess.PIPE,
         text=True,
     )
@@ -275,6 +278,20 @@ def test_nfr22_a_disabled_agent_gives_the_unavailable_offer_not_a_booking(
     assert events[-1]["type"] == "done"
     with rig.db.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM pending_actions")).scalar_one() == 0
+
+
+def test_nfr22_a_turn_on_a_disabled_specialist_keeps_the_orchestrators_telemetry(
+    rig_for, clinic, settings
+):
+    rig = rig_for(booking_script(clinic)[:1] + [say("Sure, one moment.")])
+    patient = rig.patient()
+    _, h = operator(rig, settings)
+    assert post(rig, h, "/booking/disable").status_code == 200
+    rig.events("I want to book an appointment", patient.headers)
+    with rig.db.connect() as conn:
+        rows = conn.execute(text("SELECT agent, status FROM agent_runs")).mappings().all()
+    assert [r["agent"] for r in rows] == ["orchestrator"]  # its model calls are not dropped
+    assert rig.app.state.metrics.summary("tokens_per_turn")["count"] == 1
 
 
 # ------------------------------------------------------------------ NFR-23: urgent path
