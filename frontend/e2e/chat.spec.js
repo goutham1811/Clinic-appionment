@@ -448,6 +448,59 @@ test("UI-07: an urgent message shows the emergency card with 112 or 108 and the 
   await expect(card).toContainText("Clinic North emergency contact: +910000000011");
 });
 
+// D4: a handoff ticket with no staff reply for 15 minutes. The assistant stays out (the reply text
+// is empty), and the only thing the turn carries is a handoff_status card with the branch phone.
+test("a handoff unanswered for 15 minutes shows the branch phone number (D4)", async ({ page }) => {
+  await stubBackend(page, {
+    turns: [
+      stream(
+        {
+          type: "ui",
+          component: {
+            type: "handoff_status",
+            branch_phone: "+910000000001",
+            emergency_line: null,
+            message: "We have not been able to reply yet. You can call the branch on +910000000001.",
+          },
+        },
+        { type: "done" },
+      ),
+    ],
+  });
+  await openChat(page);
+  await say(page, "Is anyone there?");
+
+  const card = page.getByRole("status").filter({ hasText: "not been able to reply" });
+  await expect(card).toContainText("You can call the branch on +910000000001.");
+  await expect(card.getByRole("link", { name: /\+910000000001/ })).toHaveAttribute("href", "tel:+910000000001");
+});
+
+test("an urgent ticket's handoff status shows the branch phone beside the emergency card", async ({ page }) => {
+  await stubBackend(page, {
+    turns: [
+      stream(
+        { type: "emergency", text: "If this is a medical emergency, call 112 or 108 now." },
+        {
+          type: "ui",
+          component: {
+            type: "handoff_status",
+            handoff_id: "7",
+            priority: "urgent",
+            branch_phone: "+910000000001",
+            message: "Clinic staff have been told and will contact you.",
+          },
+        },
+        { type: "done" },
+      ),
+    ],
+  });
+  await openChat(page);
+  await say(page, "I have chest pain");
+
+  const card = page.getByRole("status").filter({ hasText: "Clinic staff have been told" });
+  await expect(card.getByRole("link", { name: /\+910000000001/ })).toHaveAttribute("href", "tel:+910000000001");
+});
+
 test("emergency guidance shows on every message, including when the turn fails", async ({ page }) => {
   await stubBackend(page);
   await page.route("**/assistant/turn", (route) => route.fulfill({ status: 500, json: { detail: { message: "boom" } } }));
