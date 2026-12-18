@@ -1,8 +1,39 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 
-// Both branches are in India (IST). The server stores UTC and sends full-date labels.
-const BRANCH_OFFSET = "+05:30";
+// The server stores UTC and sends full-date labels. Times staff type are wall-clock times in the
+// branch's own timezone, which comes from GET /branches/{id}.
+
+// The UTC offset, in milliseconds, of an IANA timezone at an instant.
+function offsetAt(timeZone, instant) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(new Date(instant))
+      .map((p) => [p.type, Number(p.value)]),
+  );
+  const wall = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  return wall - instant;
+}
+
+// A datetime-local value ("2026-03-04T09:00") read in the branch timezone, as a UTC ISO string.
+function branchTimeToUtc(local, timeZone) {
+  const [date, time] = local.split("T");
+  const [y, m, d] = date.split("-").map(Number);
+  const [hh, mm] = time.split(":").map(Number);
+  const asUtc = Date.UTC(y, m - 1, d, hh, mm);
+  let instant = asUtc - offsetAt(timeZone, asUtc);
+  instant = asUtc - offsetAt(timeZone, instant); // settle across an offset change
+  return new Date(instant).toISOString();
+}
 
 const isoDay = (date) => date.toISOString().slice(0, 10);
 
@@ -24,7 +55,7 @@ function ConflictList({ conflicts }) {
   );
 }
 
-function TimeOffForm({ doctor, onChanged }) {
+function TimeOffForm({ doctor, timeZone, onChanged }) {
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [reason, setReason] = useState("");
@@ -39,8 +70,8 @@ function TimeOffForm({ doctor, onChanged }) {
       await api(`/staff/doctors/${doctor.id}/time-off`, {
         method: "POST",
         body: {
-          start_at: `${start}:00${BRANCH_OFFSET}`,
-          end_at: `${end}:00${BRANCH_OFFSET}`,
+          start_at: branchTimeToUtc(start, timeZone),
+          end_at: branchTimeToUtc(end, timeZone),
           reason: reason || null,
         },
       });
@@ -70,7 +101,7 @@ function TimeOffForm({ doctor, onChanged }) {
           Reason
           <input value={reason} onChange={(e) => setReason(e.target.value)} className="ml-1 rounded border px-1" />
         </label>
-        <button className="rounded bg-slate-800 px-3 text-white">Block time off</button>
+        <button disabled={!timeZone} className="rounded bg-slate-800 px-3 text-white disabled:opacity-50">Block time off</button>
       </div>
       {message && <p role="status" className="text-sm text-slate-700">{message}</p>}
       {conflicts.length > 0 && <ConflictList conflicts={conflicts} />}
@@ -78,10 +109,13 @@ function TimeOffForm({ doctor, onChanged }) {
   );
 }
 
-function WalkInBooking({ doctors, onBooked }) {
+function WalkInBooking({ doctors, timeZone, onBooked }) {
   const [services, setServices] = useState([]);
   const [form, setForm] = useState({ name: "", date_of_birth: "", doctor_id: "", service_id: "", start: "" });
   const [message, setMessage] = useState("");
+  // The walk-in person created for this name and date of birth. A refused booking keeps it, so a
+  // retry books that person instead of creating another profile.
+  const [person, setPerson] = useState(null);
 
   useEffect(() => {
     api("/services").then((data) => setServices(data.services ?? data)).catch(() => {});
@@ -92,20 +126,26 @@ function WalkInBooking({ doctors, onBooked }) {
     setMessage("");
     try {
       // The name is sent once to create the walk-in profile and is never shown again here.
-      const person = await api("/staff/walk-ins", {
-        method: "POST",
-        body: { name: form.name, date_of_birth: form.date_of_birth },
-      });
+      let walkIn = person;
+      if (!walkIn || walkIn.name !== form.name || walkIn.date_of_birth !== form.date_of_birth) {
+        const created = await api("/staff/walk-ins", {
+          method: "POST",
+          body: { name: form.name, date_of_birth: form.date_of_birth },
+        });
+        walkIn = { ...created, name: form.name, date_of_birth: form.date_of_birth };
+        setPerson(walkIn);
+      }
       await api("/staff/bookings", {
         method: "POST",
         body: {
-          account_id: person.account_id,
-          profile_id: person.profile_id,
+          account_id: walkIn.account_id,
+          profile_id: walkIn.profile_id,
           doctor_id: Number(form.doctor_id),
           service_id: Number(form.service_id),
-          start_at: `${form.start}:00${BRANCH_OFFSET}`,
+          start_at: branchTimeToUtc(form.start, timeZone),
         },
       });
+      setPerson(null);
       setForm({ name: "", date_of_birth: "", doctor_id: "", service_id: "", start: "" });
       setMessage("Walk-in booked.");
       onBooked();
@@ -129,14 +169,14 @@ function WalkInBooking({ doctors, onBooked }) {
           {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
         <input required type="datetime-local" aria-label="Start" value={form.start} onChange={set("start")} className="rounded border px-1" />
-        <button className="rounded bg-slate-800 px-3 text-white">Book walk-in</button>
+        <button disabled={!timeZone} className="rounded bg-slate-800 px-3 text-white disabled:opacity-50">Book walk-in</button>
       </div>
       {message && <p role="status">{message}</p>}
     </form>
   );
 }
 
-export default function Schedule() {
+export default function Schedule({ timeZone, branchError }) {
   const [doctors, setDoctors] = useState([]);
   const [appointments, setAppointments] = useState([]);
   const [error, setError] = useState("");
@@ -174,6 +214,7 @@ export default function Schedule() {
       <header>
         <h1 className="text-xl font-semibold">Branch schedule</h1>
       </header>
+      {branchError && <p role="alert" className="text-sm text-red-700">{branchError}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
 
       <section aria-label="Calendar" className="space-y-2">
@@ -210,7 +251,7 @@ export default function Schedule() {
 
       <section aria-label="Walk-in" className="space-y-2">
         <h2 className="font-medium">Walk-in booking</h2>
-        <WalkInBooking doctors={doctors} onBooked={load} />
+        <WalkInBooking doctors={doctors} timeZone={timeZone} onBooked={load} />
       </section>
 
       <section aria-label="Doctors" className="space-y-4">
@@ -218,7 +259,7 @@ export default function Schedule() {
         {doctors.map((d) => (
           <div key={d.id} className="rounded bg-white p-3 shadow">
             <h3 className="text-sm font-medium">{d.display_name} · {d.shift_name}</h3>
-            <TimeOffForm doctor={d} onChanged={load} />
+            <TimeOffForm doctor={d} timeZone={timeZone} onChanged={load} />
           </div>
         ))}
       </section>

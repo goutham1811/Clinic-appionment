@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 
-// Both branches are in India. The server sends UTC; staff see branch time with the full date.
-const BRANCH_TIMEZONE = "Asia/Kolkata";
-const when = (iso) =>
+// The server sends UTC; staff see branch time, in the branch's own timezone, with the full date.
+const when = (iso, timeZone) =>
   new Intl.DateTimeFormat("en-IN", {
-    timeZone: BRANCH_TIMEZONE,
+    timeZone,
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -14,9 +13,11 @@ const when = (iso) =>
     minute: "2-digit",
   }).format(new Date(iso));
 
-function Ticket({ id, onChanged }) {
+function Ticket({ id, timeZone, onChanged }) {
   const [ticket, setTicket] = useState(null);
+  // A load error replaces the ticket; a failed reply or acknowledge is shown beside it.
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [reply, setReply] = useState("");
 
   // Opening a ticket is the audited view; there is no other way to read a conversation.
@@ -34,24 +35,28 @@ function Ticket({ id, onChanged }) {
 
   async function send(event) {
     event.preventDefault();
+    setActionError("");
     try {
       await api(`/staff/handoffs/${id}/reply`, { method: "POST", body: { body: reply } });
-      setReply("");
-      await load();
-      onChanged();
     } catch (e) {
-      setError(e.message);
+      setActionError(e.message);
+      return;
     }
+    setReply("");
+    await load();
+    onChanged();
   }
 
   async function acknowledge() {
+    setActionError("");
     try {
       await api(`/staff/handoffs/${id}/acknowledge`, { method: "POST" });
-      await load();
-      onChanged();
     } catch (e) {
-      setError(e.message);
+      setActionError(e.message);
+      return;
     }
+    await load();
+    onChanged();
   }
 
   if (error) return <p role="alert" className="text-sm text-red-700">{error}</p>;
@@ -73,12 +78,13 @@ function Ticket({ id, onChanged }) {
             <li key={m.id}>
               <span className="font-medium">{m.sender === "staff" ? "Staff" : "Patient"}</span>
               {" · "}
-              <span className="text-slate-500">{when(m.created_at)}</span>
+              <span className="text-slate-500">{timeZone && when(m.created_at, timeZone)}</span>
               <p>{m.body}</p>
             </li>
           ))}
         </ul>
       </section>
+      {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
       {handoff.priority === "urgent" && !handoff.urgent_acknowledged && (
         <button onClick={acknowledge} className="rounded border px-2 py-1 text-sm">Acknowledge urgent</button>
       )}
@@ -95,7 +101,7 @@ function Ticket({ id, onChanged }) {
   );
 }
 
-export default function Inbox() {
+export default function Inbox({ active, timeZone, branchError }) {
   const [handoffs, setHandoffs] = useState([]);
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
@@ -109,11 +115,16 @@ export default function Inbox() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  // The Inbox stays mounted while another tab is shown, so the selected ticket and the reply draft
+  // survive a tab switch. The ticket list is refreshed each time the Inbox is shown again.
+  useEffect(() => {
+    if (active) load();
+  }, [active, load]);
 
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-4">
+    <main hidden={!active} className="mx-auto max-w-5xl space-y-4 p-4">
       <h1 className="text-xl font-semibold">Inbox</h1>
+      {branchError && <p role="alert" className="text-sm text-red-700">{branchError}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <div className="grid gap-4 md:grid-cols-[18rem_1fr]">
         <ul aria-label="Open tickets" className="space-y-2">
@@ -125,12 +136,12 @@ export default function Inbox() {
                 className="w-full rounded bg-white p-2 text-left text-sm shadow"
               >
                 Ticket {h.id} · {h.priority} · {h.reason_code}
-                <span className="block text-slate-500">Opened {when(h.opened_at)}</span>
+                <span className="block text-slate-500">Opened {timeZone && when(h.opened_at, timeZone)}</span>
               </button>
             </li>
           ))}
         </ul>
-        {selected && <Ticket key={selected} id={selected} onChanged={load} />}
+        {selected && <Ticket key={selected} id={selected} timeZone={timeZone} onChanged={load} />}
       </div>
     </main>
   );

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, setToken } from "./api.js";
 import Inbox from "./Inbox.jsx";
 import Schedule from "./Schedule.jsx";
@@ -52,7 +52,20 @@ function Login({ onLoggedIn, notice }) {
 export default function App() {
   const [session, setSession] = useState(null);
   const [view, setView] = useState("schedule");
+  // The Inbox mounts on first visit and then stays mounted, so a tab switch keeps its state.
+  const [inboxOpened, setInboxOpened] = useState(false);
   const [signOutNotice, setSignOutNotice] = useState("");
+  const [timeZone, setTimeZone] = useState(null);
+  const [branchError, setBranchError] = useState("");
+  const branchId = session?.branch_id;
+  useEffect(() => {
+    if (branchId == null) return;
+    setTimeZone(null);
+    setBranchError("");
+    api(`/branches/${branchId}`)
+      .then((branch) => setTimeZone(branch.timezone))
+      .catch(() => setBranchError("We could not load the branch timezone. Reload the page before booking or blocking time."));
+  }, [branchId]);
   if (!session) return <Login onLoggedIn={setSession} notice={signOutNotice} />;
   const signOut = () => {
     // The request takes the token before it is cleared. The browser signs out at once, whether or
@@ -65,15 +78,21 @@ export default function App() {
     setToken(null);
     setSession(null);
     setView("schedule");
+    setInboxOpened(false);
+  };
+  const showInbox = () => {
+    setView("inbox");
+    setInboxOpened(true);
   };
   return (
     <>
       <nav aria-label="Portal" className="mx-auto flex max-w-5xl gap-4 px-4 pt-4 text-sm">
         <button onClick={() => setView("schedule")} aria-current={view === "schedule"} className="underline">Schedule</button>
-        <button onClick={() => setView("inbox")} aria-current={view === "inbox"} className="underline">Inbox</button>
+        <button onClick={showInbox} aria-current={view === "inbox"} className="underline">Inbox</button>
         <button onClick={signOut} className="ml-auto underline">Sign out</button>
       </nav>
-      {view === "inbox" ? <Inbox /> : <Schedule />}
+      {inboxOpened && <Inbox active={view === "inbox"} timeZone={timeZone} branchError={branchError} />}
+      {view === "schedule" && <Schedule timeZone={timeZone} branchError={branchError} />}
     </>
   );
 }
