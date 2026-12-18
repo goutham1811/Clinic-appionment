@@ -76,4 +76,5 @@ No patient data is copied into staging, tests or fixtures; the seed data is inve
 4. Run `alembic upgrade head`. It creates the schema and installs the default policies and
    retention rows (`app/defaults.py`), which every environment needs. Run `python -m seed.load`
    only in local and staging: production never gets the demo clinic.
+   Waitlist retention: an expired waitlist entry is kept 30 days after its window ends, then removed (class `expired_waitlist_entry`, plan D58). No migration was added, so re-run the defaults install on any existing database: call `install_defaults(conn)` from `app.defaults` inside an `engine.begin()` block (idempotent; existing rows are left alone).
 5. Check `/health` and the `pg_stat_ssl` query above.
