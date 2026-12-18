@@ -5,6 +5,9 @@ import { api } from "../api.js";
 export default function DependentForm({ onAdded, onSessionEnded }) {
   const [form, setForm] = useState({ name: "", relationship: "child", date_of_birth: "", guardian_consent: false });
   const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  // A ref, not the state, so a second submit before the re-render is still refused.
+  const inFlight = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -16,6 +19,9 @@ export default function DependentForm({ onAdded, onSessionEnded }) {
 
   const submit = async (event) => {
     event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
     setError(null);
     try {
       const profile = await api("/profiles", { method: "POST", body: form });
@@ -25,6 +31,9 @@ export default function DependentForm({ onAdded, onSessionEnded }) {
       if (!mounted.current) return;
       if (err.status === 401) return onSessionEnded(err.message);
       setError(err);
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
 
@@ -54,7 +63,7 @@ export default function DependentForm({ onAdded, onSessionEnded }) {
           {error.message}
         </p>
       )}
-      <button className="min-h-11 rounded bg-teal-700 px-4 text-white" type="submit">
+      <button className="min-h-11 rounded bg-teal-700 px-4 text-white" type="submit" disabled={busy}>
         Add dependent
       </button>
     </form>

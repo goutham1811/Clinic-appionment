@@ -19,6 +19,7 @@ export default function AppointmentCard({ card, onSessionEnded }) {
     setState((s) => ({ ...s, busy: true, error: null }));
     try {
       const data = await api(`${base}/${state.id}/${action}`, { method: "POST" });
+      if (!mounted.current) return;
       setState((s) => ({ ...s, busy: false, ...apply(data) }));
     } catch (err) {
       if (!mounted.current) return;
@@ -33,6 +34,7 @@ export default function AppointmentCard({ card, onSessionEnded }) {
     setState((s) => ({ ...s, busy: true, error: null }));
     try {
       const data = await api(`/holds/${state.id}/hold-again`, { method: "POST" });
+      if (!mounted.current) return;
       setState((s) => ({ ...s, busy: false, id: data.id, label: data.label, doctor_name: data.doctor_name, error: null, canHoldAgain: false }));
     } catch (err) {
       if (!mounted.current) return;
