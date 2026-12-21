@@ -265,6 +265,28 @@ test.describe("doctors", () => {
     expect(api.bodies.at(-1).body).toEqual({ display_name: "Dr. Test Rao Jr" });
   });
 
+  test("a refused bio or a too-long name gets the general wording, not another field's", async ({ page }) => {
+    await stubAdmin(page);
+    const refusals = [
+      { type: "string_too_long", loc: ["body", "bio"], msg: "String should have at most 2000 characters", input: "x" },
+      { type: "string_too_long", loc: ["body", "display_name"], msg: "String should have at most 200 characters", input: "x" },
+    ];
+    await page.route("**/admin/doctors/1", (route) =>
+      route.request().method() === "PATCH" ? route.fulfill({ status: 422, json: { detail: [refusals.shift()] } }) : route.fallback(),
+    );
+    await signIn(page, "doctors");
+    await card(page, RAO).getByRole("button", { name: fill(T.doctors.editButton, { name: RAO }) }).click();
+    const form = page.getByRole("form", { name: fill(T.doctors.editTitle, { name: RAO }) });
+    await form.getByLabel(T.doctors.fieldBio).fill("Family doctor.");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.common.validationFallback);
+    await form.getByLabel(T.doctors.fieldName).fill("Dr. Test Rao the Second");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.common.validationFallback);
+    expect(refusals).toEqual([]);
+    await expect(form).toBeVisible();
+  });
+
   test("deactivating a doctor needs a confirm step; a refusal shows only the count; activating does not need one", async ({ page }) => {
     const api = await stubAdmin(page);
     api.doctorUpcoming = 4;

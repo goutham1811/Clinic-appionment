@@ -6,7 +6,6 @@ const PRICE_FIELDS = ["price", "price_override"];
 const MINUTE_FIELDS = ["duration_min", "buffer_min"];
 const NAME_FIELDS = ["name", "display_name", "appointment_type"];
 const POLICY_TEXT_FIELDS = ["title", "body"];
-const at = (loc, fields) => (loc ?? []).some((part) => fields.includes(part));
 
 // A refused policy value names its limits ("... must be a whole number from 1 to 10000."): the page
 // shows the API's limits in its own words, never the message itself.
@@ -29,11 +28,13 @@ export function explain(error, words = {}) {
     if (/a shift cannot start and end at the same time/i.test(message)) return text.errors.invalid_shift;
     if (/staffed hours cannot start and end at the same time/i.test(message)) return text.common.hoursSame;
     if ((first.loc ?? []).includes("days")) return text.branches.hoursNoDays;
-    if (TIME_FIELDS.includes(first.loc?.at(-1))) return text.common.timeFormat;
-    if (at(first.loc, PRICE_FIELDS)) return text.common.priceFormat;
-    if (at(first.loc, MINUTE_FIELDS)) return text.common.minutesFormat;
-    if (at(first.loc, NAME_FIELDS)) return text.common.nameEmpty;
-    if (at(first.loc, POLICY_TEXT_FIELDS)) return text.policies.textEmpty;
+    const field = first.loc?.at(-1);
+    const empty = first.type !== "string_too_long";
+    if (TIME_FIELDS.includes(field)) return text.common.timeFormat;
+    if (PRICE_FIELDS.includes(field)) return text.common.priceFormat;
+    if (MINUTE_FIELDS.includes(field)) return text.common.minutesFormat;
+    if (empty && NAME_FIELDS.includes(field)) return text.common.nameEmpty;
+    if (empty && POLICY_TEXT_FIELDS.includes(field)) return text.policies.textEmpty;
     return text.common.validationFallback;
   }
   if (detail?.code === "invalid_policy") return policyRefusal(String(detail.message ?? ""));
