@@ -12,8 +12,20 @@ hold passwords, TOTP secrets, names or email addresses.
 Screens (issue #171): the admin portal is `frontend/admin.html` (`/admin.html` in the dev server). It
 signs in through `POST /staff/auth/login` with the authenticator code and takes only the `admin`
 role. Branches (add, edit, staffed hours, activate and deactivate, with the `missing` reasons in
-plain words) and Shifts have screens. Everything else in the table below is still API-only until its
-page lands. All the wording on the pages is in `frontend/src/admin/admin-text.json`.
+plain words) and Shifts have screens, and so do:
+
+- Services and prices: edit every field `PATCH` takes, take off sale (with a confirm step) and put
+  back on sale. The page shows the price as the API returns it.
+- Doctors: edit the name and bio, activate and deactivate (with a confirm step), and a details view
+  from `GET /admin/doctors/{id}` with the working days and the services offered. There the per-doctor
+  price is set or cleared, a service is offered (`PUT`) or stopped (`DELETE`, with a confirm step).
+- Policies: the typed value, the title and the text. A refused value is shown with the limits the
+  API names; the saved notice gives the new version number. No route reads earlier versions.
+
+No route lists specialties, so adding a doctor or a service has no screen (#180); `PATCH
+/admin/doctors/{id}` takes no `shift_id`, so neither does changing a doctor's shift (#181). Users,
+reports and monitoring are still API-only until their pages land. All the wording on the pages is in
+`frontend/src/admin/admin-text.json`.
 
 | What | Route | Notes |
 |---|---|---|

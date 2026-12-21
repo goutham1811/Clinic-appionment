@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, setToken } from "../api.js";
 import Branches from "./Branches.jsx";
+import Doctors from "./Doctors.jsx";
 import Login from "./Login.jsx";
+import Policies from "./Policies.jsx";
+import Services from "./Services.jsx";
 import Shifts from "./Shifts.jsx";
 import { AdminContext } from "./context.js";
 import text from "./text.js";
@@ -13,6 +16,9 @@ import { secondary } from "./ui.jsx";
 const PAGES = [
   { id: "branches", label: text.nav.branches, View: Branches },
   { id: "shifts", label: text.nav.shifts, View: Shifts },
+  { id: "services", label: text.nav.services, View: Services },
+  { id: "doctors", label: text.nav.doctors, View: Doctors },
+  { id: "policies", label: text.nav.policies, View: Policies },
 ];
 const routeFromHash = () => PAGES.find((p) => `#/${p.id}` === window.location.hash) ?? PAGES[0];
 

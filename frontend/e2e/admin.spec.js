@@ -23,7 +23,7 @@ test.describe("sign-in", () => {
     expect(api.loginBodies[0].email === CREDENTIALS.email).toBe(true);
     expect(api.loginBodies[0].password === CREDENTIALS.password).toBe(true);
     expect(api.loginBodies[0].totp_code === CREDENTIALS.code).toBe(true);
-    expect(api.auth.length).toBeGreaterThan(0);
+    await expect.poll(() => api.auth.length).toBeGreaterThan(0); // the list request can land after the heading shows
     expect(api.auth.every((a) => a === `Bearer ${TOKEN}`)).toBe(true);
   });
 
@@ -618,7 +618,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await tab(page, T.nav.shifts);
     await page.keyboard.press("Enter");
     await expect(heading(page, T.shifts.title)).toBeFocused();
-    await page.getByRole("link", { name: T.nav.shifts }).focus();
+    await page.getByRole("link", { name: T.nav.policies }).focus(); // the last page in the navigation
     await tab(page, T.site.signOut);
     await page.keyboard.press("Enter");
     await expect(heading(page, T.login.title)).toBeFocused();
