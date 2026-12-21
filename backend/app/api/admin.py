@@ -60,8 +60,14 @@ def transaction(request: Request) -> Iterator[Connection]:
 @contextmanager
 def read_only(request: Request) -> Iterator[Connection]:
     """A plain connection for a route that changes nothing: no write transaction is opened."""
-    with request.app.state.engine.connect() as conn:
-        yield conn
+    try:
+        with request.app.state.engine.connect() as conn:
+            yield conn
+    except config.AdminError as error:  # e.g. a doctor that does not exist
+        raise HTTPException(
+            status_code=error.status,
+            detail={"code": error.code, "message": error.message, **error.extra},
+        ) from None
 
 
 def _now(request: Request):
@@ -374,6 +380,13 @@ def list_doctors(
 ) -> dict:
     with read_only(request) as conn:
         return {"doctors": config.list_doctors(conn, branch_id)}
+
+
+@router.get("/doctors/{doctor_id}")
+def doctor_details(doctor_id: int, _admin: Admin, request: Request) -> dict:
+    """One doctor with working days and assigned services (configuration data only)."""
+    with read_only(request) as conn:
+        return config.doctor_details(conn, doctor_id)
 
 
 @router.post("/doctors", status_code=201)
