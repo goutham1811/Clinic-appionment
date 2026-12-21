@@ -120,9 +120,9 @@ as. Re-run `python -m seed.dev_users` to bring the demo patients back.
 
 The admin login now works in the portal at `/admin.html`, on the same `/staff/auth/login` as the staff
 portal, and it accepts only an admin (the staff portal still refuses an admin). Branches, Shifts,
-Services and prices, Doctors and Policies have screens; users and reports are still on the API only
-(the `/admin/...` routes, see `docs/admin-config.md`), and adding a doctor or a service, or changing a
-doctor's shift or specialty, has no route yet.
+Services and prices, Doctors and Policies have screens; users, reports and monitoring are still on the
+API only (the `/admin/...` routes, see `docs/admin-config.md`). Adding a doctor or a service, changing a
+doctor's shift or specialty, and an audit view of configuration changes (#174) have no route yet.
 
 ## 6. Patient sign-in code and the local chat
 
@@ -167,7 +167,7 @@ The image check CI runs, locally: from the repository root,
 
 ## What is still missing or limited
 
-- Admin screens: Branches, Shifts, Services and prices, Doctors and Policies exist. Users and reports are API-only until their pages land (issue #171). Adding a doctor or a service needs a route that lists specialties (#180); changing a doctor's shift or specialty needs `shift_id` or `specialty_id` on `PATCH /admin/doctors/{id}` (#181).
+- Admin screens: Branches, Shifts, Services and prices, Doctors and Policies exist. Users, reports and monitoring are API-only until their pages land (issue #171). An audit view of configuration changes has no read route yet (#174). Adding a doctor or a service needs a route that lists specialties (#180); changing a doctor's shift or specialty needs `shift_id` or `specialty_id` on `PATCH /admin/doctors/{id}` (#181).
 - The Celery worker has its own in-memory fake SMS provider. A message the worker sends (such as a
   reminder) cannot be read with `/__dev/last-sms`, which reads the backend process only. Login
   codes are sent by the backend, so those work.

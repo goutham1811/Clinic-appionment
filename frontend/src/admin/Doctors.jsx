@@ -211,7 +211,8 @@ export default function Doctors() {
   const [confirming, setConfirming] = useState(null); // the id of the doctor being deactivated
   const [details, setDetails] = useState({}); // doctor id -> "loading", "failed" or the API's details
   const [rowMode, setRowMode] = useState(null); // { type: "price" or "unassign", doctorId, serviceId }
-  const opened = useRef(new Set()); // the details asked for and not closed since, so a late answer is dropped
+  const opened = useRef(new Map()); // doctor id -> the number of the details request still wanted; a late or older answer is dropped
+  const asked = useRef(0);
   const focus = useFocusTargets();
 
   useEffect(() => {
@@ -238,11 +239,13 @@ export default function Doctors() {
       setRowMode((mode) => (mode?.doctorId === doctor.id ? null : mode)); // a form in the hidden part closes
       return setDetails(({ [doctor.id]: _, ...rest }) => rest);
     }
-    opened.current.add(doctor.id);
+    const request = (asked.current += 1);
+    opened.current.set(doctor.id, request);
+    const wanted = () => opened.current.get(doctor.id) === request; // still open, and opened by this request
     setDetails((all) => ({ ...all, [doctor.id]: "loading" }));
     call(`/admin/doctors/${doctor.id}`)
-      .then((data) => opened.current.has(doctor.id) && setDetails((all) => ({ ...all, [doctor.id]: data })))
-      .catch(() => opened.current.has(doctor.id) && setDetails((all) => ({ ...all, [doctor.id]: "failed" })));
+      .then((data) => wanted() && setDetails((all) => ({ ...all, [doctor.id]: data })))
+      .catch(() => wanted() && setDetails((all) => ({ ...all, [doctor.id]: "failed" })));
   };
 
   const save = (doctor, values) =>

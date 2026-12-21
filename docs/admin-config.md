@@ -26,7 +26,8 @@ No route lists specialties, so adding a doctor or a service has no screen (#180)
 /admin/doctors/{id}` takes no `shift_id` or `specialty_id`, so neither does changing a doctor's
 shift or specialty (#181). `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
 optional text of a typed policy can be changed but not removed once set. Users,
-reports and monitoring are still API-only until their pages land. All the wording on the pages is in
+reports and monitoring are still API-only until their pages land, and no route reads the audit log
+yet, so there is no audit view (#174). All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
 
 | What | Route | Notes |

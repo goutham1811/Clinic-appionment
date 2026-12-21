@@ -27,17 +27,19 @@ export const danger = "min-h-11 rounded border border-red-700 bg-white px-4 text
 
 // Registers the controls a page may need to focus, and moves focus to one after the render that
 // follows an action. A control that an action removes or replaces hands focus to a named neighbour
-// instead of dropping it on the page body.
+// instead of dropping it on the page body. A target whose control is not there by the render after
+// next is dropped (its part of the page was closed meanwhile), so it can never pull focus later.
 export function useFocusTargets(initial = null) {
   const elements = useRef(new Map());
   const wanted = useRef(initial); // a form passes its first field, so focus lands there on mount
+  const waited = useRef(0); // renders the wanted target has not been found in
   useEffect(() => {
     if (wanted.current == null) return;
     const el = elements.current.get(wanted.current);
     if (el) {
       wanted.current = null;
       el.focus();
-    }
+    } else if ((waited.current += 1) > 1) wanted.current = null;
   });
   return {
     register: (key) => (el) => {
@@ -46,6 +48,7 @@ export function useFocusTargets(initial = null) {
     },
     focusAfterRender: (key) => {
       wanted.current = key;
+      waited.current = 0;
     },
   };
 }

@@ -33,6 +33,7 @@ export default function Admin() {
   const idleTimer = useRef(null);
   const idleSeconds = useRef(null);
   const generation = useRef(0); // changes at every sign-in and sign-out, so a late answer can be told apart
+  const live = useRef(false); // a session is open: a page's notice after sign-out or expiry is dropped
 
   useEffect(() => () => clearTimeout(idleTimer.current), []);
 
@@ -52,6 +53,7 @@ export default function Admin() {
     clearTimeout(idleTimer.current);
     idleSeconds.current = null;
     generation.current += 1;
+    live.current = false;
     setToken(null);
     setSession(null);
     setSaved("");
@@ -87,6 +89,9 @@ export default function Admin() {
   const signedIn = ({ idleSeconds: seconds }) => {
     idleSeconds.current = seconds;
     generation.current += 1;
+    live.current = true;
+    setSaved(""); // nothing from the session before is shown in this one
+    setError("");
     setNotice("");
     setEnded(false);
     setSession({});
@@ -116,7 +121,13 @@ export default function Admin() {
       setPending(false);
     }
   }, []);
-  const notify = useCallback((kind, message) => (kind === "error" ? setError(message) : setSaved(message)), []);
+  // One notice at a time: a new one clears the other region. A page that answers after its session
+  // ended (a 401 already signed the admin out) writes nothing.
+  const notify = useCallback((kind, message) => {
+    if (!live.current) return;
+    setSaved(kind === "error" ? "" : message);
+    setError(kind === "error" ? message : "");
+  }, []);
 
   if (!session) return <Login onSignedIn={signedIn} notice={notice} focusHeading={ended} />;
 

@@ -232,6 +232,8 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
       await page.getByRole("button", { name: T.common.cancel }).click();
       await page.getByRole("button", { name: fill(T.doctors.unassign, { name: "Follow-up visit" }) }).click();
+      await expect(page.getByRole("group", { name: fill(T.doctors.unassignTitle, { name: "Follow-up visit" }) })).toBeVisible();
+      await scan(page); // the unassign confirm step itself
       await page.getByRole("button", { name: T.doctors.unassignYes }).click();
       await expect(page.getByRole("alert")).toContainText("1"); // a refusal on screen
       await scan(page);

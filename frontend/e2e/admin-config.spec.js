@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
 
 // Issue #171, PR B: Services and prices, Doctors (details, per-doctor price, unassign, edit, status)
 // and Policies. The backend is stubbed with synthetic data built from the contract
@@ -943,5 +943,122 @@ test.describe("the stub's answers are the contract's shapes", () => {
     const money = new RegExp(CONTRACT.money);
     for (const price of [...find("GET", /^\/admin\/services$/).flatMap((j) => j.services.map((s) => s.price)), ...details.flatMap((d) => d.services.flatMap((s) => [s.price, s.price_override]))].filter((p) => p !== null))
       expect(price).toMatch(money);
+  });
+});
+
+// ---- independent review of PR B: notices, session end, focus targets and late answers ----
+
+// Signs in again on the sign-in screen the page is showing, without reloading it.
+async function signInAgain(page) {
+  await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
+  await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
+  await page.getByLabel(T.login.code).fill(CREDENTIALS.code);
+  await page.getByRole("button", { name: T.login.submit }).click();
+}
+
+test.describe("notices and session end", () => {
+  test("an Offer with no service chosen after a saved change shows only the new error, not the old saved notice", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openDetails(page, "Dr. Test Iyer");
+    await page.getByLabel(T.doctors.fieldService, { exact: true }).selectOption({ label: "General consultation" });
+    await page.getByRole("button", { name: T.doctors.addButton }).click();
+    await expect(status(page)).toHaveText(fill(T.doctors.serviceAdded, { doctor: "Dr. Test Iyer", service: "General consultation" }));
+    await page.getByRole("button", { name: T.doctors.addButton }).click();
+    await expect(alert(page)).toHaveText(T.doctors.chooseFirst);
+    await expect(status(page)).toHaveText("");
+  });
+
+  for (const [route, open, form, save] of [
+    ["services", (page) => card(page, "Follow-up visit").getByRole("button", { name: fill(T.services.editButton, { name: "Follow-up visit" }) }).click(), fill(T.services.editTitle, { name: "Follow-up visit" }), async (form) => form.getByLabel(T.services.fieldPrice).fill("310")],
+    ["branches", (page) => card(page, "Clinic South").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click(), fill(T.branches.editTitle, { name: "Clinic South" }), async (form) => form.getByLabel(T.branches.fieldName).fill("Clinic South 2")],
+  ]) {
+    test(`a session that ends during a save on ${route} leaves no stale alert after signing in again`, async ({ page }) => {
+      const api = await stubAdmin(page);
+      await signIn(page, route);
+      await open(page);
+      const edit = page.getByRole("form", { name: form });
+      await save(edit);
+      api.expire = true;
+      await edit.getByRole("button", { name: T.common.save }).click();
+      await expect(heading(page, T.login.title)).toBeFocused();
+      await expect(alert(page)).toHaveText(T.session.expired);
+      api.expire = false;
+      await signInAgain(page);
+      await expect(heading(page, T[route].title)).toBeVisible();
+      await expect(alert(page)).toHaveText("");
+      await expect(status(page)).toHaveText("");
+    });
+  }
+});
+
+test.describe("focus targets and late answers in doctor details", () => {
+  test("details hidden during an in-flight price save and opened again: focus stays on the toggle", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openDetails(page);
+    await row(page, "General consultation").getByRole("button", { name: fill(T.doctors.setPrice, { name: "General consultation" }) }).click();
+    await page.getByLabel(T.doctors.fieldOwnPrice).fill("900");
+    api.slow = 800;
+    await page.getByRole("form", { name: fill(T.doctors.priceTitle, { name: "General consultation" }) }).getByRole("button", { name: T.common.save }).click();
+    await card(page, RAO).getByRole("button", { name: fill(T.doctors.hideDetails, { name: RAO }) }).focus();
+    await page.keyboard.press("Enter"); // hide while the save is in flight
+    await expect(status(page)).toHaveText(fill(T.doctors.priceSaved, { doctor: RAO, price: "900.00", service: "General consultation" }));
+    api.slow = 0;
+    await focusIs(page, fill(T.doctors.showDetails, { name: RAO }));
+    await page.keyboard.press("Enter"); // open them again
+    await expect(row(page, "General consultation")).toBeVisible();
+    await focusIs(page, fill(T.doctors.hideDetails, { name: RAO })); // not pulled to the service's heading
+  });
+
+  test("details hidden and opened again before the first answer: a late, older answer does not replace the newer one", async ({ page }) => {
+    const api = await stubAdmin(page);
+    let asked = 0;
+    let olderAnswered = false;
+    await page.route("**/admin/doctors/1", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      asked += 1;
+      if (asked > 1) return route.fallback();
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const doctor = api.doctors.find((d) => d.id === 1);
+      await route.fulfill({ json: { ...doctor, working_hours: [], services: [] } }); // an older state
+      olderAnswered = true;
+    });
+    await signIn(page, "doctors");
+    const toggle = (name) => card(page, RAO).getByRole("button", { name: fill(name, { name: RAO }) });
+    await toggle(T.doctors.showDetails).click();
+    await toggle(T.doctors.hideDetails).click();
+    await toggle(T.doctors.showDetails).click();
+    await expect(row(page, "General consultation")).toBeVisible();
+    await expect.poll(() => olderAnswered, { timeout: 5000 }).toBe(true);
+    await page.waitForTimeout(200); // let the older answer reach the page
+    await expect(row(page, "General consultation")).toBeVisible();
+    await expect(page.getByText(T.doctors.noDays)).toHaveCount(0);
+  });
+
+  test("keyboard Cancel on the per-doctor price form and the doctor form returns to the button that opened it", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openDetails(page);
+    const set = fill(T.doctors.setPrice, { name: "General consultation" });
+    await row(page, "General consultation").getByRole("button", { name: set }).focus();
+    await page.keyboard.press("Enter");
+    await focusIs(page, T.doctors.fieldOwnPrice);
+    await tab(page, T.common.save);
+    await tab(page, T.common.cancel);
+    await page.keyboard.press("Enter");
+    await focusIs(page, set);
+    await tab(page, fill(T.doctors.unassign, { name: "General consultation" }));
+
+    const edit = fill(T.doctors.editButton, { name: RAO });
+    await card(page, RAO).getByRole("button", { name: edit }).focus();
+    await page.keyboard.press("Enter");
+    await focusIs(page, T.doctors.fieldName);
+    await tab(page, T.doctors.fieldBio);
+    await tab(page, T.common.save);
+    await tab(page, T.common.cancel);
+    await page.keyboard.press("Enter");
+    await focusIs(page, edit);
+    await tab(page, fill(T.doctors.hideDetails, { name: RAO }));
   });
 });
