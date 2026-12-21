@@ -44,6 +44,9 @@
       "The front desk is told about each confirmed future appointment so it can handle them manually, with you directly.",
       "You will be signed out. You cannot undo this."
     ],
+    "_draftNote_confirmation": "DRAFT pending #23. These two are the confirmation the server returns; they must match app/privacy.py exactly (a backend test checks it).",
+    "doneMessage": "Your request is done: your chats and saved memory are deleted.",
+    "keptMessage": "Your request is done: your chats and saved memory are deleted and your details are removed. Your upcoming appointments remain, and reminders for them are stopped. The clinic front desk has been told and will handle them with you directly.",
     "signedOut": "You have been signed out.",
     "openButton": "Delete my data…",
     "confirmHeading": "Confirm deletion",

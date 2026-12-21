@@ -9,22 +9,58 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from app.privacy import DONE_MESSAGE, KEPT_MESSAGE
+from tests.factories import make_account
+from tests.test_privacy import (
+    PHONE_B,
+    PLACEHOLDER,
+    _request_deletion,
+    _staff_inbox,
+    _two_branch_patient,
+    scalar,
+)
 
 TEXT = json.loads(
     (Path(__file__).resolve().parents[2] / "frontend/src/legal-text.json").read_text()
 )
-DELETION = " ".join(
-    TEXT["deletion"]["deletedNow"] + TEXT["deletion"]["kept"] + TEXT["deletion"]["next"]
-).lower()
+DELETION = TEXT["deletion"]
 
 
-def test_the_deletion_page_names_what_the_confirmation_names():
-    for phrase in ("chats", "memory", "reminders", "front desk", "manually"):
-        assert phrase in DELETION
-    assert "reminders" in KEPT_MESSAGE and "front desk" in KEPT_MESSAGE
-    assert "token" in DELETION and "retention period ends" in DELETION
-    assert "confirmed future appointments stay" in DELETION
+def test_the_wording_file_holds_the_exact_confirmations_the_server_returns():
+    assert DELETION["doneMessage"] == DONE_MESSAGE
+    assert DELETION["keptMessage"] == KEPT_MESSAGE
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_a_deletion_with_upcoming_appointments_returns_the_kept_wording_and_tells_the_front_desk(
+    client, sms, db, clock, settings
+):
+    first, _other, _here, _there = _two_branch_patient(db, clock)
+
+    response = _request_deletion(client, sms)
+
+    assert response.json()["message"] == DELETION["keptMessage"]
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE reason_code = 'deletion_requested'") == 2
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE summary IS NOT NULL") == 0
+    assert scalar(db, "SELECT count(*) FROM handoff_messages") == 0
+    inbox, _ = _staff_inbox(client, db, settings, clock, first)
+    assert [h["placeholder"] for h in inbox] == [PLACEHOLDER]
+    assert PHONE_B not in str(inbox)
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_a_deletion_with_nothing_upcoming_returns_the_done_wording_and_no_ticket(
+    client, sms, db, clock
+):
+    with db.begin() as conn:
+        make_account(conn, PHONE_B)
+
+    response = _request_deletion(client, sms)
+
+    assert response.json()["message"] == DELETION["doneMessage"]
+    assert scalar(db, "SELECT count(*) FROM handoffs") == 0
 
 
 def test_the_page_promises_no_deadline_the_plan_does_not_set():

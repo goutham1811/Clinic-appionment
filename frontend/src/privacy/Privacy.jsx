@@ -27,7 +27,10 @@ export default function Privacy() {
   const first = useRef(true);
 
   useEffect(() => {
-    const onHash = () => setPage(routeFromHash());
+    const onHash = () => {
+      setPage(routeFromHash());
+      setDeleted(false);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);

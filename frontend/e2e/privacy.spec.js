@@ -173,6 +173,19 @@ test("a deletion with nothing upcoming does not claim appointments remain", asyn
   await expect(done).not.toContainText("remain");
 });
 
+test("returning to the delete page after deleting asks for sign-in again", async ({ page }) => {
+  await stubApi(page);
+  await signIn(page, "delete");
+  await page.getByRole("button", { name: "Delete my data…" }).click();
+  await page.getByLabel(/I understand/).check();
+  await page.getByRole("button", { name: "Yes, delete my data now" }).click();
+  await expect(page.getByRole("status")).toBeVisible();
+  await page.getByRole("link", { name: "Privacy notice" }).click();
+  await page.getByRole("link", { name: "Delete my data" }).click();
+  await expect(page.getByRole("form", { name: "Verify your phone" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete my data…" })).toHaveCount(0);
+});
+
 test("Escape or Cancel backs out of the deletion confirmation", async ({ page }) => {
   const api = await stubApi(page);
   await signIn(page, "delete");
