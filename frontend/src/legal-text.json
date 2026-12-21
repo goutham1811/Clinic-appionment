@@ -33,6 +33,7 @@
       "Your saved SMS choices and any waiting-list entries are removed."
     ],
     "keptHeading": "What is kept, and for how long",
+    "_draftNote_kept": "The last item below (confirmed future appointments stay, reminders stop) and the 'told about each confirmed future appointment' item under 'next' are DRAFT pending the legal advisor under #23. They describe what the backend does today (documented in docs/privacy.md as an owner decision) but are not in the plan's decision log (section 12 and D35 only say minimal appointment rows are kept until retention ends). Not approved.",
     "kept": [
       "Your name and phone number are replaced by a token, so the clinic can no longer tell who the records belong to.",
       "Appointment records are kept until their retention period ends, then removed. Retention is set by the clinic and the legal advisor; the current setting is 3 years from the visit date.",
