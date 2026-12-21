@@ -1,4 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 // Issue #172: the patient privacy pages (privacy.html). The backend is stubbed with synthetic data.
@@ -15,7 +16,7 @@ const FACTS = [
 ];
 
 // One stub for the whole privacy API. `calls` records "METHOD path" so a test can count requests.
-async function stubApi(page, { facts = FACTS, sms = true, kept = 0, deleteStatus = 200 } = {}) {
+async function stubApi(page, { facts = FACTS, sms = true, kept = 0, deleteStatus = 200, slow = 0 } = {}) {
   const state = { facts: [...facts], sms, calls: [], auth: [] };
   await page.route("**/auth/otp/request", (route) => route.fulfill({ json: { status: "sent" } }));
   await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "tok-1" } }));
@@ -24,6 +25,7 @@ async function stubApi(page, { facts = FACTS, sms = true, kept = 0, deleteStatus
     const path = new URL(req.url()).pathname;
     state.calls.push(`${req.method()} ${path}`);
     state.auth.push(req.headers().authorization);
+    if (slow) await new Promise((resolve) => setTimeout(resolve, slow));
     if (state.expire) return route.fulfill({ status: 401, json: { detail: { code: "session_expired", message: "Your session has ended. Please sign in again." } } });
     if (path === "/account/memory" && req.method() === "GET") return route.fulfill({ json: { facts: state.facts } });
     if (path === "/account/memory" && req.method() === "DELETE") {
@@ -326,4 +328,117 @@ test.describe("axe scan and mobile width (UI-09)", () => {
       });
     });
   }
+});
+
+const LEGAL = JSON.parse(readFileSync(new URL("../src/legal-text.json", import.meta.url), "utf8"));
+const LEGAL_STRINGS = (function flat(v, key = "") {
+  if (typeof v === "string") return key.startsWith("_") ? [] : [v];
+  return Object.entries(v).flatMap(([k, x]) => flat(x, k));
+})(LEGAL);
+
+test.describe("focus after a delete (keyboard users must not lose their place)", () => {
+  const active = (page) => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim() ?? document.activeElement?.tagName);
+
+  test("deleting one fact moves focus to the next fact's Delete button, and announces it", async ({ page }) => {
+    await stubApi(page);
+    await signIn(page, "memory");
+    const first = page.getByRole("button", { name: "Delete memory: language" });
+    await first.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Delete memory: branch" })).toBeFocused();
+    await expect(page.getByRole("status")).toHaveText("Deleted memory: language");
+  });
+
+  test("deleting the last fact moves focus to the empty-state message, not the page body", async ({ page }) => {
+    await stubApi(page, { facts: [FACTS[0]] });
+    await signIn(page, "memory");
+    await page.getByRole("button", { name: "Delete memory: language" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/does not remember anything/i)).toBeFocused();
+  });
+
+  test("deleting the last of several facts focuses the previous one", async ({ page }) => {
+    await stubApi(page);
+    await signIn(page, "memory");
+    await page.getByRole("button", { name: "Delete memory: branch" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Delete memory: language" })).toBeFocused();
+  });
+
+  test("delete all: the confirmation opens on Cancel, never on the destructive button; focus ends on the empty state", async ({ page }) => {
+    await stubApi(page);
+    await signIn(page, "memory");
+    await page.getByRole("button", { name: "Delete all memory" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
+    expect(await active(page)).not.toMatch(/Yes, delete all memory/);
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Yes, delete all memory" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/does not remember anything/i)).toBeFocused();
+    await expect(page.getByRole("status")).toHaveText("All memory deleted.");
+  });
+});
+
+test("a double click on Delete sends one request and shows no false error", async ({ page }) => {
+  const api = await stubApi(page, { slow: 300 });
+  await signIn(page, "memory");
+  await page.getByRole("button", { name: "Delete memory: language" }).dblclick();
+  await expect(page.getByText("Hindi")).toHaveCount(0);
+  expect(api.calls.filter((c) => c === "DELETE /account/memory/1")).toHaveLength(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("the future-appointments sentence is tagged DRAFT on the delete page itself", async ({ page }) => {
+  await stubApi(page);
+  await signIn(page, "delete");
+  await expect(page.getByRole("listitem").filter({ hasText: /confirmed future appointments stay/i })).toContainText(/\[DRAFT/);
+});
+
+// Every user-visible string on the four pages comes from legal-text.json (the single editable place).
+// Rendered text and accessible names are compared with the file; patient data (memory facts) and the
+// shared sign-in form are not page wording.
+test("all visible text and labels on the privacy pages come from legal-text.json", async ({ page }) => {
+  await stubApi(page);
+  const strangers = [];
+  const collect = async () => {
+    const found = await page.evaluate(() => {
+      const skip = (el) => el.closest('form[aria-label="Verify your phone"], li[data-patient-data]');
+      const out = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const t = n.textContent.replace(/\s+/g, " ").trim();
+        if (t && !skip(n.parentElement)) out.push(t);
+      }
+      for (const el of document.querySelectorAll("[aria-label]")) if (!skip(el)) out.push(el.getAttribute("aria-label"));
+      return out;
+    });
+    for (const text of found) {
+      const ok = LEGAL_STRINGS.some((s) => text === s || text.includes(s) || (s.endsWith(": ") && text.startsWith(s)));
+      if (!ok) strangers.push(text);
+    }
+  };
+  await page.goto("/privacy.html#/notice");
+  await collect();
+  await signIn(page, "memory");
+  await expect(page.getByText("Hindi")).toBeVisible();
+  await page.getByRole("button", { name: "Delete all memory" }).click();
+  await collect();
+  await page.getByRole("link", { name: LEGAL.consent.title }).click();
+  await expect(page.getByRole("switch")).toBeVisible();
+  await collect();
+  await page.getByRole("link", { name: LEGAL.deletion.title }).click();
+  await page.getByRole("button", { name: LEGAL.deletion.openButton }).click();
+  await collect();
+  await page.getByRole("link", { name: LEGAL.memory.title }).click();
+  await expect(page.getByRole("heading", { level: 1, name: LEGAL.memory.title })).toBeFocused();
+  expect(strangers).toEqual([]);
+});
+
+test("a failed load shows the wording file's own error text", async ({ page }) => {
+  await page.route("**/auth/otp/request", (r) => r.fulfill({ json: { status: "sent" } }));
+  await page.route("**/auth/otp/verify", (r) => r.fulfill({ json: { session_token: "tok-1" } }));
+  await page.route("**/account/memory", (r) => r.fulfill({ status: 500, json: {} }));
+  await signIn(page, "memory");
+  await expect(page.getByRole("alert")).toHaveText(LEGAL.memory.loadError);
 });

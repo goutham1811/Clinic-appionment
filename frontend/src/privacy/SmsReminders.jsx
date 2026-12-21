@@ -13,7 +13,7 @@ export default function SmsReminders({ heading, call }) {
     let live = true;
     call("/account/consent")
       .then((data) => live && setOn(data.sms))
-      .catch(() => live && setError("Your reminder setting could not be loaded. Please try again."));
+      .catch(() => live && setError(text.loadError));
     return () => {
       live = false;
     };

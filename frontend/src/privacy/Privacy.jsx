@@ -10,10 +10,10 @@ import SmsReminders from "./SmsReminders.jsx";
 // The patient privacy pages. One page, four hash routes (no server rewrite needed). Signing in is the
 // chat's own phone-code step and the same server session; the token lives in memory only.
 const PAGES = [
-  { id: "memory", label: "What the assistant remembers", needsSignIn: true, View: Memory },
-  { id: "delete", label: "Delete my data", needsSignIn: true, View: DeleteData },
-  { id: "sms", label: "SMS reminders", needsSignIn: true, View: SmsReminders },
-  { id: "notice", label: "Privacy notice", needsSignIn: false, View: Notice },
+  { id: "memory", label: legal.memory.title, needsSignIn: true, View: Memory },
+  { id: "delete", label: legal.deletion.title, needsSignIn: true, View: DeleteData },
+  { id: "sms", label: legal.consent.title, needsSignIn: true, View: SmsReminders },
+  { id: "notice", label: legal.notice.title, needsSignIn: false, View: Notice },
 ];
 
 const routeFromHash = () => PAGES.find((p) => `#/${p.id}` === window.location.hash) ?? PAGES[0];
@@ -65,8 +65,8 @@ export default function Privacy() {
   return (
     <div className="mx-auto max-w-xl">
       <header className="border-b border-slate-200 bg-white p-3">
-        <p className="text-sm font-semibold">Your privacy</p>
-        <nav aria-label="Privacy pages" className="mt-2 flex flex-wrap gap-2">
+        <p className="text-sm font-semibold">{legal.site.title}</p>
+        <nav aria-label={legal.site.navLabel} className="mt-2 flex flex-wrap gap-2">
           {PAGES.map((p) => (
             <a
               key={p.id}
@@ -83,7 +83,7 @@ export default function Privacy() {
       </header>
       <main className="space-y-4 p-4">
         <p role="note" className="rounded bg-red-50 px-3 py-1 text-xs text-red-800">
-          If this is a medical emergency, call 112 or 108 now.
+          {legal.site.emergency}
         </p>
         {notice && <p role="alert" className="rounded bg-amber-50 p-2 text-sm">{notice}</p>}
         <p className="text-xs text-slate-700">{legal.draftLabel}</p>
@@ -93,7 +93,7 @@ export default function Privacy() {
               {page.label}
             </h1>
             <OtpStep
-              prompt="Please verify your phone number to see this page."
+              prompt={legal.site.signInPrompt}
               onVerified={() => {
                 setNotice(null);
                 setDeleted(false);

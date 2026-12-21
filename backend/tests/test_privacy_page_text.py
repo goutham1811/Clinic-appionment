@@ -7,15 +7,19 @@ promised because the plan sets none. The wording is a DRAFT for the legal adviso
 
 import json
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 
+from app.defaults import RETENTION
 from app.privacy import DONE_MESSAGE, KEPT_MESSAGE
 from tests.factories import make_account
 from tests.test_privacy import (
     PHONE_B,
     PLACEHOLDER,
+    _patient_with_everything,
     _request_deletion,
     _staff_inbox,
     _two_branch_patient,
@@ -28,9 +32,70 @@ TEXT = json.loads(
 DELETION = TEXT["deletion"]
 
 
-def test_the_wording_file_holds_the_exact_confirmations_the_server_returns():
-    assert DELETION["doneMessage"] == DONE_MESSAGE
-    assert DELETION["keptMessage"] == KEPT_MESSAGE
+def test_the_wording_file_no_longer_carries_copies_of_the_server_confirmations():
+    # The page shows the server's own message (DeleteData renders done.message), so a copy in the
+    # wording file would be a second source that nothing reads.
+    assert "doneMessage" not in DELETION and "keptMessage" not in DELETION
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_the_deletion_page_text_describes_what_the_endpoint_really_does(client, sms, db, clock):
+    """The sections the page shows before the patient confirms (deletedNow, kept, next)."""
+    account_id, _self, _child, _spare, appointment_id = _patient_with_everything(db, clock)
+    with db.begin() as conn:
+        conn.execute(
+            text("UPDATE patient_accounts SET consent_flags = '{\"sms\": true}' WHERE id = :a"),
+            {"a": account_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO notifications (account_id, type, channel, status, appointment_id, "
+                "due_at) VALUES (:a, 'reminder_24h', 'sms', 'scheduled', :ap, :due)"
+            ),
+            {"a": account_id, "ap": appointment_id, "due": clock.now() + timedelta(days=1)},
+        )
+
+    response = _request_deletion(client, sms)
+
+    deleted_now = DELETION["deletedNow"]
+    kept = DELETION["kept"]
+    nxt = DELETION["next"]
+    # deletedNow[0]: chats and memory; [1]: front-desk ticket text; [2]: the SMS choice.
+    assert "chats" in deleted_now[0] and "memory" in deleted_now[0]
+    assert scalar(db, "SELECT count(*) FROM chat_messages WHERE account_id = :a", a=account_id) == 0
+    assert scalar(db, "SELECT count(*) FROM memory_facts WHERE account_id = :a", a=account_id) == 0
+    assert "front desk" in deleted_now[1]
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE summary IS NOT NULL") == 0
+    assert scalar(db, "SELECT count(*) FROM handoff_messages") == 0
+    assert "SMS choices" in deleted_now[2]
+    assert (
+        scalar(db, "SELECT consent_flags::text FROM patient_accounts WHERE id = :a", a=account_id)
+        == "{}"
+    )
+    # kept[0]: name and phone become a token.
+    assert "token" in kept[0]
+    assert PHONE_B not in scalar(
+        db, "SELECT phone FROM patient_accounts WHERE id = :a", a=account_id
+    )
+    # kept[1]: appointment rows stay for the retention period set in the defaults.
+    days = dict(RETENTION)["appointment_record"]
+    assert f"{days // 365} years from the visit date" in kept[1]
+    assert scalar(db, "SELECT count(*) FROM appointments WHERE id = :i", i=appointment_id) == 1
+    # kept[2]: future appointments stay and reminders stop.
+    assert "future appointments stay" in kept[2] and "reminders stop" in kept[2]
+    status = scalar(
+        db, "SELECT status FROM notifications WHERE appointment_id = :i", i=appointment_id
+    )
+    assert status == "cancelled"
+    # next[0]: the front desk is told so it can handle them manually.
+    assert "front desk is told" in nxt[0] and "manually" in nxt[0]
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE reason_code = 'deletion_requested'") == 1
+    # next[1]: signed out.
+    assert "signed out" in nxt[1]
+    assert (
+        scalar(db, "SELECT count(*) FROM patient_sessions WHERE account_id = :a", a=account_id) == 0
+    )
+    assert response.json()["message"] == KEPT_MESSAGE
 
 
 @pytest.mark.usefixtures("seeded_db")
@@ -41,7 +106,7 @@ def test_a_deletion_with_upcoming_appointments_returns_the_kept_wording_and_tell
 
     response = _request_deletion(client, sms)
 
-    assert response.json()["message"] == DELETION["keptMessage"]
+    assert response.json()["message"] == KEPT_MESSAGE
     assert scalar(db, "SELECT count(*) FROM handoffs WHERE reason_code = 'deletion_requested'") == 2
     assert scalar(db, "SELECT count(*) FROM handoffs WHERE summary IS NOT NULL") == 0
     assert scalar(db, "SELECT count(*) FROM handoff_messages") == 0
@@ -59,14 +124,18 @@ def test_a_deletion_with_nothing_upcoming_returns_the_done_wording_and_no_ticket
 
     response = _request_deletion(client, sms)
 
-    assert response.json()["message"] == DELETION["doneMessage"]
+    assert response.json()["message"] == DONE_MESSAGE
     assert scalar(db, "SELECT count(*) FROM handoffs") == 0
 
 
 def test_the_page_promises_no_deadline_the_plan_does_not_set():
     everything = json.dumps(TEXT).lower()
     assert not re.search(
-        r"within \d|\d+ (working )?(hours?|days?) (of|after)|immediately", everything
+        r"within \d|\d+ (working )?(hours?|days?) (of|after)|immediately"
+        r"|within (a|the next) (day|week|month)"
+        r"|(one|two|three|few|several) (working )?(days?|weeks?)"
+        r"|by (tomorrow|monday|tuesday|wednesday|thursday|friday|next week)|same day|next day",
+        everything,
     )
     assert "remain" not in DONE_MESSAGE.lower()
 
