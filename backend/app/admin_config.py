@@ -12,8 +12,9 @@ role. Business rules stay in this backend:
 - Policy values are typed. Only the keys the backend reads can carry a value, and each value
   must fit its key. A policy with only text (a ``body``) can be added freely.
 - A branch or doctor with upcoming confirmed appointments is not switched off from here (D9).
-- A shift that doctors work cannot be edited here: their working hours come from it, and a
-  shift change is refused while confirmed appointments exist (D9, handled with staff changes).
+- A shift that doctors work cannot be edited here: their working hours come from it. Moving a
+  doctor to another shift regenerates their hours and is refused while confirmed appointments
+  would be stranded (D9), by the same rule the staff portal applies.
 """
 
 import json
@@ -29,6 +30,7 @@ from app.audit import write_audit
 from app.auth.staff import CreatedStaffUser, create_staff_user
 from app.catalog import money
 from app.config import Settings
+from app.staff_schedule import Conflicts, move_to_shift
 
 MAX_POLICY_INT = 10_000
 POLICY_KEY = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
@@ -678,7 +680,7 @@ def update_doctor(
     changed = {
         k: v
         for k, v in changes.items()
-        if k in ("display_name", "bio", "active") and v != current[k]
+        if k in ("display_name", "bio", "active", "shift_id") and v != current[k]
     }
     if not changed:
         return current
@@ -691,10 +693,22 @@ def update_doctor(
                 "Move or cancel this doctor's upcoming appointments first.",
                 {"upcoming_appointments": count},
             )
-    conn.execute(
-        text("UPDATE doctors SET " + ", ".join(f"{k} = :{k}" for k in changed) + " WHERE id = :id"),
-        {**changed, "id": doctor_id},
-    )
+    if "shift_id" in changed:
+        _shift(conn, changed["shift_id"])  # an unknown shift is "not found" in the usual shape
+        try:  # the staff portal's D9 rule (STF-04): refuse while appointments would be stranded
+            move_to_shift(conn, current["branch_id"], doctor_id, changed["shift_id"], now)
+        except Conflicts as error:
+            raise AdminError(
+                409, error.code, error.message, {"conflicts": error.conflicts}
+            ) from None
+    fields = {k: v for k, v in changed.items() if k != "shift_id"}
+    if fields:
+        conn.execute(
+            text(
+                "UPDATE doctors SET " + ", ".join(f"{k} = :{k}" for k in fields) + " WHERE id = :id"
+            ),
+            {**fields, "id": doctor_id},
+        )
     _audit(
         conn,
         actor,
