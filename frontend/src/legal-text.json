@@ -1,0 +1,75 @@
+{
+  "_status": "DRAFT wording for the legal advisor's review under issue #23. NOT FINAL and NOT approved. Edit the strings below; nothing else in the code holds legal text. The pages read this file and show a 'draft' label until it is signed off.",
+  "draftLabel": "Draft wording, still under legal review. It may change.",
+  "notice": {
+    "title": "Privacy notice",
+    "paragraphs": [
+      "The clinic keeps your phone number and your appointment details to run your care.",
+      "If you use the booking assistant, what you type in the chat is sent to an AI provider so it can reply. The provider has not been named here yet. Your name and phone number are never sent to it.",
+      "You can see what the assistant remembers about you and delete it, ask us to delete your data, and turn SMS reminders on or off, using the pages linked above.",
+      "The assistant cannot give medical advice. If this is a medical emergency, call 112 or 108 now."
+    ]
+  },
+  "consent": {
+    "title": "SMS reminders",
+    "intro": "With reminders on, the clinic sends you text messages to confirm appointments and to remind you before them.",
+    "onLabel": "SMS reminders",
+    "onState": "On: you get confirmation and reminder messages.",
+    "offState": "Off: you get no confirmation or reminder messages.",
+    "note": "You can turn this off or on again at any time, with one tap.",
+    "loadError": "Your reminder setting could not be loaded. Please try again."
+  },
+  "memory": {
+    "title": "What the assistant remembers",
+    "intro": "These are the facts the assistant has saved to help you next time. You can delete any of them, or all of them.",
+    "empty": "The assistant does not remember anything about you.",
+    "deleteAllWarning": "This deletes everything listed above. It cannot be undone.",
+    "loadError": "Your memory could not be loaded. Please try again.",
+    "loading": "Loading…",
+    "deleteOne": "Delete memory: ",
+    "deleteOneButton": "Delete",
+    "deletedOne": "Deleted memory: ",
+    "deletedAll": "All memory deleted.",
+    "deleteAllButton": "Delete all memory",
+    "confirmAllLabel": "Confirm deleting all memory",
+    "confirmAllButton": "Yes, delete all memory",
+    "cancelButton": "Cancel"
+  },
+  "deletion": {
+    "title": "Delete my data",
+    "deletedNowHeading": "What is deleted now",
+    "deletedNow": [
+      "Your chats and the assistant's memory are deleted now.",
+      "Any messages and summaries from conversations with the front desk are deleted with them.",
+      "Your saved SMS choices and any waiting-list entries are removed."
+    ],
+    "keptHeading": "What is kept, and for how long",
+    "_draftNote_kept": "The third item under 'kept' (confirmed future appointments stay, reminders stop) and the first item under 'next' (the front desk is told) carry an inline [DRAFT] tag and are DRAFT pending the legal advisor under #23. They describe what the backend does today (documented in docs/privacy.md as an owner decision) but are not in the plan's decision log (section 12 and D35 only say minimal appointment rows are kept until retention ends). Not approved.",
+    "kept": [
+      "Your name and phone number are replaced by a token, so the clinic can no longer tell who the records belong to.",
+      "Appointment records are kept until their retention period ends, then removed. Retention is set by the clinic and the legal advisor; the current setting is 3 years from the visit date.",
+      "Confirmed future appointments stay, and their reminders stop. [DRAFT, pending legal review]"
+    ],
+    "nextHeading": "What happens next",
+    "next": [
+      "The front desk is told about each confirmed future appointment so it can handle them manually, with you directly. [DRAFT, pending legal review]",
+      "You will be signed out. You cannot undo this."
+    ],
+    "signedOut": "You have been signed out.",
+    "openButton": "Delete my data…",
+    "confirmHeading": "Confirm deletion",
+    "confirmCheckbox": "I understand that this cannot be undone.",
+    "confirmButton": "Yes, delete my data now",
+    "cancelButton": "Cancel"
+  },
+  "complaint": {
+    "title": "How to complain",
+    "contact": "[To be filled in by the clinic: who a patient contacts to raise a complaint, and how. Not decided yet.]"
+  },
+  "site": {
+    "title": "Your privacy",
+    "navLabel": "Privacy pages",
+    "emergency": "If this is a medical emergency, call 112 or 108 now.",
+    "signInPrompt": "Please verify your phone number to see this page."
+  }
+}

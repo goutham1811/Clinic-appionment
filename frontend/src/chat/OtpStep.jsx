@@ -3,7 +3,7 @@ import { api, setToken } from "../api.js";
 
 // The host's own verification step. The phone and the code go straight to the auth API, never to
 // the model.
-export default function OtpStep({ onVerified }) {
+export default function OtpStep({ onVerified, prompt = "Please verify your phone number to book." }) {
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
@@ -51,7 +51,7 @@ export default function OtpStep({ onVerified }) {
         }
       })}
     >
-      <p className="text-sm">Please verify your phone number to book.</p>
+      <p className="text-sm">{prompt}</p>
       <label className="block text-sm">
         Phone number
         <input className="mt-1 block w-full rounded border border-slate-300 p-2" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required />

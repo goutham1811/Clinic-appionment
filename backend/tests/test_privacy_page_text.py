@@ -1,0 +1,152 @@
+"""The patient privacy pages (#172) keep their wording in frontend/src/legal-text.json.
+
+These checks hold that file to the backend's own rules, with no database: the next-step text on the
+deletion page agrees with what the deletion confirmation says (plan 12, D35), and no deadline is
+promised because the plan sets none. The wording is a DRAFT for the legal advisor (#23).
+"""
+
+import json
+import re
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import text
+
+from app.defaults import RETENTION
+from app.privacy import (
+    DELETED_NOW,
+    DONE_MESSAGE,
+    KEPT_MESSAGE,
+    KEPT_RECORDS,
+    NEXT_STEPS,
+)
+from tests.factories import make_account
+from tests.test_privacy import (
+    PHONE_B,
+    PLACEHOLDER,
+    _patient_with_everything,
+    _request_deletion,
+    _staff_inbox,
+    _two_branch_patient,
+    scalar,
+)
+
+TEXT = json.loads(
+    (Path(__file__).resolve().parents[2] / "frontend/src/legal-text.json").read_text()
+)
+DELETION = TEXT["deletion"]
+
+
+def test_the_wording_file_no_longer_carries_copies_of_the_server_confirmations():
+    # The page shows the server's own message (DeleteData renders done.message), so a copy in the
+    # wording file would be a second source that nothing reads.
+    assert "doneMessage" not in DELETION and "keptMessage" not in DELETION
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_the_deletion_page_text_describes_what_the_endpoint_really_does(client, sms, db, clock):
+    """The sections the page shows before the patient confirms (deletedNow, kept, next)."""
+    account_id, _self, _child, _spare, appointment_id = _patient_with_everything(db, clock)
+    with db.begin() as conn:
+        conn.execute(
+            text("UPDATE patient_accounts SET consent_flags = '{\"sms\": true}' WHERE id = :a"),
+            {"a": account_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO notifications (account_id, type, channel, status, appointment_id, "
+                "due_at) VALUES (:a, 'reminder_24h', 'sms', 'scheduled', :ap, :due)"
+            ),
+            {"a": account_id, "ap": appointment_id, "due": clock.now() + timedelta(days=1)},
+        )
+
+    response = _request_deletion(client, sms)
+
+    assert scalar(db, "SELECT count(*) FROM chat_messages WHERE account_id = :a", a=account_id) == 0
+    assert scalar(db, "SELECT count(*) FROM memory_facts WHERE account_id = :a", a=account_id) == 0
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE summary IS NOT NULL") == 0
+    assert scalar(db, "SELECT count(*) FROM handoff_messages") == 0
+    assert (
+        scalar(db, "SELECT consent_flags::text FROM patient_accounts WHERE id = :a", a=account_id)
+        == "{}"
+    )
+    assert PHONE_B not in scalar(
+        db, "SELECT phone FROM patient_accounts WHERE id = :a", a=account_id
+    )
+    assert scalar(db, "SELECT count(*) FROM appointments WHERE id = :i", i=appointment_id) == 1
+    status = scalar(
+        db, "SELECT status FROM notifications WHERE appointment_id = :i", i=appointment_id
+    )
+    assert status == "cancelled"
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE reason_code = 'deletion_requested'") == 1
+    assert (
+        scalar(db, "SELECT count(*) FROM patient_sessions WHERE account_id = :a", a=account_id) == 0
+    )
+    assert response.json()["message"] == KEPT_MESSAGE
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_a_deletion_with_upcoming_appointments_returns_the_kept_wording_and_tells_the_front_desk(
+    client, sms, db, clock, settings
+):
+    first, _other, _here, _there = _two_branch_patient(db, clock)
+
+    response = _request_deletion(client, sms)
+
+    assert response.json()["message"] == KEPT_MESSAGE
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE reason_code = 'deletion_requested'") == 2
+    assert scalar(db, "SELECT count(*) FROM handoffs WHERE summary IS NOT NULL") == 0
+    assert scalar(db, "SELECT count(*) FROM handoff_messages") == 0
+    inbox, _ = _staff_inbox(client, db, settings, clock, first)
+    assert [h["placeholder"] for h in inbox] == [PLACEHOLDER]
+    assert PHONE_B not in str(inbox)
+
+
+@pytest.mark.usefixtures("seeded_db")
+def test_a_deletion_with_nothing_upcoming_returns_the_done_wording_and_no_ticket(
+    client, sms, db, clock
+):
+    with db.begin() as conn:
+        make_account(conn, PHONE_B)
+
+    response = _request_deletion(client, sms)
+
+    assert response.json()["message"] == DONE_MESSAGE
+    assert scalar(db, "SELECT count(*) FROM handoffs") == 0
+
+
+DRAFT_TAG = " [DRAFT, pending legal review]"
+YEARS = dict(RETENTION)["appointment_record"] // 365
+
+
+def _expected(constants, tagged):
+    return [
+        c.format(years=YEARS) + (DRAFT_TAG if n in tagged else "") for n, c in enumerate(constants)
+    ]
+
+
+def test_the_pre_delete_explanation_equals_the_backends_own_lists():
+    assert DELETION["deletedNow"] == _expected(DELETED_NOW, set())
+    assert DELETION["kept"] == _expected(KEPT_RECORDS, {2})
+    assert DELETION["next"] == _expected(NEXT_STEPS, {0})
+
+
+def test_the_page_promises_no_deadline_the_plan_does_not_set():
+    everything = json.dumps(TEXT).lower()
+    assert not re.search(
+        r"within \d|\d+ (working )?(hours?|days?) (of|after)|immediately"
+        r"|within (a|the next) (day|week|month)"
+        r"|(one|two|three|few|several) (working )?(days?|weeks?)"
+        r"|by (tomorrow|monday|tuesday|wednesday|thursday|friday|next week)|same day|next day",
+        everything,
+    )
+    assert "remain" not in DONE_MESSAGE.lower()
+
+
+def test_the_wording_is_marked_draft_and_the_complaint_contact_is_a_placeholder():
+    assert "draft" in TEXT["_status"].lower() and "#23" in TEXT["_status"]
+    assert "draft" in TEXT["draftLabel"].lower()
+    contact = TEXT["complaint"]["contact"]
+    assert "to be filled in" in contact.lower()
+    assert not re.search(r"\d{5,}|@", contact)  # no invented phone number or email
