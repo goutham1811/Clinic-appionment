@@ -128,6 +128,24 @@ def test_a_deletion_with_nothing_upcoming_returns_the_done_wording_and_no_ticket
     assert scalar(db, "SELECT count(*) FROM handoffs") == 0
 
 
+def test_the_pre_delete_wording_agrees_with_the_backends_own_confirmation_text():
+    """What the patient reads before confirming must say what app.privacy tells them afterwards."""
+    done, kept_msg = DONE_MESSAGE.lower(), KEPT_MESSAGE.lower()
+    deleted_now = " ".join(DELETION["deletedNow"]).lower()
+    kept = DELETION["kept"]
+    nxt = DELETION["next"]
+    # Chats and memory are deleted: both confirmations say it, and so does the page.
+    for word in ("chats", "memory"):
+        assert word in done and word in kept_msg and word in deleted_now
+    # Appointments remain (confirmation) / stay (page); reminders stop; the front desk is told.
+    assert "upcoming appointments remain" in kept_msg and "appointments stay" in kept[2].lower()
+    assert "reminders" in kept_msg and "stopped" in kept_msg and "reminders stop" in kept[2].lower()
+    assert "front desk has been told" in kept_msg and "front desk is told" in nxt[0].lower()
+    assert "handle them" in kept_msg and "manually" in nxt[0].lower()
+    # With nothing upcoming the confirmation makes none of those claims.
+    assert not any(w in done for w in ("remain", "reminders", "front desk"))
+
+
 def test_the_page_promises_no_deadline_the_plan_does_not_set():
     everything = json.dumps(TEXT).lower()
     assert not re.search(

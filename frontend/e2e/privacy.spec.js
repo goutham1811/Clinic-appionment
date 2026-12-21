@@ -337,46 +337,62 @@ const LEGAL_STRINGS = (function flat(v, key = "") {
 })(LEGAL);
 
 test.describe("focus after a delete (keyboard users must not lose their place)", () => {
-  const active = (page) => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim() ?? document.activeElement?.tagName);
+  // The real keys only, and never restarting from the page top: each step starts where focus is.
+  const focused = (page, name) => expect(page.getByRole("button", { name })).toBeFocused();
+  const emptyNote = (page) => page.getByText(/does not remember anything/i);
 
-  test("deleting one fact moves focus to the next fact's Delete button, and announces it", async ({ page }) => {
+  test("delete one: Enter on Delete, then Tab and Shift+Tab onward from where focus landed", async ({ page }) => {
     await stubApi(page);
-    await signIn(page, "memory");
-    const first = page.getByRole("button", { name: "Delete memory: language" });
-    await first.focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("button", { name: "Delete memory: branch" })).toBeFocused();
-    await expect(page.getByRole("status")).toHaveText("Deleted memory: language");
-  });
-
-  test("deleting the last fact moves focus to the empty-state message, not the page body", async ({ page }) => {
-    await stubApi(page, { facts: [FACTS[0]] });
     await signIn(page, "memory");
     await page.getByRole("button", { name: "Delete memory: language" }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByText(/does not remember anything/i)).toBeFocused();
+    await focused(page, "Delete memory: branch"); // the next fact's Delete button
+    await expect(page.getByRole("status")).toHaveText("Deleted memory: language");
+    await page.keyboard.press("Tab");
+    await focused(page, "Delete all memory");
+    await page.keyboard.press("Shift+Tab");
+    await focused(page, "Delete memory: branch");
+    await page.keyboard.press("Space"); // the last fact: focus goes to the empty-state message
+    await expect(emptyNote(page)).toBeFocused();
+    await expect(page.getByRole("status")).toHaveText("Deleted memory: branch");
+    await page.keyboard.press("Shift+Tab"); // back into the page navigation, not lost on the body
+    await expect(page.getByRole("link", { name: "Privacy notice" })).toBeFocused();
   });
 
-  test("deleting the last of several facts focuses the previous one", async ({ page }) => {
+  test("deleting the last of several facts focuses the one before it", async ({ page }) => {
     await stubApi(page);
     await signIn(page, "memory");
     await page.getByRole("button", { name: "Delete memory: branch" }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("button", { name: "Delete memory: language" })).toBeFocused();
+    await focused(page, "Delete memory: language");
+    await page.keyboard.press("Tab");
+    await focused(page, "Delete all memory");
   });
 
-  test("delete all: the confirmation opens on Cancel, never on the destructive button; focus ends on the empty state", async ({ page }) => {
+  test("delete all: Enter opens on Cancel; Tab, Shift+Tab, Escape and confirm each land on a sensible control", async ({ page }) => {
     await stubApi(page);
     await signIn(page, "memory");
     await page.getByRole("button", { name: "Delete all memory" }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
-    expect(await active(page)).not.toMatch(/Yes, delete all memory/);
+    await focused(page, "Cancel"); // never the destructive button
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("button", { name: "Yes, delete all memory" })).toBeFocused();
+    await focused(page, "Yes, delete all memory");
+    await page.keyboard.press("Shift+Tab");
+    await focused(page, "Cancel");
+    await page.keyboard.press("Escape");
+    await focused(page, "Delete all memory");
     await page.keyboard.press("Enter");
-    await expect(page.getByText(/does not remember anything/i)).toBeFocused();
+    await focused(page, "Cancel");
+    await page.keyboard.press("Enter"); // Cancel: back to the button that opened it
+    await focused(page, "Delete all memory");
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Tab");
+    await focused(page, "Yes, delete all memory");
+    await page.keyboard.press("Enter");
+    await expect(emptyNote(page)).toBeFocused();
     await expect(page.getByRole("status")).toHaveText("All memory deleted.");
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.getByRole("link", { name: "Privacy notice" })).toBeFocused();
   });
 });
 
