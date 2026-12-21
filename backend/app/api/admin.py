@@ -371,6 +371,16 @@ def unassign_doctor_service(
         )
 
 
+# ---- specialties ----
+
+
+@router.get("/specialties")
+def list_specialties(_admin: Admin, request: Request) -> dict:
+    """Each specialty's id and name (configuration data only)."""
+    with read_only(request) as conn:
+        return {"specialties": config.list_specialties(conn)}
+
+
 # ---- doctors ----
 
 

@@ -541,6 +541,16 @@ def unassign_doctor_service(
     return {"doctor_id": doctor_id, "service_id": service_id, "assigned": False}
 
 
+# ---- specialties ----
+
+
+def list_specialties(conn: Connection) -> list[dict[str, Any]]:
+    """Each specialty's id and name, for choosing one when adding a doctor or service.
+    Configuration only; read-only."""
+    rows = conn.execute(text("SELECT id, name FROM specialties ORDER BY name, id")).mappings()
+    return [dict(row) for row in rows]
+
+
 # ---- doctors ----
 
 
