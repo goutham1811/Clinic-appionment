@@ -306,3 +306,196 @@ def test_a_value_on_a_text_policy_is_refused_in_the_contract_form(client, admin)
         call(client, admin, "PUT", f"/admin/policies/{key}", {"value": 3}), "invalid_policy"
     )
     assert body["message"] == CONTRACT["policyMessages"]["textOnly"].format(key=key)
+
+
+# ---- adding a service or a doctor (#171, after #180 listed specialties) ----
+
+
+def refused_field(response, field):
+    """The first 422 entry, which must be located at ``field``."""
+    assert response.status_code == 422, response.text
+    entry = response.json()["detail"][0]
+    assert entry["loc"][-1] == field
+    return entry
+
+
+def limit_in(entry):
+    """The limit a refusal names, read with the ctx key the contract gives for its type."""
+    return entry["ctx"][CONTRACT["validationTypes"][entry["type"]]]
+
+
+def test_specialties_carry_exactly_the_contract_fields(client, admin, base, db):
+    with db.begin() as conn:
+        make_specialty(conn, "Cardiology")
+    listed = ok(call(client, admin, "GET", "/admin/specialties"))["specialties"]
+    assert [s["name"] for s in listed] == ["Cardiology", "General"]  # in name order
+    for specialty in listed:
+        fields(specialty, "specialtyFields")
+
+
+def test_a_created_service_and_doctor_carry_the_contract_fields_and_start_active(
+    client, admin, base
+):
+    service = create_service(client, admin, base, price="650")
+    fields(service, "serviceFields")
+    assert service["active"] is CONTRACT["createdActive"]
+    assert service["price"] == "650.00"
+    branch = create_branch(client, admin)
+    shift = create_shift(client, admin)
+    doctor = create_doctor(client, admin, base, branch, shift, [service])
+    fields(doctor, "doctorFields")
+    assert doctor["active"] is CONTRACT["createdActive"]
+
+
+@pytest.mark.parametrize("field", ["name", "appointment_type", "prep_instructions"])
+def test_a_too_long_service_field_names_the_contract_limit(client, admin, base, field):
+    too_long = "x" * (CONTRACT["limits"][field]["max_length"] + 1)
+    refused = call(
+        client,
+        admin,
+        "POST",
+        "/admin/services",
+        {
+            "name": "Sample",
+            "specialty_id": base.specialty,
+            "appointment_type": "consultation",
+            "duration_min": 30,
+            "price": "500",
+            field: too_long,
+        },
+    )
+    entry = refused_field(refused, field)
+    assert entry["type"] == "string_too_long"
+    assert limit_in(entry) == CONTRACT["limits"][field]["max_length"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "kind", "bound"),
+    [
+        ("duration_min", 0, "greater_than", "gt"),
+        ("duration_min", 1441, "less_than_equal", "le"),
+        ("buffer_min", -1, "greater_than_equal", "ge"),
+        ("buffer_min", 1441, "less_than_equal", "le"),
+    ],
+)
+def test_minutes_out_of_range_name_the_contract_limits(
+    client, admin, base, field, value, kind, bound
+):
+    body = {
+        "name": "Sample",
+        "specialty_id": base.specialty,
+        "appointment_type": "consultation",
+        "duration_min": 30,
+        "price": "500",
+        field: value,
+    }
+    entry = refused_field(call(client, admin, "POST", "/admin/services", body), field)
+    assert entry["type"] == kind
+    assert limit_in(entry) == CONTRACT["limits"][field][bound]
+
+
+def test_an_empty_service_name_is_string_too_short(client, admin, base):
+    body = {
+        "name": "   ",
+        "specialty_id": base.specialty,
+        "appointment_type": "consultation",
+        "duration_min": 30,
+        "price": "500",
+    }
+    entry = refused_field(call(client, admin, "POST", "/admin/services", body), "name")
+    assert entry["type"] == "string_too_short"
+    assert limit_in(entry) == 1
+
+
+def test_a_created_service_too_long_for_a_day_is_invalid_service(client, admin, base):
+    detail(
+        call(
+            client,
+            admin,
+            "POST",
+            "/admin/services",
+            {
+                "name": "Sample",
+                "specialty_id": base.specialty,
+                "appointment_type": "consultation",
+                "duration_min": 1000,
+                "buffer_min": 500,
+                "price": "500",
+            },
+        ),
+        "invalid_service",
+    )
+
+
+def test_an_unknown_specialty_branch_or_shift_on_a_create_is_not_found(client, admin, base):
+    service = {
+        "name": "Sample",
+        "specialty_id": 999999,
+        "appointment_type": "consultation",
+        "duration_min": 30,
+        "price": "500",
+    }
+    detail(call(client, admin, "POST", "/admin/services", service), "not_found")
+    branch = create_branch(client, admin)
+    shift = create_shift(client, admin)
+    doctor = {
+        "branch_id": branch["id"],
+        "specialty_id": base.specialty,
+        "shift_id": shift["id"],
+        "display_name": "Dr. Sample",
+    }
+    for key in ("branch_id", "specialty_id", "shift_id"):
+        missing = {**doctor, key: 999999}
+        detail(call(client, admin, "POST", "/admin/doctors", missing), "not_found")
+
+
+@pytest.mark.parametrize("field", ["display_name", "bio"])
+def test_a_too_long_doctor_field_names_the_contract_limit(client, admin, base, field):
+    branch = create_branch(client, admin)
+    shift = create_shift(client, admin)
+    body = {
+        "branch_id": branch["id"],
+        "specialty_id": base.specialty,
+        "shift_id": shift["id"],
+        "display_name": "Dr. Sample",
+        field: "x" * (CONTRACT["limits"][field]["max_length"] + 1),
+    }
+    entry = refused_field(call(client, admin, "POST", "/admin/doctors", body), field)
+    assert entry["type"] == "string_too_long"
+    assert limit_in(entry) == CONTRACT["limits"][field]["max_length"]
+
+
+def test_a_doctor_with_no_working_day_is_too_short_at_weekdays(client, admin, base):
+    branch = create_branch(client, admin)
+    shift = create_shift(client, admin)
+    body = {
+        "branch_id": branch["id"],
+        "specialty_id": base.specialty,
+        "shift_id": shift["id"],
+        "display_name": "Dr. Sample",
+        "weekdays": [],
+    }
+    entry = refused_field(call(client, admin, "POST", "/admin/doctors", body), "weekdays")
+    assert entry["type"] == "too_short"
+    assert limit_in(entry) == 1
+
+
+def test_a_new_doctor_offering_a_service_off_sale_is_service_inactive(client, admin, base):
+    branch = create_branch(client, admin)
+    shift = create_shift(client, admin)
+    service = create_service(client, admin, base)
+    ok(call(client, admin, "PATCH", f"/admin/services/{service['id']}", {"active": False}))
+    refused = call(
+        client,
+        admin,
+        "POST",
+        "/admin/doctors",
+        {
+            "branch_id": branch["id"],
+            "specialty_id": base.specialty,
+            "shift_id": shift["id"],
+            "display_name": "Dr. Sample",
+            "service_ids": [service["id"]],
+        },
+    )
+    detail(refused, "service_inactive")

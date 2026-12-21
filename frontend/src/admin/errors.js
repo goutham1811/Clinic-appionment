@@ -43,3 +43,28 @@ export function explain(error, words = {}) {
   const missing = (detail.missing ?? []).map((reason) => text.missing[reason] ?? reason).join(text.missing.join);
   return fill(template, { count: detail.upcoming_appointments, missing });
 }
+
+// The limit words for a refused field of a new service or doctor, by the 422 type, with the ctx key
+// that carries the limit (fixtures/admin-contract.json, validationTypes). A price keeps its own words.
+const LIMITS = {
+  string_too_long: ["tooLong", "max_length"],
+  string_too_short: ["empty", "min_length"],
+  less_than_equal: ["atMost", "le"],
+  greater_than: ["moreThan", "gt"],
+  greater_than_equal: ["atLeast", "ge"],
+};
+
+// What a refused create says, and the field it is about (null when it names none), so the form can
+// mark that field and move focus to it. The limits are the ones the API's refusal names.
+export function explainCreate(error, words = {}) {
+  const first = error instanceof ApiError && Array.isArray(error.detail) ? (error.detail[0] ?? {}) : null;
+  if (!first) return { field: null, message: explain(error, words) };
+  const loc = first.loc ?? [];
+  const field = loc.length > 1 && typeof loc.at(-1) === "string" ? loc.at(-1) : null;
+  if (field === "weekdays") return { field, message: text.doctors.daysFirst };
+  const [kind, key] = LIMITS[first.type] ?? [];
+  const label = text.create.fields[field];
+  const limit = first.ctx?.[key];
+  if (kind && label && limit !== undefined) return { field, message: fill(text.create[kind], { field: label, max: limit, min: limit }) };
+  return { field, message: explain(error, words) };
+}

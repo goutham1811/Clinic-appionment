@@ -137,8 +137,8 @@ test.describe("axe scan: serious and critical violations fail", () => {
   });
 
   // The admin portal (#171): sign-in, Branches and Shifts (PR A), Services, Doctors and Policies (PR B),
-  // each also with its forms, confirm steps and a refusal on screen, and at phone width. Pages added
-  // later add their routes here.
+  // Add service and Add doctor (after #180), each also with its forms, confirm steps and a refusal on
+  // screen, and at phone width. Pages added later add their routes here.
   test("admin: sign in", async ({ page }) => {
     await stubAdmin(page);
     await page.goto("/admin.html");
@@ -243,6 +243,55 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("button", { name: T.common.cancel }).click();
       await page.getByRole("button", { name: fill(T.doctors.deactivate, { name: "Dr. Test Rao" }) }).click();
       await expect(page.getByRole("group", { name: fill(T.doctors.confirmTitle, { name: "Dr. Test Rao" }) })).toBeVisible();
+      await scan(page);
+    });
+
+    // After PR B: Add service and Add doctor, each empty, with a refusal on screen and after adding.
+    test(`admin: add a service: empty form, a refusal, after adding${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "services");
+      await page.getByRole("button", { name: T.services.add }).click();
+      const form = page.getByRole("form", { name: T.services.addTitle });
+      await expect(form).toBeVisible();
+      await scan(page);
+      await form.getByLabel(T.services.fieldName).fill("x".repeat(201));
+      await form.getByLabel(T.services.fieldSpecialty).selectOption({ label: "Paediatrics" });
+      await form.getByLabel(T.services.fieldType).fill("consultation");
+      await form.getByLabel(T.services.fieldDuration).fill("20");
+      await form.getByLabel(T.services.fieldPrice).fill("650");
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(form.getByLabel(T.services.fieldName)).toHaveAttribute("aria-invalid", "true");
+      await expect(page.getByRole("alert")).not.toHaveText("");
+      await scan(page);
+      await form.getByLabel(T.services.fieldName).fill("Child check-up");
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("heading", { level: 2, name: "Child check-up" })).toBeFocused();
+      await scan(page);
+    });
+
+    test(`admin: add a doctor: empty form, a refusal, after adding, the new doctor's details${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "doctors");
+      await page.getByRole("button", { name: T.doctors.add }).click();
+      const form = page.getByRole("form", { name: T.doctors.addTitle });
+      await expect(form).toBeVisible();
+      await scan(page);
+      await form.getByLabel(T.doctors.fieldName).fill("Dr. Test Menon");
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.doctors.branchFirst);
+      await expect(form.getByLabel(T.doctors.fieldBranch)).toHaveAttribute("aria-invalid", "true");
+      await scan(page);
+      await form.getByLabel(T.doctors.fieldBranch).selectOption({ label: "Clinic South" });
+      await form.getByLabel(T.doctors.fieldSpecialty).selectOption({ label: "Paediatrics" });
+      await form.getByLabel(T.doctors.fieldShift).selectOption({ label: "Overnight, 22:00 to 06:00" });
+      await form.getByLabel("General consultation").check();
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("heading", { level: 2, name: "Dr. Test Menon" })).toBeFocused();
+      await scan(page);
+      await page.getByRole("button", { name: fill(T.doctors.showDetails, { name: "Dr. Test Menon" }) }).click();
+      await expect(page.getByRole("region", { name: fill(T.doctors.detailsLabel, { name: "Dr. Test Menon" }) })).toContainText("General consultation");
       await scan(page);
     });
 

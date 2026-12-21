@@ -1,12 +1,98 @@
 import { useEffect, useRef, useState } from "react";
-import { explain } from "./errors.js";
+import { explain, explainCreate } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Confirm, Field, TextArea, danger, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, Select, TextArea, danger, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
 
 // A working_hours weekday is a number, 0 for the first of the backend's weekdays (mon).
 const DAYS = Object.keys(text.weekdays);
 const byName = (a, b) => a.name.localeCompare(b.name) || a.service_id - b.service_id;
+const byDisplayName = (a, b) => a.display_name.localeCompare(b.display_name) || a.id - b.id;
+const ADD_FIELDS = ["display_name", "branch_id", "specialty_id", "shift_id", "weekdays", "service_ids", "bio", "save"];
+const ALL_DAYS = DAYS.map((_, weekday) => weekday);
+
+// A new doctor (POST /admin/doctors). Branch, specialty and shift are chosen by name from the API's
+// lists; the working days start as every day (the API's default) and the services offered are those
+// on sale. `onSave` answers the field a refusal is about ("save" when it names none).
+function AddDoctorForm({ branches, specialties, shifts, services, onSave, onCancel }) {
+  const [values, setValues] = useState({ display_name: "", branch_id: "", specialty_id: "", shift_id: "", bio: "" });
+  const [weekdays, setWeekdays] = useState(ALL_DAYS);
+  const [serviceIds, setServiceIds] = useState([]);
+  const [invalid, setInvalid] = useState(null); // { field } of the last refusal; a new object each time, so focus moves again
+  const { pending } = useAdmin();
+  const own = useFocusTargets("display_name");
+  const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
+  const mark = (field) => ({ ...marks(invalid?.field, field), inputRef: own.register(field) });
+  const markBox = (field) => ({ ...marks(invalid?.field, field), ref: own.register(field) }); // a plain checkbox takes `ref`
+  const toggle = (setList, item) => setList((list) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]));
+  const onSale = services.filter((s) => s.active);
+  const submit = async (event) => {
+    event.preventDefault();
+    const bad = await onSave({ ...values, weekdays, service_ids: onSale.map((s) => s.id).filter((id) => serviceIds.includes(id)) });
+    if (typeof bad !== "string") return; // added (the form is gone), or another action was running
+    const field = ADD_FIELDS.includes(bad) ? bad : "save";
+    setInvalid({ field });
+    own.focusAfterRender(field);
+  };
+  return (
+    <form aria-label={text.doctors.addTitle} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
+      <h2 className="font-semibold">{text.doctors.addTitle}</h2>
+      <Field label={text.doctors.fieldName} value={values.display_name} onChange={set("display_name")} {...mark("display_name")} />
+      <Select id="add-doctor-branch" label={text.doctors.fieldBranch} empty={text.doctors.chooseBranch} options={branches.map((b) => ({ id: b.id, label: b.name }))} value={values.branch_id} onChange={set("branch_id")} {...mark("branch_id")} />
+      <Select id="add-doctor-specialty" label={text.doctors.fieldSpecialty} empty={text.doctors.chooseSpecialty} options={specialties.map((s) => ({ id: s.id, label: s.name }))} value={values.specialty_id} onChange={set("specialty_id")} {...mark("specialty_id")} />
+      <Select
+        id="add-doctor-shift"
+        label={text.doctors.fieldShift}
+        empty={text.doctors.chooseShift}
+        options={shifts.map((s) => ({ id: s.id, label: fill(text.doctors.shiftOption, { name: s.name, start: s.start_time, end: s.end_time }) }))}
+        value={values.shift_id}
+        onChange={set("shift_id")}
+        {...mark("shift_id")}
+      />
+      <fieldset className="space-y-2">
+        <legend className="font-medium">{text.doctors.daysLegend}</legend>
+        <div className="flex flex-wrap gap-2">
+          {DAYS.map((day, weekday) => (
+            <label key={day} className="inline-flex min-h-11 items-center gap-1">
+              <input
+                type="checkbox"
+                className="h-5 w-5"
+                checked={weekdays.includes(weekday)}
+                onChange={() => toggle(setWeekdays, weekday)}
+                {...(weekday === 0 ? markBox("weekdays") : { "aria-invalid": invalid?.field === "weekdays" ? true : undefined })}
+              />
+              {text.weekdays[day]}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="space-y-2">
+        <legend className="font-medium">{text.doctors.servicesLegend}</legend>
+        {onSale.length === 0 ? (
+          <p>{text.doctors.noServicesOnSale}</p>
+        ) : (
+          <div className="flex flex-col gap-1">
+            {onSale.map((service, i) => (
+              <label key={service.id} className="inline-flex min-h-11 items-center gap-2 break-words">
+                <input type="checkbox" className="h-5 w-5 shrink-0" checked={serviceIds.includes(service.id)} onChange={() => toggle(setServiceIds, service.id)} {...(i === 0 ? markBox("service_ids") : {})} />
+                {service.name}
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
+      <TextArea id="add-doctor-bio" label={text.doctors.fieldBio} value={values.bio} onChange={set("bio")} {...mark("bio")} />
+      <div className="flex gap-2">
+        <button ref={own.register("save")} type="submit" aria-disabled={pending} className={primary}>
+          {text.common.save}
+        </button>
+        <button type="button" onClick={onCancel} className={secondary}>
+          {text.common.cancel}
+        </button>
+      </div>
+    </form>
+  );
+}
 
 function DoctorForm({ doctor, title, onSave, onCancel }) {
   const [values, setValues] = useState({ display_name: doctor.display_name, bio: doctor.bio ?? "" });
@@ -204,9 +290,10 @@ function DoctorDetails({ doctor, details, services, focus, actions, pending, row
 export default function Doctors() {
   const { call, notify, run, pending, headingRef } = useAdmin();
   const [doctors, setDoctors] = useState(null);
-  const [names, setNames] = useState({ branches: new Map(), shifts: new Map() });
+  const [names, setNames] = useState({ branches: new Map(), shifts: new Map(), specialties: new Map() });
   const [services, setServices] = useState([]);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null); // the id of the doctor whose form is open
   const [confirming, setConfirming] = useState(null); // the id of the doctor being deactivated
   const [details, setDetails] = useState({}); // doctor id -> "loading", "failed" or the API's details
@@ -216,9 +303,9 @@ export default function Doctors() {
   const focus = useFocusTargets();
 
   useEffect(() => {
-    Promise.all([call("/admin/doctors"), call("/admin/branches"), call("/admin/shifts"), call("/admin/services")])
-      .then(([d, b, s, svc]) => {
-        setNames({ branches: new Map(b.branches.map((x) => [x.id, x])), shifts: new Map(s.shifts.map((x) => [x.id, x])) });
+    Promise.all([call("/admin/doctors"), call("/admin/branches"), call("/admin/shifts"), call("/admin/services"), call("/admin/specialties")])
+      .then(([d, b, s, svc, sp]) => {
+        setNames({ branches: new Map(b.branches.map((x) => [x.id, x])), shifts: new Map(s.shifts.map((x) => [x.id, x])), specialties: new Map(sp.specialties.map((x) => [x.id, x])) });
         setServices(svc.services);
         setDoctors(d.doctors);
       })
@@ -226,6 +313,51 @@ export default function Doctors() {
   }, [call]);
 
   const put = (doctor) => setDoctors((list) => list.map((d) => (d.id === doctor.id ? doctor : d)));
+
+  // Answers the field a refusal is about, "save" for one about no field, null once added. The
+  // choices are checked in the form's order before anything is sent.
+  const create = (values) =>
+    run(async () => {
+      const choices = [
+        ["branch_id", text.doctors.branchFirst],
+        ["specialty_id", text.doctors.specialtyFirst],
+        ["shift_id", text.doctors.shiftFirst],
+      ];
+      for (const [field, words] of choices)
+        if (values[field] === "") {
+          notify("error", words);
+          return field;
+        }
+      if (values.weekdays.length === 0) {
+        notify("error", text.doctors.daysFirst);
+        return "weekdays";
+      }
+      const body = {
+        display_name: values.display_name,
+        branch_id: Number(values.branch_id),
+        specialty_id: Number(values.specialty_id),
+        shift_id: Number(values.shift_id),
+        bio: values.bio.trim() === "" ? null : values.bio,
+        weekdays: [...values.weekdays].sort((a, b) => a - b),
+        service_ids: values.service_ids,
+      };
+      try {
+        const created = await call("/admin/doctors", { method: "POST", body });
+        setDoctors((list) => [...list, created].sort(byDisplayName));
+        setAdding(false);
+        notify("saved", fill(text.doctors.created, { name: created.display_name }));
+        focus.focusAfterRender(`h:${created.id}`);
+        return null;
+      } catch (error) {
+        const { field, message } = explainCreate(error, { not_found: text.create.missing });
+        notify("error", message); // the form stays open with what was chosen
+        return field ?? "save";
+      }
+    });
+  const closeAdd = () => {
+    setAdding(false);
+    focus.focusAfterRender("add");
+  };
   const setLinks = (doctorId, change) =>
     setDetails((all) => {
       const shown = all[doctorId];
@@ -364,6 +496,14 @@ export default function Doctors() {
         {text.doctors.title}
       </h1>
       <p className="text-sm text-slate-700">{text.doctors.intro}</p>
+      {doctors !== null &&
+        (adding ? (
+          <AddDoctorForm branches={[...names.branches.values()]} specialties={[...names.specialties.values()]} shifts={[...names.shifts.values()]} services={services} onSave={create} onCancel={closeAdd} />
+        ) : (
+          <button ref={focus.register("add")} onClick={() => setAdding(true)} className={primary}>
+            {text.doctors.add}
+          </button>
+        ))}
       {loadFailed && <p className="text-sm text-red-800">{text.common.loadFailed}</p>}
       {doctors === null && !loadFailed && <p className="text-sm">{text.common.loading}</p>}
       {doctors?.length === 0 && <p className="text-sm">{text.common.empty}</p>}
@@ -371,6 +511,7 @@ export default function Doctors() {
         {(doctors ?? []).map((doctor) => {
           const branch = names.branches.get(doctor.branch_id);
           const shift = names.shifts.get(doctor.shift_id);
+          const specialty = names.specialties.get(doctor.specialty_id);
           const shown = doctor.id in details;
           return (
             <li key={doctor.id} className="space-y-2 rounded border border-slate-300 bg-white p-3 text-sm">
@@ -379,6 +520,7 @@ export default function Doctors() {
               </h2>
               <p className={doctor.active ? "font-medium text-green-900" : "font-medium text-amber-900"}>{doctor.active ? text.doctors.statusActive : text.doctors.statusInactive}</p>
               {branch && <p>{fill(text.doctors.branch, { name: branch.name })}</p>}
+              {specialty && <p>{fill(text.doctors.specialty, { name: specialty.name })}</p>}
               {shift && <p>{fill(text.doctors.shift, { name: shift.name, start: shift.start_time, end: shift.end_time })}</p>}
               {doctor.bio && <p className="break-words">{fill(text.doctors.bio, { bio: doctor.bio })}</p>}
               {editing === doctor.id ? (

@@ -10,16 +10,40 @@ export function Field({ label, value, onChange, inputRef, ...rest }) {
 }
 
 // A multi-line field. The label is tied by id, not wrapped, so its name is the label alone.
-export function TextArea({ id, label, value, onChange, inputRef }) {
+export function TextArea({ id, label, value, onChange, inputRef, ...rest }) {
   return (
     <div className="text-sm">
       <label htmlFor={id} className="block">
         {label}
       </label>
-      <textarea id={id} ref={inputRef} rows={3} className="mt-1 block w-full rounded border border-slate-400 px-2 py-1" value={value} onChange={(e) => onChange(e.target.value)} />
+      <textarea id={id} ref={inputRef} rows={3} className="mt-1 block w-full rounded border border-slate-400 px-2 py-1" value={value} onChange={(e) => onChange(e.target.value)} {...rest} />
     </div>
   );
 }
+
+// A choice from a list the API gave: each option shows a name, its value is the id. The first option
+// is the empty choice, with its own words.
+export function Select({ id, label, empty, options, value, onChange, inputRef, ...rest }) {
+  return (
+    <div className="text-sm">
+      <label htmlFor={id} className="block">
+        {label}
+      </label>
+      <select id={id} ref={inputRef} value={value} onChange={(e) => onChange(e.target.value)} className="mt-1 block min-h-11 w-full rounded border border-slate-400 bg-white px-2" {...rest}>
+        <option value="">{empty}</option>
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+// The props that mark a form control: `data-field` names the API field it sends, `aria-invalid` is
+// set while the last refusal was about it.
+export const marks = (invalid, field) => ({ "data-field": field, "aria-invalid": invalid === field ? true : undefined });
 
 export const primary = "min-h-11 rounded bg-slate-800 px-4 text-white focus:outline-2 focus:outline-offset-2 focus:outline-teal-700 aria-disabled:opacity-60";
 export const secondary = "min-h-11 rounded border border-slate-500 bg-white px-4 text-slate-900 focus:outline-2 focus:outline-offset-2 focus:outline-teal-700 aria-disabled:opacity-60";
