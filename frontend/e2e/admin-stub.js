@@ -46,6 +46,25 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
       { id: 1, name: "Morning", start_time: "06:00", end_time: "14:00", crosses_midnight: false },
       { id: 2, name: "Overnight", start_time: "22:00", end_time: "06:00", crosses_midnight: true },
     ],
+    // Services, doctors and policies (#171, PR B). No specialty names: no admin route lists them.
+    services: [
+      { id: 1, name: "General consultation", specialty_id: 1, appointment_type: "consultation", duration_min: 30, buffer_min: 0, price: "500.00", price_version: 1, prep_instructions: null, active: true },
+      { id: 2, name: "Follow-up visit", specialty_id: 1, appointment_type: "follow_up", duration_min: 15, buffer_min: 5, price: "300.00", price_version: 2, prep_instructions: "Bring earlier reports.", active: true },
+      { id: 3, name: "Night check", specialty_id: 2, appointment_type: "consultation", duration_min: 20, buffer_min: 0, price: "650.00", price_version: 1, prep_instructions: null, active: false },
+    ],
+    doctors: [
+      { id: 1, branch_id: 1, specialty_id: 1, shift_id: 1, display_name: "Dr. Test Rao", bio: "General physician.", active: true },
+      { id: 2, branch_id: 1, specialty_id: 2, shift_id: 2, display_name: "Dr. Test Iyer", bio: null, active: false },
+    ],
+    hours: { 1: [0, 1, 2, 3, 4].map((weekday) => ({ weekday, start_time: "06:00", end_time: "14:00" })), 2: [5, 6].map((weekday) => ({ weekday, start_time: "22:00", end_time: "06:00" })) },
+    links: { 1: [{ service_id: 1, price_override: null }, { service_id: 2, price_override: "450.00" }], 2: [] }, // doctor_services
+    policies: [
+      { key: "booking_window_days", title: "Booking window (days ahead)", body: null, value: 60, version: 1, updated_by: null },
+      { key: "cancellation_terms", title: "Cancellation terms", body: "Cancel any time before the appointment starts.", value: null, version: 2, updated_by: 1 },
+      { key: "min_notice_hours", title: "Minimum notice (hours)", body: null, value: 2, version: 1, updated_by: null },
+    ],
+    policyMinimum: { booking_window_days: 1, min_notice_hours: 0 }, // the backend's POLICY_RULES for these keys
+    doctorUpcoming: 0, // confirmed upcoming appointments that block a doctor's deactivation or an unassign
     doctorBranches: new Set([1]), // branches with an active doctor
     shiftsInUse: new Set([1]),
     upcoming: 0, // confirmed upcoming appointments that block a deactivation
@@ -81,7 +100,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     return route.fulfill({ status: 204 });
   });
 
-  await page.route(/\/admin\/(branches|shifts)/, async (route) => {
+  await page.route(/\/admin\/(branches|shifts|services|doctors|policies)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const method = req.method();
@@ -140,9 +159,122 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
       Object.assign(shift, next, { crosses_midnight: next.end_time <= next.start_time });
       return route.fulfill({ json: wrap(shift) });
     }
+    const other = configRoute(state, method, path, body);
+    if (other) return route.fulfill(other.status ? other : { json: leak ? leakInto(other.json) : other.json });
     return route.fulfill({ status: 404, json: {} });
   });
   return state;
+}
+
+// The backend's checks for PR B's routes (backend/app/api/admin.py, app/admin_config.py), with the
+// refusals and messages built from the contract.
+const MAX_POLICY_INT = 10000;
+const MAX_SERVICE_MINUTES = 1440;
+const money = (value) => (typeof value === "string" && /^\d{1,8}(\.\d{1,2})?$/.test(value.trim()) ? Number(value).toFixed(2) : null);
+const wholeMinutes = (value, min) => Number.isInteger(value) && value >= min && value <= MAX_SERVICE_MINUTES;
+const fieldError = (field, msg = "Input should be valid") => ({ status: 422, json: { detail: [{ type: "value_error", loc: ["body", field], msg, input: "x" }] } });
+const byName = (a, b) => a.name.localeCompare(b.name) || a.id - b.id;
+
+// Every row of an answer (a service, a doctor, a policy, a doctor's service) gets the patient fields.
+const leakInto = (value) =>
+  Array.isArray(value)
+    ? value.map(leakInto)
+    : value && typeof value === "object"
+      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "service_id"].some((k) => k in value) ? LEAK : {}) }
+      : value;
+
+function details(state, doctor) {
+  const services = state.links[doctor.id]
+    .map((link) => ({ link, service: state.services.find((s) => s.id === link.service_id) }))
+    .sort((a, b) => byName(a.service, b.service))
+    .map(({ link, service }) => ({ service_id: service.id, name: service.name, price: service.price, price_override: link.price_override }));
+  return { ...doctor, working_hours: state.hours[doctor.id] ?? [], services };
+}
+
+function configRoute(state, method, path, body) {
+  if (path === "/admin/services" && method === "GET") return { json: { services: [...state.services].sort(byName) } };
+  const service = /^\/admin\/services\/(\d+)$/.exec(path);
+  if (service && method === "PATCH") {
+    const row = state.services.find((s) => s.id === Number(service[1]));
+    if (!row) return refusal("not_found", "No such service.");
+    const next = { ...row };
+    for (const [key, value] of Object.entries(body)) {
+      if (key === "price") {
+        if (money(value) === null) return fieldError("price");
+        next.price = money(value);
+      } else if (key === "duration_min" || key === "buffer_min") {
+        if (!wholeMinutes(value, key === "duration_min" ? 1 : 0)) return fieldError(key);
+        next[key] = value;
+      } else if (key === "name" || key === "appointment_type") {
+        if (typeof value !== "string" || !value.trim()) return fieldError(key);
+        next[key] = value.trim();
+      } else next[key] = value;
+    }
+    if (next.duration_min + next.buffer_min > MAX_SERVICE_MINUTES) return refusal("invalid_service", "Duration and buffer together cannot exceed 1440 minutes.");
+    if (next.price !== row.price) next.price_version = row.price_version + 1;
+    Object.assign(row, next);
+    return { json: row };
+  }
+
+  if (path === "/admin/doctors" && method === "GET") return { json: { doctors: [...state.doctors].sort((a, b) => a.display_name.localeCompare(b.display_name) || a.id - b.id) } };
+  const doctorOne = /^\/admin\/doctors\/(\d+)$/.exec(path);
+  if (doctorOne) {
+    const doctor = state.doctors.find((d) => d.id === Number(doctorOne[1]));
+    if (!doctor) return refusal("not_found", "No such doctor.");
+    if (method === "GET") return { json: details(state, doctor) };
+    if (method === "PATCH") {
+      if (body.display_name !== undefined && !String(body.display_name).trim()) return fieldError("display_name");
+      if (body.active === false && doctor.active && state.doctorUpcoming)
+        return refusal("has_upcoming_appointments", "Move or cancel this doctor's upcoming appointments first.", { upcoming_appointments: state.doctorUpcoming });
+      Object.assign(doctor, body);
+      return { json: doctor };
+    }
+  }
+  const link = /^\/admin\/doctors\/(\d+)\/services\/(\d+)$/.exec(path);
+  if (link) {
+    const doctorId = Number(link[1]);
+    const serviceId = Number(link[2]);
+    if (!state.doctors.some((d) => d.id === doctorId)) return refusal("not_found", "No such doctor.");
+    const links = state.links[doctorId];
+    const current = links.find((l) => l.service_id === serviceId);
+    if (method === "PUT") {
+      const price = body.price_override;
+      if (price !== null && money(price) === null) return fieldError("price_override");
+      const svc = state.services.find((s) => s.id === serviceId);
+      if (!svc) return refusal("not_found", "No such service.");
+      if (!svc.active) return refusal("service_inactive", `Service ${serviceId} is not active.`);
+      const stored = price === null ? null : money(price);
+      if (current) current.price_override = stored;
+      else links.push({ service_id: serviceId, price_override: stored });
+      return { json: { doctor_id: doctorId, service_id: serviceId, price_override: stored } };
+    }
+    if (method === "DELETE") {
+      if (!current) return refusal("not_found", "No such doctor service.");
+      if (state.doctorUpcoming)
+        return refusal("has_upcoming_appointments", "Move or cancel this doctor's upcoming appointments for this service first.", { upcoming_appointments: state.doctorUpcoming });
+      links.splice(links.indexOf(current), 1);
+      return { json: { doctor_id: doctorId, service_id: serviceId, assigned: false } };
+    }
+  }
+
+  if (path === "/admin/policies" && method === "GET") return { json: { policies: state.policies } };
+  const policy = /^\/admin\/policies\/([a-z0-9_]+)$/.exec(path);
+  if (policy && method === "PUT") {
+    const key = policy[1];
+    const row = state.policies.find((p) => p.key === key);
+    for (const name of ["title", "body"]) if (name in body && (typeof body[name] !== "string" || !body[name].trim())) return fieldError(name, "String should have at least 1 character");
+    if ("value" in body) {
+      const minimum = state.policyMinimum[key];
+      if (minimum === undefined) return refusal("invalid_policy", fill(CONTRACT.policyMessages.textOnly, { key }));
+      const value = body.value;
+      if (!(Number.isInteger(value) && value >= minimum && value <= MAX_POLICY_INT)) return refusal("invalid_policy", fill(CONTRACT.policyMessages.range, { key, min: minimum, max: MAX_POLICY_INT }));
+    }
+    if (!row) return refusal("not_found", "No such policy.");
+    const changed = Object.entries(body).filter(([name, value]) => row[name] !== value);
+    if (changed.length) Object.assign(row, Object.fromEntries(changed), { version: row.version + 1, updated_by: 1 });
+    return { json: row };
+  }
+  return null;
 }
 
 export async function signIn(page, route = "branches") {

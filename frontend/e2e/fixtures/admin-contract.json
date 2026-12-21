@@ -4,6 +4,17 @@
   "missing": ["staffed_hours", "doctor"],
   "branchFields": ["id", "name", "address", "phone", "emergency_contact", "timezone", "staffed_hours", "active"],
   "shiftFields": ["id", "name", "start_time", "end_time", "crosses_midnight"],
+  "serviceFields": ["id", "name", "specialty_id", "appointment_type", "duration_min", "buffer_min", "price", "price_version", "prep_instructions", "active"],
+  "doctorFields": ["id", "branch_id", "specialty_id", "shift_id", "display_name", "bio", "active"],
+  "doctorDetailFields": ["id", "branch_id", "specialty_id", "shift_id", "display_name", "bio", "active", "working_hours", "services"],
+  "_workingHours": "A working_hours weekday is a number: 0 is the first of weekdays (mon), 6 the last (sun).",
+  "workingHourFields": ["weekday", "start_time", "end_time"],
+  "doctorServiceFields": ["service_id", "name", "price", "price_override"],
+  "overrideFields": ["doctor_id", "service_id", "price_override"],
+  "unassignFields": ["doctor_id", "service_id", "assigned"],
+  "policyFields": ["key", "title", "body", "value", "version", "updated_by"],
+  "_money": "Prices travel as strings with two decimals; the pages show them as they come.",
+  "money": "^\\d+\\.\\d{2}$",
   "refusals": {
     "already_exists": { "status": 409 },
     "not_found": { "status": 404 },
@@ -11,11 +22,19 @@
     "shift_in_use": { "status": 409 },
     "invalid_shift": { "status": 422 },
     "branch_not_ready": { "status": 422, "extra": "missing" },
+    "invalid_service": { "status": 422 },
+    "service_inactive": { "status": 409 },
+    "invalid_policy": { "status": 422 },
     "invalid_credentials": { "status": 401 },
     "session_expired": { "status": 401 }
   },
   "validation": {
     "shiftSameTime": "a shift cannot start and end at the same time",
     "hoursSameTime": "staffed hours cannot start and end at the same time"
+  },
+  "_policyMessages": "The message of an invalid_policy refusal for a value. The page reads the limits from the range form.",
+  "policyMessages": {
+    "range": "{key} must be a whole number from {min} to {max}.",
+    "textOnly": "{key} carries text only; the backend reads no value from it."
   }
 }

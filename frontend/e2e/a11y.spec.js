@@ -136,8 +136,9 @@ test.describe("axe scan: serious and critical violations fail", () => {
     await scan(page);
   });
 
-  // The admin portal (#171, PR A): sign-in, Branches and Shifts, each also with its form and its confirm
-  // step open, and at phone width. Pages added later add their routes here.
+  // The admin portal (#171): sign-in, Branches and Shifts (PR A), Services, Doctors and Policies (PR B),
+  // each also with its forms, confirm steps and a refusal on screen, and at phone width. Pages added
+  // later add their routes here.
   test("admin: sign in", async ({ page }) => {
     await stubAdmin(page);
     await page.goto("/admin.html");
@@ -196,6 +197,70 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("button", { name: fill(T.shifts.editButton, { name: "Morning" }) }).click();
       await expect(page.getByRole("form", { name: fill(T.shifts.editTitle, { name: "Morning" }) })).toBeVisible();
       await scan(page); // the edit form
+    });
+
+    // PR B: Services and prices, Doctors (details, price form, confirm steps) and Policies.
+    test(`admin: services, edit form with an error, off-sale confirm${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "services");
+      await expect(page.getByRole("heading", { level: 2, name: "Night check" })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: fill(T.services.editButton, { name: "Follow-up visit" }) }).click();
+      await page.getByLabel(T.services.fieldPrice).fill("-1");
+      await page.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.common.priceFormat);
+      await scan(page);
+      await page.getByRole("button", { name: T.common.cancel }).click();
+      await page.getByRole("button", { name: fill(T.services.offSale, { name: "General consultation" }) }).click();
+      await expect(page.getByRole("group", { name: fill(T.services.confirmTitle, { name: "General consultation" }) })).toBeVisible();
+      await scan(page);
+    });
+
+    test(`admin: doctors, details, price form, unassign confirm, edit form, deactivate confirm${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      api.doctorUpcoming = 1;
+      await signInAdmin(page, "doctors");
+      await expect(page.getByRole("heading", { level: 2, name: "Dr. Test Rao" })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: fill(T.doctors.showDetails, { name: "Dr. Test Rao" }) }).click();
+      await expect(page.getByRole("heading", { level: 3, name: T.doctors.servicesTitle })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: fill(T.doctors.setPrice, { name: "General consultation" }) }).click();
+      await expect(page.getByRole("form", { name: fill(T.doctors.priceTitle, { name: "General consultation" }) })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: T.common.cancel }).click();
+      await page.getByRole("button", { name: fill(T.doctors.unassign, { name: "Follow-up visit" }) }).click();
+      await expect(page.getByRole("group", { name: fill(T.doctors.unassignTitle, { name: "Follow-up visit" }) })).toBeVisible();
+      await scan(page); // the unassign confirm step itself
+      await page.getByRole("button", { name: T.doctors.unassignYes }).click();
+      await expect(page.getByRole("alert")).toContainText("1"); // a refusal on screen
+      await scan(page);
+      await page.getByRole("button", { name: fill(T.doctors.editButton, { name: "Dr. Test Rao" }) }).click();
+      await expect(page.getByRole("form", { name: fill(T.doctors.editTitle, { name: "Dr. Test Rao" }) })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: T.common.cancel }).click();
+      await page.getByRole("button", { name: fill(T.doctors.deactivate, { name: "Dr. Test Rao" }) }).click();
+      await expect(page.getByRole("group", { name: fill(T.doctors.confirmTitle, { name: "Dr. Test Rao" }) })).toBeVisible();
+      await scan(page);
+    });
+
+    test(`admin: policies, value form with a refusal, text form${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "policies");
+      await expect(page.getByRole("heading", { level: 2, name: "Cancellation terms" })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: fill(T.policies.editButton, { name: "Minimum notice (hours)" }) }).click();
+      await page.getByLabel(T.policies.fieldValue).fill("-1");
+      await page.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("alert")).toHaveText(fill(T.policies.range, { min: 0, max: 10000 }));
+      await scan(page);
+      await page.getByRole("button", { name: T.common.cancel, exact: true }).click();
+      await page.getByRole("button", { name: fill(T.policies.editButton, { name: "Cancellation terms" }) }).click();
+      await expect(page.getByRole("form", { name: fill(T.policies.editTitle, { name: "Cancellation terms" }) })).toBeVisible();
+      await scan(page);
     });
   }
 

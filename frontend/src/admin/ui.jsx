@@ -9,23 +9,37 @@ export function Field({ label, value, onChange, inputRef, ...rest }) {
   );
 }
 
+// A multi-line field. The label is tied by id, not wrapped, so its name is the label alone.
+export function TextArea({ id, label, value, onChange, inputRef }) {
+  return (
+    <div className="text-sm">
+      <label htmlFor={id} className="block">
+        {label}
+      </label>
+      <textarea id={id} ref={inputRef} rows={3} className="mt-1 block w-full rounded border border-slate-400 px-2 py-1" value={value} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
 export const primary = "min-h-11 rounded bg-slate-800 px-4 text-white focus:outline-2 focus:outline-offset-2 focus:outline-teal-700 aria-disabled:opacity-60";
 export const secondary = "min-h-11 rounded border border-slate-500 bg-white px-4 text-slate-900 focus:outline-2 focus:outline-offset-2 focus:outline-teal-700 aria-disabled:opacity-60";
 export const danger = "min-h-11 rounded border border-red-700 bg-white px-4 text-red-800 focus:outline-2 focus:outline-offset-2 focus:outline-teal-700 aria-disabled:opacity-60";
 
 // Registers the controls a page may need to focus, and moves focus to one after the render that
 // follows an action. A control that an action removes or replaces hands focus to a named neighbour
-// instead of dropping it on the page body.
+// instead of dropping it on the page body. A target whose control is not there by the render after
+// next is dropped (its part of the page was closed meanwhile), so it can never pull focus later.
 export function useFocusTargets(initial = null) {
   const elements = useRef(new Map());
   const wanted = useRef(initial); // a form passes its first field, so focus lands there on mount
+  const waited = useRef(0); // renders the wanted target has not been found in
   useEffect(() => {
     if (wanted.current == null) return;
     const el = elements.current.get(wanted.current);
     if (el) {
       wanted.current = null;
       el.focus();
-    }
+    } else if ((waited.current += 1) > 1) wanted.current = null;
   });
   return {
     register: (key) => (el) => {
@@ -34,6 +48,26 @@ export function useFocusTargets(initial = null) {
     },
     focusAfterRender: (key) => {
       wanted.current = key;
+      waited.current = 0;
     },
   };
+}
+
+// The confirm step a destructive action opens. The safe choice comes first and is the one a page
+// focuses; Escape is the same as choosing it.
+export function Confirm({ title, body, keep, yes, onKeep, onYes, keepRef, pending }) {
+  return (
+    <div role="group" aria-label={title} onKeyDown={(e) => e.key === "Escape" && onKeep()} className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm">
+      <p className="font-semibold">{title}</p>
+      <p>{body}</p>
+      <div className="flex flex-wrap gap-2">
+        <button ref={keepRef} onClick={onKeep} className={secondary}>
+          {keep}
+        </button>
+        <button onClick={onYes} aria-disabled={pending} className={danger}>
+          {yes}
+        </button>
+      </div>
+    </div>
+  );
 }
