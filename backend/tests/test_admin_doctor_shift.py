@@ -168,7 +168,7 @@ def test_the_same_shift_is_a_no_op(client, admin, clinic):
     response = call(client, admin, "PATCH", clinic.url, {"shift_id": clinic.overnight["id"]})
     assert ok(response) == clinic.doctor
     assert details(client, admin, clinic) == before
-    assert shift_audits(clinic) == []
+    assert audit_rows(clinic.db, "admin.doctor.update") == []
 
 
 def test_a_shift_change_that_strands_a_confirmed_appointment_is_refused_with_the_conflicts(
@@ -210,7 +210,10 @@ def test_a_refused_shift_change_leaves_the_other_fields_unchanged(client, admin,
         {"shift_id": clinic.morning["id"], "display_name": "Dr. Other Name"},
     )
     assert response.status_code == 409
-    assert details(client, admin, clinic)["display_name"] == "Dr. Sample Person"
+    got = details(client, admin, clinic)
+    assert got["display_name"] == "Dr. Sample Person"
+    assert got["shift_id"] == clinic.overnight["id"]
+    assert got["working_hours"] == hours("22:00", "06:00")
     assert audit_rows(clinic.db, "admin.doctor.update") == []
 
 
@@ -295,3 +298,51 @@ def test_the_shift_change_response_and_audit_hold_no_patient_data(client, admin,
     (entry,) = shift_audits(clinic)
     for side in (entry.before, entry.after):
         assert not {"account_id", "profile_id", "phone", "name"} & set(side)
+
+
+def test_the_conflict_refusal_holds_no_patient_data(client, admin, clinic):
+    appointment = book(clinic)
+    with clinic.db.connect() as conn:
+        patient = conn.execute(
+            text(
+                "SELECT a.account_id, a.profile_id, p.name, pa.phone FROM appointments a "
+                "JOIN patient_profiles p ON p.id = a.profile_id "
+                "JOIN patient_accounts pa ON pa.id = a.account_id WHERE a.id = :i"
+            ),
+            {"i": appointment},
+        ).one()
+
+    response = call(client, admin, "PATCH", clinic.url, {"shift_id": clinic.morning["id"]})
+
+    assert response.status_code == 409
+    (conflict,) = response.json()["detail"]["conflicts"]
+    assert not {"account_id", "profile_id", "patient", "name", "phone"} & set(conflict)
+    for value in (patient.name, patient.phone):
+        assert value not in response.text
+
+
+def test_an_inactive_doctor_can_be_moved_to_another_shift(client, admin, clinic):
+    ok(call(client, admin, "PATCH", clinic.url, {"active": False}))
+
+    body = ok(call(client, admin, "PATCH", clinic.url, {"shift_id": clinic.morning["id"]}))
+
+    assert (body["active"], body["shift_id"]) == (False, clinic.morning["id"])
+    assert details(client, admin, clinic)["working_hours"] == hours("06:00", "14:00")
+    (entry,) = shift_audits(clinic)
+    assert (entry.before, entry.after) == (
+        {"shift_id": clinic.overnight["id"]},
+        {"shift_id": clinic.morning["id"]},
+    )
+
+
+def test_a_doctor_with_no_working_hours_gets_the_new_shift_every_day(client, admin, clinic):
+    with clinic.db.begin() as conn:
+        conn.execute(
+            text("DELETE FROM working_hours WHERE doctor_id = :d"), {"d": clinic.doctor["id"]}
+        )
+
+    ok(call(client, admin, "PATCH", clinic.url, {"shift_id": clinic.morning["id"]}))
+
+    assert details(client, admin, clinic)["working_hours"] == [
+        {"weekday": d, "start_time": "06:00", "end_time": "14:00"} for d in range(7)
+    ]

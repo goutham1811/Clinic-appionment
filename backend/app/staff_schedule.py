@@ -416,6 +416,35 @@ def set_working_hours(
         )
 
 
+def shift_times(conn: Connection, shift_id: int) -> tuple[time, time]:
+    """A shift's start and end. Raises ``NotFound`` for an unknown shift."""
+    shift = conn.execute(
+        text("SELECT start_time, end_time FROM shifts WHERE id = :s"), {"s": shift_id}
+    ).one_or_none()
+    if shift is None:
+        raise NotFound
+    return shift.start_time, shift.end_time
+
+
+def put_on_shift(
+    conn: Connection,
+    branch_id: int,
+    doctor_id: int,
+    shift_id: int,
+    times: tuple[time, time],
+    weekdays: list[int],
+    now: datetime,
+) -> None:
+    """Working hours from a shift (``times``, from ``shift_times``) on ``weekdays``, and the
+    doctor's ``shift_id``, inside the caller's transaction with the doctor locked. Raises
+    ``Conflicts`` while confirmed appointments would be stranded (D9). The caller audits."""
+    pattern = {w: times for w in weekdays}
+    _replace_pattern(conn, branch_id, doctor_id, pattern, now)
+    conn.execute(
+        text("UPDATE doctors SET shift_id = :s WHERE id = :d"), {"s": shift_id, "d": doctor_id}
+    )
+
+
 def move_to_shift(
     conn: Connection, branch_id: int, doctor_id: int, shift_id: int, now: datetime
 ) -> None:
@@ -423,17 +452,9 @@ def move_to_shift(
     shift's times on the weekdays the doctor works now (every day if none). Raises ``NotFound``
     for an unknown shift and ``Conflicts`` while confirmed appointments would be stranded; the
     caller writes the audit entry. Shared by the staff and admin routes."""
-    shift = conn.execute(
-        text("SELECT start_time, end_time FROM shifts WHERE id = :s"), {"s": shift_id}
-    ).one_or_none()
-    if shift is None:
-        raise NotFound
+    times = shift_times(conn, shift_id)
     weekdays = sorted(_pattern(conn, doctor_id)) or list(range(7))
-    pattern = {w: (shift.start_time, shift.end_time) for w in weekdays}
-    _replace_pattern(conn, branch_id, doctor_id, pattern, now)
-    conn.execute(
-        text("UPDATE doctors SET shift_id = :s WHERE id = :d"), {"s": shift_id, "d": doctor_id}
-    )
+    put_on_shift(conn, branch_id, doctor_id, shift_id, times, weekdays, now)
 
 
 def change_shift(

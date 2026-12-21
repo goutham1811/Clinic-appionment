@@ -30,7 +30,7 @@ from app.audit import write_audit
 from app.auth.staff import CreatedStaffUser, create_staff_user
 from app.catalog import money
 from app.config import Settings
-from app.staff_schedule import Conflicts, move_to_shift
+from app.staff_schedule import Conflicts, NotFound, move_to_shift, put_on_shift, shift_times
 
 MAX_POLICY_INT = 10_000
 POLICY_KEY = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
@@ -632,11 +632,10 @@ def create_doctor(conn: Connection, actor: int, now: datetime, data: dict[str, A
         text("SELECT 1 FROM specialties WHERE id = :id"), {"id": data["specialty_id"]}
     ).scalar():
         raise _not_found("specialty", data["specialty_id"])
-    shift = conn.execute(
-        text("SELECT start_time, end_time FROM shifts WHERE id = :id"), {"id": data["shift_id"]}
-    ).one_or_none()
-    if shift is None:
-        raise _not_found("shift", data["shift_id"])
+    try:
+        times = shift_times(conn, data["shift_id"])
+    except NotFound:
+        raise _not_found("shift", data["shift_id"]) from None
     for service_id in data["service_ids"]:
         if not _service(conn, service_id)["active"]:
             raise _inactive_service(service_id)
@@ -652,14 +651,8 @@ def create_doctor(conn: Connection, actor: int, now: datetime, data: dict[str, A
             text("INSERT INTO doctor_services (doctor_id, service_id) VALUES (:d, :s)"),
             {"d": doctor_id, "s": service_id},
         )
-    for weekday in data["weekdays"]:
-        conn.execute(
-            text(
-                "INSERT INTO working_hours (doctor_id, weekday, start_time, end_time) "
-                "VALUES (:d, :w, :s, :e)"
-            ),
-            {"d": doctor_id, "w": weekday, "s": shift.start_time, "e": shift.end_time},
-        )
+    # The same helper a shift change uses; a new doctor has nothing booked to conflict with.
+    put_on_shift(conn, data["branch_id"], doctor_id, data["shift_id"], times, data["weekdays"], now)
     doctor = _doctor(conn, doctor_id)
     _audit(
         conn,
@@ -694,9 +687,10 @@ def update_doctor(
                 {"upcoming_appointments": count},
             )
     if "shift_id" in changed:
-        _shift(conn, changed["shift_id"])  # an unknown shift is "not found" in the usual shape
         try:  # the staff portal's D9 rule (STF-04): refuse while appointments would be stranded
             move_to_shift(conn, current["branch_id"], doctor_id, changed["shift_id"], now)
+        except NotFound:  # an unknown shift is "not found" in the usual admin shape
+            raise _not_found("shift", changed["shift_id"]) from None
         except Conflicts as error:
             raise AdminError(
                 409, error.code, error.message, {"conflicts": error.conflicts}
