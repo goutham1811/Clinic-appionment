@@ -576,6 +576,43 @@ def list_doctors(conn: Connection, branch_id: int | None = None) -> list[dict[st
     return [_doctor(conn, doctor_id) for doctor_id in ids]
 
 
+def doctor_details(conn: Connection, doctor_id: int) -> dict[str, Any]:
+    """A doctor with their working days (branch-local, as ``create_doctor`` stored them) and
+    assigned services. Configuration only; read-only."""
+    doctor = _doctor(conn, doctor_id)
+    hours = conn.execute(
+        text(
+            "SELECT weekday, start_time, end_time FROM working_hours "
+            "WHERE doctor_id = :d ORDER BY weekday"
+        ),
+        {"d": doctor_id},
+    ).all()
+    services = conn.execute(
+        text(
+            "SELECT s.id, s.name, s.price, ds.price_override FROM doctor_services ds "
+            "JOIN services s ON s.id = ds.service_id WHERE ds.doctor_id = :d "
+            "ORDER BY s.name, s.id"
+        ),
+        {"d": doctor_id},
+    ).all()
+    return {
+        **doctor,
+        "working_hours": [
+            {"weekday": h.weekday, "start_time": _hhmm(h.start_time), "end_time": _hhmm(h.end_time)}
+            for h in hours
+        ],
+        "services": [
+            {
+                "service_id": s.id,
+                "name": s.name,
+                "price": money(s.price),
+                "price_override": None if s.price_override is None else money(s.price_override),
+            }
+            for s in services
+        ],
+    }
+
+
 def create_doctor(conn: Connection, actor: int, now: datetime, data: dict[str, Any]) -> dict:
     """Add a doctor to a branch on a shift, with working hours generated from that shift."""
     _branch(conn, data["branch_id"])
