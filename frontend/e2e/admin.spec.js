@@ -1,0 +1,532 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+
+// Issue #171, PR A: admin sign-in, the navigation shell, Branches and Shifts. The backend is stubbed
+// with synthetic data; the rules behind it are the backend's (backend/tests/test_admin_config.py).
+// Test IDs: STF-17 (a new branch is offered only after activation), STF-08 and STF-16 (no patient
+// identity, transcript or appointment row on any admin screen), NFR-17 (keyboard walk here; the axe
+// scan is in a11y.spec.js). A screen-reader pass and the clinic-team review are human steps.
+
+const heading = (page, name) => page.getByRole("heading", { level: 1, name });
+const status = (page) => page.getByRole("status");
+const alert = (page) => page.getByRole("alert");
+const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2 }) });
+
+test.describe("sign-in", () => {
+  test("an admin signs in with the authenticator code and the session is a Bearer token", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    expect(api.loginBodies).toEqual([{ email: CREDENTIALS.email, password: CREDENTIALS.password, totp_code: CREDENTIALS.code }]);
+    expect(api.auth.length).toBeGreaterThan(0);
+    expect(api.auth.every((a) => a === `Bearer ${TOKEN}`)).toBe(true);
+  });
+
+  test("a staff session is refused in plain words, nothing is stored, and the server session is ended", async ({ page }) => {
+    const api = await stubAdmin(page, { role: "staff" });
+    await signIn(page);
+    await expect(alert(page)).toHaveText(T.login.notAdmin);
+    await expect(heading(page, T.login.title)).toBeVisible();
+    expect(api.calls).toEqual([]); // no admin request was made with that session
+    expect(api.logouts).toEqual([`Bearer ${TOKEN}`]);
+  });
+
+  test("wrong credentials show the server's refusal in the page's words", async ({ page }) => {
+    await stubAdmin(page, { loginStatus: 401 });
+    await signIn(page);
+    await expect(alert(page)).toHaveText(T.errors.invalid_credentials);
+  });
+
+  test("the sign-in form logs nothing: no password, code or token reaches the console or an error", async ({ page }) => {
+    await stubAdmin(page);
+    const seen = [];
+    page.on("console", (m) => seen.push(m.text()));
+    page.on("pageerror", (e) => seen.push(String(e)));
+    await signIn(page);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    const leaked = seen.filter((s) => [CREDENTIALS.password, CREDENTIALS.code, TOKEN].some((secret) => s.includes(secret)));
+    expect(leaked).toHaveLength(0);
+  });
+
+  test("the STAFF portal still refuses an admin", async ({ page }) => {
+    await stubAdmin(page, { role: "admin" });
+    await page.goto("/");
+    await page.getByLabel("Email").fill(CREDENTIALS.email);
+    await page.getByLabel("Password").fill(CREDENTIALS.password);
+    await page.getByLabel("Authenticator code").fill(CREDENTIALS.code);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByText("This portal is for front-desk staff.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Inbox" })).toHaveCount(0);
+  });
+
+  test("sign out clears the screen and returns to sign-in", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await page.getByRole("button", { name: T.site.signOut }).click();
+    await expect(heading(page, T.login.title)).toBeFocused();
+    expect(api.logouts).toEqual([`Bearer ${TOKEN}`]);
+    await expect(page.getByText("Clinic North")).toHaveCount(0);
+  });
+});
+
+test.describe("session end", () => {
+  test("the idle sign-out uses the idle time the server returned, not a number in the page", async ({ page }) => {
+    await page.clock.install();
+    await stubAdmin(page, { idle: 600 });
+    await signIn(page);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    await page.clock.fastForward(590 * 1000);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    await page.clock.fastForward(20 * 1000);
+    await expect(heading(page, T.login.title)).toBeFocused();
+    await expect(alert(page)).toHaveText(T.session.idle);
+  });
+
+  test("a request resets the idle timer", async ({ page }) => {
+    await page.clock.install();
+    await stubAdmin(page, { idle: 600 });
+    await signIn(page);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    await page.clock.fastForward(500 * 1000);
+    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await expect(heading(page, T.shifts.title)).toBeVisible();
+    await page.clock.fastForward(500 * 1000);
+    await expect(heading(page, T.shifts.title)).toBeVisible();
+  });
+
+  test("a refused session (401) signs out with the expired notice", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    api.expire = true;
+    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await expect(heading(page, T.login.title)).toBeFocused();
+    await expect(alert(page)).toHaveText(T.session.expired);
+  });
+});
+
+test.describe("branches (STF-17)", () => {
+  test("a new branch is created inactive; activation names what is missing; then it goes live", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await page.getByRole("button", { name: T.branches.add }).click();
+    const form = page.getByRole("form", { name: T.branches.addTitle });
+    await form.getByLabel(T.branches.fieldName).fill("Clinic East");
+    await form.getByLabel(T.branches.fieldAddress).fill("3 Test Road");
+    await form.getByLabel(T.branches.fieldPhone).fill("+910000000005");
+    await form.getByLabel(T.branches.fieldEmergency).fill("+910000000006");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(fill(T.branches.created, { name: "Clinic East" }));
+    const east = card(page, "Clinic East");
+    await expect(east).toContainText(T.branches.statusInactive);
+    expect(api.bodies.find((b) => b.method === "POST").body.staffed_hours).toBeUndefined();
+
+    // Activation fails for both reasons, in plain words.
+    await east.getByRole("button", { name: fill(T.branches.activate, { name: "Clinic East" }) }).click();
+    const both = [T.missing.staffed_hours, T.missing.doctor].join(T.missing.join);
+    await expect(alert(page)).toHaveText(fill(T.errors.branch_not_ready, { missing: both }));
+    await expect(east).toContainText(T.branches.statusInactive);
+
+    // Add staffed hours, add a doctor (outside this page), then activate.
+    await east.getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic East" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic East" }) });
+    await edit.getByLabel(T.branches.hoursFrom).fill("08:00");
+    await edit.getByLabel(T.branches.hoursTo).fill("20:00");
+    await edit.getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(fill(T.branches.updated, { name: "Clinic East" }));
+    expect(api.bodies.find((b) => b.method === "PATCH").body).toEqual({ staffed_hours: { days: "daily", from: "08:00", to: "20:00" } });
+    await expect(east).toContainText(fill(T.branches.hoursRange, { days: T.branches.hoursEvery, from: "08:00", to: "20:00" }));
+    await east.getByRole("button", { name: fill(T.branches.activate, { name: "Clinic East" }) }).click();
+    await expect(alert(page)).toHaveText(fill(T.errors.branch_not_ready, { missing: T.missing.doctor }));
+    api.doctorBranches.add(api.branches.find((b) => b.name === "Clinic East").id);
+    await east.getByRole("button", { name: fill(T.branches.activate, { name: "Clinic East" }) }).click();
+    await expect(status(page)).toHaveText(fill(T.branches.activated, { name: "Clinic East" }));
+    await expect(east).toContainText(T.branches.statusActive);
+    await expect(east.getByRole("button", { name: /Activate/ })).toHaveCount(0);
+  });
+
+  test("chosen weekdays are sent as a list; all seven as daily", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic South" }) });
+    await edit.getByLabel(T.weekdays.sat).uncheck();
+    await edit.getByLabel(T.weekdays.sun).uncheck();
+    await edit.getByLabel(T.branches.hoursFrom).fill("09:00");
+    await edit.getByLabel(T.branches.hoursTo).fill("17:00");
+    await edit.getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(fill(T.branches.updated, { name: "Clinic South" }));
+    expect(api.bodies.at(-1).body.staffed_hours).toEqual({ days: ["mon", "tue", "wed", "thu", "fri"], from: "09:00", to: "17:00" });
+  });
+
+  test("a duplicate name shows the API's refusal in plain words and keeps the form", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page);
+    await page.getByRole("button", { name: T.branches.add }).click();
+    const form = page.getByRole("form", { name: T.branches.addTitle });
+    await form.getByLabel(T.branches.fieldName).fill("Clinic North");
+    await form.getByLabel(T.branches.fieldAddress).fill("x");
+    await form.getByLabel(T.branches.fieldPhone).fill("1");
+    await form.getByLabel(T.branches.fieldEmergency).fill("2");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.errors.already_exists);
+    await expect(form).toBeVisible();
+  });
+
+  test("deactivating needs a confirm step; a refusal shows only the count", async ({ page }) => {
+    const api = await stubAdmin(page);
+    api.upcoming = 3;
+    await signIn(page);
+    const north = card(page, "Clinic North");
+    await north.getByRole("button", { name: fill(T.branches.deactivate, { name: "Clinic North" }) }).click();
+    expect(api.calls.filter((c) => c.includes("deactivate"))).toHaveLength(0); // one click is not enough
+    await north.getByRole("button", { name: T.branches.confirmYes }).click();
+    await expect(alert(page)).toHaveText(fill(T.errors.has_upcoming_appointments, { count: 3 }));
+    await expect(north).toContainText(T.branches.statusActive);
+    api.upcoming = 0;
+    await north.getByRole("button", { name: fill(T.branches.deactivate, { name: "Clinic North" }) }).click();
+    await north.getByRole("button", { name: T.branches.confirmYes }).click();
+    await expect(status(page)).toHaveText(fill(T.branches.deactivated, { name: "Clinic North" }));
+    await expect(north).toContainText(T.branches.statusInactive);
+  });
+});
+
+test.describe("shifts", () => {
+  test("add a shift; the overnight shift shows it ends the next day", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "shifts");
+    await expect(heading(page, T.shifts.title)).toBeVisible();
+    await expect(card(page, "Overnight")).toContainText(T.shifts.overnight);
+    await page.getByRole("button", { name: T.shifts.add }).click();
+    const form = page.getByRole("form", { name: T.shifts.addTitle });
+    await form.getByLabel(T.shifts.fieldName).fill("Evening");
+    await form.getByLabel(T.shifts.fieldStart).fill("14:00");
+    await form.getByLabel(T.shifts.fieldEnd).fill("22:00");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(fill(T.shifts.created, { name: "Evening" }));
+    await expect(card(page, "Evening")).toContainText(fill(T.shifts.range, { start: "14:00", end: "22:00" }));
+    expect(api.bodies.at(-1).body).toEqual({ name: "Evening", start_time: "14:00", end_time: "22:00" });
+  });
+
+  test("the API's 422 for equal start and end is shown in plain words, on add and on edit", async ({ page }) => {
+    const api = await stubAdmin(page);
+    api.shiftsInUse.clear();
+    await signIn(page, "shifts");
+    await page.getByRole("button", { name: T.shifts.add }).click();
+    const form = page.getByRole("form", { name: T.shifts.addTitle });
+    await form.getByLabel(T.shifts.fieldName).fill("Same");
+    await form.getByLabel(T.shifts.fieldStart).fill("10:00");
+    await form.getByLabel(T.shifts.fieldEnd).fill("10:00");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.errors.invalid_shift);
+    await form.getByRole("button", { name: T.common.cancel }).click();
+    await card(page, "Morning").getByRole("button", { name: fill(T.shifts.editButton, { name: "Morning" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.shifts.editTitle, { name: "Morning" }) });
+    await edit.getByLabel(T.shifts.fieldEnd).fill("06:00");
+    await edit.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.errors.invalid_shift);
+  });
+
+  test("a shift that doctors work cannot be edited: the 409 is explained", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "shifts");
+    await card(page, "Morning").getByRole("button", { name: fill(T.shifts.editButton, { name: "Morning" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.shifts.editTitle, { name: "Morning" }) });
+    await edit.getByLabel(T.shifts.fieldName).fill("Early");
+    await edit.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.errors.shift_in_use);
+  });
+
+  test("a time in the wrong form (API validation) gets plain words, not the raw detail", async ({ page }) => {
+    await stubAdmin(page);
+    await page.route("**/admin/shifts", (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 422, json: { detail: [{ type: "string_pattern_mismatch", loc: ["body", "start_time"], msg: "String should match pattern '^([01]\\d|2[0-3]):[0-5]\\d$'", input: "25:00" }] } })
+        : route.fallback(),
+    );
+    await signIn(page, "shifts");
+    await page.getByRole("button", { name: T.shifts.add }).click();
+    const form = page.getByRole("form", { name: T.shifts.addTitle });
+    await form.getByLabel(T.shifts.fieldName).fill("Bad");
+    await form.getByLabel(T.shifts.fieldStart).fill("25:00");
+    await form.getByLabel(T.shifts.fieldEnd).fill("10:00");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.common.timeFormat);
+  });
+});
+
+test.describe("no patient-level data (STF-08, STF-16)", () => {
+  test("every screen asks only admin and sign-in routes, and shows none of the patient fields an API might add", async ({ page }) => {
+    const api = await stubAdmin(page, { leak: true });
+    const requested = [];
+    page.on("request", (r) => {
+      const path = new URL(r.url()).pathname;
+      if (!/\.(js|jsx|css|json|html|svg|ico|map)$/.test(path) && !path.startsWith("/@") && !path.startsWith("/src/") && !path.startsWith("/node_modules/")) requested.push(path);
+    });
+    await signIn(page);
+    await expect(card(page, "Clinic North")).toBeVisible();
+    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await expect(card(page, "Morning")).toBeVisible();
+    for (const route of ["branches", "shifts"]) {
+      await page.getByRole("link", { name: T.nav[route] }).click();
+      await expect(heading(page, T[route].title)).toBeVisible();
+      const text = await page.locator("body").innerText();
+      for (const value of [LEAK.patient_name, LEAK.patient_phone, LEAK.transcript, LEAK.message_body, "Monday 2 March 2026"]) expect(text).not.toContain(value);
+    }
+    const allowed = /^\/(staff\/auth\/(login|logout)|admin\/(branches|shifts)(\/\d+(\/activate|\/deactivate)?)?)$/;
+    expect(requested.filter((p) => !allowed.test(p))).toEqual([]);
+    expect(api.calls.length).toBeGreaterThan(0);
+  });
+
+  test("the page source never refers to a patient, transcript, appointment or privacy route", () => {
+    for (const [name, source] of adminSources()) {
+      expect(source, name).not.toMatch(/\/(privacy|account|profiles|appointments|handoffs)\b|\/staff\/(calendar|doctors|handoffs|appointments)|transcript|patient_|message_body/i);
+    }
+  });
+});
+
+test.describe("announcements", () => {
+  test("the live regions exist and are empty before any change, and the saved result lands in the status one", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    await expect(status(page)).toBeAttached();
+    await expect(alert(page)).toBeAttached();
+    await expect(status(page)).toHaveText("");
+    await expect(alert(page)).toHaveText("");
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click();
+    await page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic South" }) }).getByLabel(T.branches.fieldName).fill("Clinic South 2");
+    await page.getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(fill(T.branches.updated, { name: "Clinic South 2" }));
+  });
+});
+
+test("a double click on Activate or Save sends one request", async ({ page }) => {
+  const api = await stubAdmin(page, { slow: 300 });
+  api.doctorBranches.add(2);
+  api.branches[1].staffed_hours = { days: "daily", from: "08:00", to: "20:00" };
+  await signIn(page);
+  await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.activate, { name: "Clinic South" }) }).dblclick();
+  await expect(status(page)).toHaveText(fill(T.branches.activated, { name: "Clinic South" }));
+  expect(api.calls.filter((c) => c === "POST /admin/branches/2/activate")).toHaveLength(1);
+  await expect(alert(page)).toHaveText("");
+
+  await page.getByRole("link", { name: T.nav.shifts }).click();
+  await page.getByRole("button", { name: T.shifts.add }).click();
+  const form = page.getByRole("form", { name: T.shifts.addTitle });
+  await form.getByLabel(T.shifts.fieldName).fill("Evening");
+  await form.getByLabel(T.shifts.fieldStart).fill("14:00");
+  await form.getByLabel(T.shifts.fieldEnd).fill("22:00");
+  await form.getByRole("button", { name: T.common.save }).dblclick();
+  await expect(status(page)).toHaveText(fill(T.shifts.created, { name: "Evening" }));
+  expect(api.calls.filter((c) => c === "POST /admin/shifts")).toHaveLength(1);
+  await expect(alert(page)).toHaveText("");
+});
+
+test.describe("keyboard only (NFR-17)", () => {
+  // Real key presses. Each step starts where focus is: nothing restarts at the page top.
+  const name = (page) =>
+    page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el) return "";
+      const labelled = el.getAttribute("aria-label") ?? (el.labels?.[0]?.textContent ?? "");
+      return (labelled || el.textContent || "").trim();
+    });
+  const focusIs = async (page, expected) => expect(await name(page)).toBe(expected);
+  const tab = async (page, expected, key = "Tab") => {
+    await page.keyboard.press(key);
+    await focusIs(page, expected);
+  };
+  const typeInto = async (page, label, value) => {
+    await focusIs(page, label);
+    await page.keyboard.type(value);
+  };
+
+  test("sign in, activate fails, edit, save, activate, deactivate: focus is sensible at every stop", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await page.goto("/admin.html");
+    await page.getByLabel(T.login.email).focus();
+    await page.keyboard.type(CREDENTIALS.email);
+    await tab(page, T.login.password);
+    await page.keyboard.type(CREDENTIALS.password);
+    await tab(page, T.login.code);
+    await page.keyboard.type(CREDENTIALS.code);
+    await tab(page, T.login.submit);
+    await page.keyboard.press("Enter");
+    await expect(heading(page, T.branches.title)).toBeFocused(); // landing on the new page's heading
+
+    const south = {
+      edit: fill(T.branches.editButton, { name: "Clinic South" }),
+      activate: fill(T.branches.activate, { name: "Clinic South" }),
+      deactivate: fill(T.branches.deactivate, { name: "Clinic South" }),
+    };
+    await tab(page, T.branches.add);
+    await tab(page, fill(T.branches.editButton, { name: "Clinic North" }));
+    await tab(page, fill(T.branches.deactivate, { name: "Clinic North" }));
+    await tab(page, south.edit);
+    await tab(page, south.activate);
+    await page.keyboard.press("Enter"); // fails: no hours, no doctor
+    await expect(alert(page)).toContainText(T.missing.staffed_hours);
+    await focusIs(page, south.activate); // the control that was used is still there and still focused
+
+    await tab(page, south.edit, "Shift+Tab");
+    await page.keyboard.press("Enter");
+    await focusIs(page, T.branches.fieldName); // the form opens on its first field
+    for (const label of [T.branches.fieldAddress, T.branches.fieldPhone, T.branches.fieldEmergency, T.branches.fieldTimezone]) await tab(page, label);
+    for (const day of ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]) await tab(page, T.weekdays[day]);
+    await tab(page, T.branches.hoursFrom);
+    await page.keyboard.type("08:00");
+    await tab(page, T.branches.hoursTo);
+    await page.keyboard.type("20:00");
+    await tab(page, T.common.save);
+    await tab(page, T.common.cancel);
+    await tab(page, T.common.save, "Shift+Tab");
+    await page.keyboard.press("Enter");
+    await expect(status(page)).toHaveText(fill(T.branches.updated, { name: "Clinic South" }));
+    // Save is gone: focus moves to the branch's heading, and Tab carries on from there.
+    await expect(page.getByRole("heading", { name: "Clinic South", level: 2 })).toBeFocused();
+    await tab(page, south.edit);
+    await tab(page, south.activate);
+
+    api.doctorBranches.add(2);
+    await page.keyboard.press("Enter");
+    await expect(status(page)).toHaveText(fill(T.branches.activated, { name: "Clinic South" }));
+    await expect(page.getByRole("heading", { name: "Clinic South", level: 2 })).toBeFocused(); // Activate was replaced
+    await tab(page, south.edit);
+    await tab(page, south.deactivate);
+
+    await page.keyboard.press("Enter"); // opens the confirm step: initial focus is NOT the destructive button
+    await focusIs(page, T.branches.confirmKeep);
+    await tab(page, T.branches.confirmYes);
+    await tab(page, T.branches.confirmKeep, "Shift+Tab");
+    await page.keyboard.press("Escape");
+    await focusIs(page, south.deactivate);
+    await page.keyboard.press("Enter");
+    await focusIs(page, T.branches.confirmKeep);
+    await page.keyboard.press("Enter"); // keep: back to the button that opened the step
+    await focusIs(page, south.deactivate);
+    await page.keyboard.press("Enter");
+    await tab(page, T.branches.confirmYes);
+    await page.keyboard.press("Enter");
+    await expect(status(page)).toHaveText(fill(T.branches.deactivated, { name: "Clinic South" }));
+    await expect(page.getByRole("heading", { name: "Clinic South", level: 2 })).toBeFocused();
+    await tab(page, south.edit);
+    await tab(page, south.activate);
+  });
+
+  test("shifts: add by keyboard, cancel returns to Add, save lands on the new shift", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "shifts");
+    await expect(heading(page, T.shifts.title)).toBeFocused();
+    await tab(page, T.shifts.add);
+    await page.keyboard.press("Enter");
+    await focusIs(page, T.shifts.fieldName);
+    await tab(page, T.shifts.fieldStart);
+    await tab(page, T.shifts.fieldEnd);
+    await tab(page, T.common.save);
+    await tab(page, T.common.cancel);
+    await page.keyboard.press("Enter");
+    await focusIs(page, T.shifts.add);
+    await page.keyboard.press("Enter");
+    await typeInto(page, T.shifts.fieldName, "Evening");
+    await tab(page, T.shifts.fieldStart);
+    await page.keyboard.type("14:00");
+    await tab(page, T.shifts.fieldEnd);
+    await page.keyboard.type("22:00");
+    await tab(page, T.common.save);
+    await page.keyboard.press("Enter");
+    await expect(status(page)).toHaveText(fill(T.shifts.created, { name: "Evening" }));
+    await expect(page.getByRole("heading", { name: "Evening", level: 2 })).toBeFocused();
+    await tab(page, fill(T.shifts.editButton, { name: "Evening" }));
+  });
+
+  test("the navigation links and Sign out are reachable by Tab and work with Enter", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page);
+    await page.getByRole("link", { name: T.nav.branches }).focus();
+    await tab(page, T.nav.shifts);
+    await page.keyboard.press("Enter");
+    await expect(heading(page, T.shifts.title)).toBeFocused();
+    await page.getByRole("link", { name: T.nav.shifts }).focus();
+    await tab(page, T.site.signOut);
+    await page.keyboard.press("Enter");
+    await expect(heading(page, T.login.title)).toBeFocused();
+  });
+});
+
+test.describe("mobile width", () => {
+  test.use({ viewport: { width: 360, height: 640 } });
+  test("nothing scrolls sideways on Branches, the add form or Shifts", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page);
+    await page.getByRole("button", { name: T.branches.add }).click();
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await overflow()).toBeLessThanOrEqual(0);
+    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await expect(heading(page, T.shifts.title)).toBeVisible();
+    expect(await overflow()).toBeLessThanOrEqual(0);
+  });
+});
+
+// ---- all wording lives in admin-text.json ----
+
+const ADMIN_DIR = new URL("../src/admin/", import.meta.url);
+const adminSources = () =>
+  readdirSync(ADMIN_DIR)
+    .filter((f) => f.endsWith(".jsx") || f.endsWith(".js"))
+    .map((f) => [f, readFileSync(new URL(f, ADMIN_DIR), "utf8")]);
+
+// Words a component hard-codes: text between tags, and the text attributes. Comments are ignored.
+export function hardCodedWording(source) {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const found = [];
+  for (const m of code.matchAll(/>([^<>{}=]*[A-Za-z][^<>{}]*)</g)) if (!/^[\s(),;]*$/.test(m[1]) && !/=>\s*$/.test(code.slice(0, m.index + 1))) found.push(m[1].trim());
+  for (const m of code.matchAll(/\b(aria-label|aria-description|placeholder|title|alt)="([^"]+)"/g)) found.push(m[2]);
+  return found;
+}
+
+test.describe("wording in one file", () => {
+  test("no admin component hard-codes user-visible text", () => {
+    const sources = adminSources();
+    expect(sources.length).toBeGreaterThan(0);
+    for (const [file, source] of sources) expect(hardCodedWording(source), `${file} has literal text`).toEqual([]);
+  });
+
+  test("the check can fail: it flags literal text, labels and attributes", () => {
+    expect(hardCodedWording("<p>Hello there</p>")).toEqual(["Hello there"]);
+    expect(hardCodedWording('<button aria-label="Close">{x}</button>')).toEqual(["Close"]);
+    expect(hardCodedWording("<h1>\n  Branches\n</h1>")).toEqual(["Branches"]);
+    expect(hardCodedWording("<p>{text.a}</p>")).toEqual([]);
+  });
+});
+
+// ---- the page and the backend agree ----
+
+const BACKEND = (file) => readFileSync(new URL(`../../backend/app/${file}`, import.meta.url), "utf8");
+
+test.describe("contract with the backend's real values", () => {
+  test("the 'missing' reasons the page words are exactly the ones the backend can return", () => {
+    const backend = [...BACKEND("admin_config.py").matchAll(/missing\.append\("(\w+)"\)/g)].map((m) => m[1]).sort();
+    const page = Object.keys(T.missing).filter((k) => k !== "join").sort();
+    expect(backend.length).toBeGreaterThan(0);
+    expect(page).toEqual(backend);
+  });
+
+  test("the weekdays the page offers are the backend's, in its order", () => {
+    const backend = [...BACKEND("staffed_hours.py").match(/WEEKDAYS = \(([^)]*)\)/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+    expect(Object.keys(T.weekdays)).toEqual(backend);
+  });
+
+  test("every error code the page words is a code the backend raises", () => {
+    const source = BACKEND("admin_config.py") + BACKEND("api/admin.py");
+    for (const code of Object.keys(T.errors).filter((c) => c !== "invalid_credentials")) expect(source, code).toContain(`"${code}"`);
+    expect(BACKEND("api/staff_auth.py")).toContain('"invalid_credentials"');
+  });
+
+  test("the response fields the page reads exist in the backend's branch and shift payloads", () => {
+    const source = BACKEND("admin_config.py");
+    for (const field of ["name", "address", "phone", "emergency_contact", "timezone", "staffed_hours", "active"]) expect(source).toContain(field);
+    for (const field of ["start_time", "end_time", "crosses_midnight"]) expect(source).toContain(`"${field}"`);
+  });
+});

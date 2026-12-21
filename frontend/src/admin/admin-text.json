@@ -1,0 +1,121 @@
+{
+  "_note": "Every word the admin pages show is here, in one place. Keys that start with an underscore are notes, not shown.",
+  "site": {
+    "title": "Clinic admin",
+    "navLabel": "Admin sections",
+    "signOut": "Sign out"
+  },
+  "nav": {
+    "branches": "Branches",
+    "shifts": "Shifts"
+  },
+  "login": {
+    "title": "Admin sign in",
+    "email": "Email",
+    "password": "Password",
+    "code": "Authenticator code",
+    "submit": "Sign in",
+    "notAdmin": "This portal is for clinic administrators. Front-desk staff sign in on the staff portal.",
+    "failed": "We could not sign you in. Check the details and try again.",
+    "network": "We could not reach the server. Try again."
+  },
+  "session": {
+    "expired": "Your session ended. Please sign in again.",
+    "idle": "You were signed out because the session was idle. Please sign in again.",
+    "signOutFailed": "We could not confirm the sign-out on the server."
+  },
+  "common": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "saved": "Saved.",
+    "nothingChanged": "Nothing was changed.",
+    "loading": "Loading…",
+    "loadFailed": "We could not load this page. Reload the page and try again.",
+    "genericError": "Something went wrong and nothing was saved. Try again.",
+    "networkError": "We could not reach the server and nothing was saved. Try again.",
+    "validationFallback": "Some details are not valid. Check them and try again.",
+    "timeFormat": "Enter times as hours and minutes in 24-hour form, for example 09:30.",
+    "empty": "Nothing here yet.",
+    "none": "Not set",
+    "hoursSame": "Staffed hours cannot start and end at the same time."
+  },
+  "errors": {
+    "already_exists": "That name is already in use.",
+    "not_found": "That item no longer exists. Reload the page.",
+    "has_upcoming_appointments": "This branch has {count} upcoming confirmed appointments. Move or cancel them first.",
+    "shift_in_use": "Doctors work this shift, so it cannot be edited. Create a new shift, or change the doctors' hours.",
+    "invalid_shift": "A shift cannot start and end at the same time.",
+    "branch_not_ready": "This branch cannot go live yet. Add {missing} first.",
+    "invalid_credentials": "Email, password or code is wrong."
+  },
+  "missing": {
+    "staffed_hours": "staffed hours",
+    "doctor": "at least one active doctor",
+    "join": " and "
+  },
+  "branches": {
+    "title": "Branches",
+    "intro": "A new branch starts inactive. Patients are offered a branch only after you activate it.",
+    "listLabel": "Branches",
+    "add": "Add branch",
+    "addTitle": "Add a branch",
+    "editButton": "Edit {name}",
+    "editTitle": "Edit {name}",
+    "activate": "Activate {name}",
+    "deactivate": "Deactivate {name}",
+    "statusActive": "Active: offered to patients",
+    "statusInactive": "Inactive: not offered to patients",
+    "address": "Address:",
+    "phone": "Branch phone:",
+    "emergency": "Emergency contact:",
+    "timezone": "Time zone:",
+    "hours": "Staffed hours:",
+    "hoursNone": "Not set",
+    "hoursEvery": "Every day",
+    "hoursRange": "{days}, {from} to {to}",
+    "confirmTitle": "Deactivate {name}?",
+    "confirmBody": "Patients will no longer be offered this branch. Existing appointments are not changed.",
+    "confirmKeep": "No, keep it active",
+    "confirmYes": "Yes, deactivate",
+    "deactivated": "{name} is now inactive.",
+    "activated": "{name} is now active and offered to patients.",
+    "created": "{name} was added. It is inactive until you activate it.",
+    "updated": "Saved changes to {name}.",
+    "fieldName": "Name",
+    "fieldAddress": "Address",
+    "fieldPhone": "Branch phone",
+    "fieldEmergency": "Emergency contact",
+    "fieldTimezone": "Time zone (for example Asia/Kolkata)",
+    "hoursLegend": "Staffed hours (when the front desk is staffed)",
+    "hoursDays": "Days",
+    "hoursFrom": "From (24-hour, for example 08:00)",
+    "hoursTo": "To (24-hour, or 24:00 for the end of the day)",
+    "hoursBoth": "Fill in both From and To, or leave both empty.",
+    "hoursHelp": "A window that ends before it starts runs past midnight."
+  },
+  "weekdays": {
+    "mon": "Mon",
+    "tue": "Tue",
+    "wed": "Wed",
+    "thu": "Thu",
+    "fri": "Fri",
+    "sat": "Sat",
+    "sun": "Sun"
+  },
+  "shifts": {
+    "title": "Shifts",
+    "intro": "A shift is a daily working window for doctors. The overnight shift runs from 22:00 to 06:00 the next morning.",
+    "listLabel": "Shifts",
+    "add": "Add shift",
+    "addTitle": "Add a shift",
+    "editButton": "Edit {name}",
+    "editTitle": "Edit {name}",
+    "range": "{start} to {end}",
+    "overnight": "Ends the next day",
+    "fieldName": "Name",
+    "fieldStart": "Start (24-hour, for example 06:00)",
+    "fieldEnd": "End (24-hour, for example 14:00)",
+    "created": "{name} was added.",
+    "updated": "Saved changes to {name}."
+  }
+}

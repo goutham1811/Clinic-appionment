@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { T, fill, signIn as signInAdmin, stubAdmin } from "./admin-stub.js";
 
 // NFR-17 (slice B6 of #56): an automated accessibility scan of every route plus a keyboard-only walk
 // of booking and Confirm/Discard. The backend is stubbed with synthetic data. A human screen-reader
@@ -135,8 +136,64 @@ test.describe("axe scan: serious and critical violations fail", () => {
     await scan(page);
   });
 
-  // The admin portal has no frontend route yet. Turn this on, with a stub, when the pages land.
-  test.fixme("admin portal", async () => {});
+  // The admin portal (#171, PR A): sign-in, Branches and Shifts, each also with its form and its confirm
+  // step open, and at phone width. Pages added later add their routes here.
+  test("admin: sign in", async ({ page }) => {
+    await stubAdmin(page);
+    await page.goto("/admin.html");
+    await expect(page.getByRole("heading", { name: T.login.title })).toBeVisible();
+    await scan(page);
+  });
+
+  test("admin: sign in refused (error shown)", async ({ page }) => {
+    await stubAdmin(page, { role: "staff" });
+    await signInAdmin(page);
+    await expect(page.getByRole("alert")).toHaveText(T.login.notAdmin);
+    await scan(page);
+  });
+
+  for (const viewport of [null, { width: 360, height: 640 }]) {
+    const where = viewport ? " (phone width)" : "";
+    test(`admin: branches, add form, edit form, confirm step${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "branches");
+      await expect(page.getByRole("heading", { level: 1, name: T.branches.title })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 2, name: "Clinic North" })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: T.branches.add }).click();
+      await expect(page.getByRole("form", { name: T.branches.addTitle })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: T.common.cancel }).click();
+      await page.getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click();
+      await scan(page);
+      await page.getByRole("button", { name: T.common.cancel }).click();
+      await page.getByRole("button", { name: fill(T.branches.deactivate, { name: "Clinic North" }) }).click();
+      await expect(page.getByRole("group", { name: fill(T.branches.confirmTitle, { name: "Clinic North" }) })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: T.branches.confirmKeep }).click();
+      await page.getByRole("button", { name: fill(T.branches.activate, { name: "Clinic South" }) }).click();
+      await expect(page.getByRole("alert")).toContainText(T.missing.staffed_hours); // a refusal on screen
+      await scan(page);
+    });
+
+    test(`admin: shifts, add form, error shown${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "shifts");
+      await expect(page.getByRole("heading", { level: 1, name: T.shifts.title })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 2, name: "Overnight" })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: T.shifts.add }).click();
+      const form = page.getByRole("form", { name: T.shifts.addTitle });
+      await form.getByLabel(T.shifts.fieldName).fill("Same");
+      await form.getByLabel(T.shifts.fieldStart).fill("10:00");
+      await form.getByLabel(T.shifts.fieldEnd).fill("10:00");
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.errors.invalid_shift);
+      await scan(page);
+    });
+  }
 
   // The patient privacy pages (#172). privacy.spec.js scans them again at mobile width.
   test("privacy: notice and complaint contact (no sign-in)", async ({ page }) => {

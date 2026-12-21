@@ -108,6 +108,7 @@ If the backend is not on port 8000, start the portal with `BACKEND_URL=http://lo
 | Page | Address | Sign in with |
 |---|---|---|
 | Staff portal (Schedule, Inbox) | http://localhost:5173/ | staff login above plus its authenticator code |
+| Admin portal (Branches, Shifts) | http://localhost:5173/admin.html | the admin login above plus its authenticator code |
 | Patient chat | http://localhost:5173/chat.html | a demo patient phone, then the SMS code (below) |
 | Privacy: what the assistant remembers | http://localhost:5173/privacy.html#/memory | a demo patient phone, then the SMS code |
 | Privacy: delete my data | http://localhost:5173/privacy.html#/delete | a demo patient phone, then the SMS code |
@@ -117,8 +118,10 @@ If the backend is not on port 8000, start the portal with `BACKEND_URL=http://lo
 Careful with the "Delete my data" page: it really runs the deletion on the demo patient you sign in
 as. Re-run `python -m seed.dev_users` to bring the demo patients back.
 
-The admin login works on the API only (`/staff/auth/login`, then the `/admin/...` routes, see
-`docs/admin-config.md`). There is no admin screen yet.
+The admin login now works in the portal at `/admin.html`, on the same `/staff/auth/login` as the staff
+portal, and it accepts only an admin (the staff portal still refuses an admin). Only Branches and
+Shifts have screens so far; the other admin work (doctors, services and prices, policies, users,
+reports) is still on the API only (the `/admin/...` routes, see `docs/admin-config.md`).
 
 ## 6. Patient sign-in code and the local chat
 
@@ -163,7 +166,7 @@ The image check CI runs, locally: from the repository root,
 
 ## What is still missing or limited
 
-- No admin screen: admin is API-only.
+- Admin screens: only Branches and Shifts exist. Doctors, services and prices, policies, users and reports are API-only until their pages land (issue #171).
 - The Celery worker has its own in-memory fake SMS provider. A message the worker sends (such as a
   reminder) cannot be read with `/__dev/last-sms`, which reads the backend process only. Login
   codes are sent by the backend, so those work.

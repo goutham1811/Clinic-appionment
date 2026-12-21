@@ -9,6 +9,12 @@ Every change runs in one transaction with its audit entry (`admin.<thing>.<verb>
 `user:<id>`, `before` and `after`). A refused change leaves nothing behind. Audit entries never
 hold passwords, TOTP secrets, names or email addresses.
 
+Screens (issue #171): the admin portal is `frontend/admin.html` (`/admin.html` in the dev server). It
+signs in through `POST /staff/auth/login` with the authenticator code and takes only the `admin`
+role. Branches (add, edit, staffed hours, activate and deactivate, with the `missing` reasons in
+plain words) and Shifts have screens. Everything else in the table below is still API-only until its
+page lands. All the wording on the pages is in `frontend/src/admin/admin-text.json`.
+
 | What | Route | Notes |
 |---|---|---|
 | Branches | `GET/POST /admin/branches`, `PATCH /admin/branches/{id}` | A new branch is **inactive**. Staffed hours are `{"days": "daily" or ["mon".."sun"], "from": "HH:MM", "to": "HH:MM" or "24:00"}`, the form the handoff desk reads (`app/staffed_hours.py`). |

@@ -8,14 +8,18 @@ const backend = process.env.BACKEND_URL ?? "http://localhost:8000";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // Three pages: the staff portal (index.html), the patient chat (chat.html) and the patient privacy pages (privacy.html).
+  // Four pages: the staff portal (index.html), the patient chat (chat.html), the patient privacy pages (privacy.html) and the admin portal (admin.html).
   build: {
-    rollupOptions: { input: { main: resolve(import.meta.dirname, "index.html"), chat: resolve(import.meta.dirname, "chat.html"), privacy: resolve(import.meta.dirname, "privacy.html") } },
+    rollupOptions: { input: { main: resolve(import.meta.dirname, "index.html"), chat: resolve(import.meta.dirname, "chat.html"), privacy: resolve(import.meta.dirname, "privacy.html"), admin: resolve(import.meta.dirname, "admin.html") } },
   },
   server: {
     port: 5173,
-    proxy: Object.fromEntries(
+    // "^/admin/" is a pattern, so the page /admin.html is not proxied.
+    proxy: {
+      "^/admin/": backend,
+      ...Object.fromEntries(
       ["/staff", "/services", "/branches", "/assistant", "/auth", "/profiles", "/account", "/holds", "/pending-actions"].map((p) => [p, backend]),
-    ),
+      ),
+    },
   },
 });
