@@ -1,0 +1,21 @@
+{
+  "_note": "What the admin API returns, checked against the real backend by backend/tests/test_admin_contract.py and used to build the stubbed responses in the browser tests.",
+  "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+  "missing": ["staffed_hours", "doctor"],
+  "branchFields": ["id", "name", "address", "phone", "emergency_contact", "timezone", "staffed_hours", "active"],
+  "shiftFields": ["id", "name", "start_time", "end_time", "crosses_midnight"],
+  "refusals": {
+    "already_exists": { "status": 409 },
+    "not_found": { "status": 404 },
+    "has_upcoming_appointments": { "status": 409, "extra": "upcoming_appointments" },
+    "shift_in_use": { "status": 409 },
+    "invalid_shift": { "status": 422 },
+    "branch_not_ready": { "status": 422, "extra": "missing" },
+    "invalid_credentials": { "status": 401 },
+    "session_expired": { "status": 401 }
+  },
+  "validation": {
+    "shiftSameTime": "a shift cannot start and end at the same time",
+    "hoursSameTime": "staffed hours cannot start and end at the same time"
+  }
+}

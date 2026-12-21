@@ -107,7 +107,7 @@ export default function Shifts() {
               </h2>
               <p>
                 {fill(text.shifts.range, { start: shift.start_time, end: shift.end_time })}
-                {shift.crosses_midnight ? ` (${text.shifts.overnight})` : ""}
+                {shift.crosses_midnight ? ` ${text.shifts.overnight}` : ""}
               </p>
               {editing ? (
                 <ShiftForm shift={shift} title={fill(text.shifts.editTitle, { name: shift.name })} onSave={(values) => save(shift, values)} onCancel={() => close(`edit:${shift.id}`)} />

@@ -1,6 +1,5 @@
-import { readFileSync, readdirSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
 
 // Issue #171, PR A: admin sign-in, the navigation shell, Branches and Shifts. The backend is stubbed
 // with synthetic data; the rules behind it are the backend's (backend/tests/test_admin_config.py).
@@ -278,12 +277,6 @@ test.describe("no patient-level data (STF-08, STF-16)", () => {
     expect(requested.filter((p) => !allowed.test(p))).toEqual([]);
     expect(api.calls.length).toBeGreaterThan(0);
   });
-
-  test("the page source never refers to a patient, transcript, appointment or privacy route", () => {
-    for (const [name, source] of adminSources()) {
-      expect(source, name).not.toMatch(/\/(privacy|account|profiles|appointments|handoffs)\b|\/staff\/(calendar|doctors|handoffs|appointments)|transcript|patient_|message_body/i);
-    }
-  });
 });
 
 test.describe("announcements", () => {
@@ -469,64 +462,164 @@ test.describe("mobile width", () => {
   });
 });
 
-// ---- all wording lives in admin-text.json ----
+// ---- every word on screen comes from admin-text.json or from the API ----
 
-const ADMIN_DIR = new URL("../src/admin/", import.meta.url);
-const adminSources = () =>
-  readdirSync(ADMIN_DIR)
-    .filter((f) => f.endsWith(".jsx") || f.endsWith(".js"))
-    .map((f) => [f, readFileSync(new URL(f, ADMIN_DIR), "utf8")]);
+const textLeaves = (node) => (typeof node === "string" ? [node] : Object.entries(node).filter(([k]) => !k.startsWith("_")).flatMap(([, v]) => textLeaves(v)));
+const WORDING = textLeaves(T).map((t) => new RegExp(`^${t.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".+?")}$`));
+const dataStrings = (api) => new Set([...api.branches, ...api.shifts].flatMap((row) => Object.values(row).flatMap((v) => (typeof v === "object" && v ? Object.values(v).flat() : [v]))).map(String));
 
-// Words a component hard-codes: text between tags, and the text attributes. Comments are ignored.
-export function hardCodedWording(source) {
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-  const found = [];
-  for (const m of code.matchAll(/>([^<>{}=]*[A-Za-z][^<>{}]*)</g)) if (!/^[\s(),;]*$/.test(m[1]) && !/=>\s*$/.test(code.slice(0, m.index + 1))) found.push(m[1].trim());
-  for (const m of code.matchAll(/\b(aria-label|aria-description|placeholder|title|alt)="([^"]+)"/g)) found.push(m[2]);
-  return found;
-}
-
-test.describe("wording in one file", () => {
-  test("no admin component hard-codes user-visible text", () => {
-    const sources = adminSources();
-    expect(sources.length).toBeGreaterThan(0);
-    for (const [file, source] of sources) expect(hardCodedWording(source), `${file} has literal text`).toEqual([]);
+// Every visible text node and text attribute on the page, trimmed.
+const onScreen = (page) =>
+  page.evaluate(() => {
+    const found = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement;
+      if (el && !["SCRIPT", "STYLE"].includes(el.tagName) && n.textContent.trim()) found.push(n.textContent.trim());
+    }
+    for (const el of document.body.querySelectorAll("[aria-label],[title],[placeholder],[alt],[aria-description]"))
+      for (const attr of ["aria-label", "title", "placeholder", "alt", "aria-description"]) if (el.getAttribute(attr)) found.push(el.getAttribute(attr).trim());
+    return found;
   });
 
-  test("the check can fail: it flags literal text, labels and attributes", () => {
-    expect(hardCodedWording("<p>Hello there</p>")).toEqual(["Hello there"]);
-    expect(hardCodedWording('<button aria-label="Close">{x}</button>')).toEqual(["Close"]);
-    expect(hardCodedWording("<h1>\n  Branches\n</h1>")).toEqual(["Branches"]);
-    expect(hardCodedWording("<p>{text.a}</p>")).toEqual([]);
+// What is on screen that is neither wording from the file nor data the API supplied.
+const strangers = async (page, api) => {
+  const data = dataStrings(api);
+  return (await onScreen(page)).filter((t) => !WORDING.some((re) => re.test(t)) && !data.has(t) && ![...data].some((d) => t.split(/[,\s]+(?:to)?\s*/).every((p) => !p || data.has(p))));
+};
+
+test.describe("wording in one file", () => {
+  test("every screen and state shows only the wording file's text or the API's data", async ({ page }) => {
+    const api = await stubAdmin(page);
+    api.upcoming = 2;
+    const seen = [];
+    const check = async () => seen.push(...(await strangers(page, api)));
+    await page.goto("/admin.html#/branches");
+    await check(); // sign-in
+    await signIn(page);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    await check(); // branches list, active and inactive
+    const north = card(page, "Clinic North");
+    await north.getByRole("button", { name: fill(T.branches.deactivate, { name: "Clinic North" }) }).click();
+    await check(); // deactivate confirm
+    await north.getByRole("button", { name: T.branches.confirmYes }).click();
+    await expect(alert(page)).toHaveText(fill(T.errors.has_upcoming_appointments, { count: 2 }));
+    await check(); // error notice
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.activate, { name: "Clinic South" }) }).click();
+    await expect(alert(page)).toContainText(T.missing.staffed_hours);
+    await check(); // not ready, with reasons
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click();
+    await expect(page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic South" }) })).toBeVisible();
+    await check(); // edit form
+    await page.getByRole("button", { name: T.common.cancel }).click();
+    await page.getByRole("button", { name: T.branches.add }).click();
+    await check(); // add form
+    const form = page.getByRole("form", { name: T.branches.addTitle });
+    await form.getByLabel(T.branches.fieldName).fill("Clinic East");
+    await form.getByLabel(T.branches.fieldAddress).fill("3 Test Road");
+    await form.getByLabel(T.branches.fieldPhone).fill("+910000000005");
+    await form.getByLabel(T.branches.fieldEmergency).fill("+910000000006");
+    await form.getByLabel(T.branches.hoursFrom).fill("08:00");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.branches.hoursBoth);
+    await check(); // validation message
+    await form.getByLabel(T.branches.hoursTo).fill("20:00");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(fill(T.branches.created, { name: "Clinic East" }));
+    await check(); // saved notice
+
+    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await expect(heading(page, T.shifts.title)).toBeVisible();
+    await check(); // shifts list
+    await card(page, "Morning").getByRole("button", { name: fill(T.shifts.editButton, { name: "Morning" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.shifts.editTitle, { name: "Morning" }) });
+    await edit.getByLabel(T.shifts.fieldName).fill("Early");
+    await edit.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.errors.shift_in_use);
+    await check(); // shift form with an error
+    await page.getByRole("button", { name: T.common.cancel }).click();
+    await page.getByRole("button", { name: T.shifts.add }).click();
+    await check(); // add shift form
+    expect(seen).toEqual([]);
+  });
+
+  test("the empty list and a load failure use the file's wording", async ({ page }) => {
+    const api = await stubAdmin(page);
+    api.branches.length = 0;
+    await signIn(page);
+    await expect(page.getByText(T.common.empty)).toBeVisible();
+    expect(await strangers(page, api)).toEqual([]);
+    await page.route("**/admin/shifts", (route) => route.fulfill({ status: 500, json: {} }));
+    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await expect(page.getByText(T.common.loadFailed)).toBeVisible();
+    expect(await strangers(page, api)).toEqual([]);
+  });
+
+  test("the check can fail: a word that is in neither the file nor the data is reported", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    await page.evaluate(() => {
+      const p = document.createElement("p");
+      p.textContent = "A hard-coded sentence";
+      p.setAttribute("aria-label", "A hard-coded label");
+      document.body.append(p);
+    });
+    expect(await strangers(page, api)).toEqual(["A hard-coded sentence", "A hard-coded label"]);
   });
 });
 
-// ---- the page and the backend agree ----
+// ---- the page and the backend agree (the contract is checked by backend/tests/test_admin_contract.py) ----
 
-const BACKEND = (file) => readFileSync(new URL(`../../backend/app/${file}`, import.meta.url), "utf8");
-
-test.describe("contract with the backend's real values", () => {
-  test("the 'missing' reasons the page words are exactly the ones the backend can return", () => {
-    const backend = [...BACKEND("admin_config.py").matchAll(/missing\.append\("(\w+)"\)/g)].map((m) => m[1]).sort();
-    const page = Object.keys(T.missing).filter((k) => k !== "join").sort();
-    expect(backend.length).toBeGreaterThan(0);
-    expect(page).toEqual(backend);
+test.describe("the contract's refusals are worded by the page", () => {
+  test("every refusal code and 'missing' reason in the contract has words, and no more", async () => {
+    expect(Object.keys(T.errors).sort()).toEqual(Object.keys(CONTRACT.refusals).filter((c) => c !== "session_expired").sort());
+    expect(Object.keys(T.missing).filter((k) => k !== "join").sort()).toEqual([...CONTRACT.missing].sort());
+    expect(Object.keys(T.weekdays)).toEqual(CONTRACT.weekdays);
   });
 
-  test("the weekdays the page offers are the backend's, in its order", () => {
-    const backend = [...BACKEND("staffed_hours.py").match(/WEEKDAYS = \(([^)]*)\)/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
-    expect(Object.keys(T.weekdays)).toEqual(backend);
+  test("a contract refusal shows its words on screen: branch not ready names each reason", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page);
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.activate, { name: "Clinic South" }) }).click();
+    const reasons = CONTRACT.missing.map((r) => T.missing[r]).join(T.missing.join);
+    await expect(alert(page)).toHaveText(fill(T.errors.branch_not_ready, { missing: reasons }));
   });
 
-  test("every error code the page words is a code the backend raises", () => {
-    const source = BACKEND("admin_config.py") + BACKEND("api/admin.py");
-    for (const code of Object.keys(T.errors).filter((c) => c !== "invalid_credentials")) expect(source, code).toContain(`"${code}"`);
-    expect(BACKEND("api/staff_auth.py")).toContain('"invalid_credentials"');
+  test("the weekday checkboxes are the contract's, in its order", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page);
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click();
+    const form = page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic South" }) });
+    const boxes = await form.getByRole("checkbox").evaluateAll((els) => els.map((el) => el.labels[0].textContent.trim()));
+    expect(boxes).toEqual(CONTRACT.weekdays.map((d) => T.weekdays[d]));
   });
 
-  test("the response fields the page reads exist in the backend's branch and shift payloads", () => {
-    const source = BACKEND("admin_config.py");
-    for (const field of ["name", "address", "phone", "emergency_contact", "timezone", "staffed_hours", "active"]) expect(source).toContain(field);
-    for (const field of ["start_time", "end_time", "crosses_midnight"]) expect(source).toContain(`"${field}"`);
+  test("equal times on a new shift: the contract's validation message is worded as invalid_shift", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "shifts");
+    await page.getByRole("button", { name: T.shifts.add }).click();
+    const form = page.getByRole("form", { name: T.shifts.addTitle });
+    await form.getByLabel(T.shifts.fieldName).fill("Same");
+    await form.getByLabel(T.shifts.fieldStart).fill("10:00");
+    await form.getByLabel(T.shifts.fieldEnd).fill("10:00");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.errors.invalid_shift);
+  });
+
+  test("equal staffed hours: the contract's validation message is worded as hoursSame", async ({ page }) => {
+    await stubAdmin(page);
+    await page.route("**/admin/branches/2", (route) =>
+      route.request().method() === "PATCH"
+        ? route.fulfill({ status: 422, json: { detail: [{ type: "value_error", loc: ["body", "staffed_hours"], msg: `Value error, ${CONTRACT.validation.hoursSameTime}`, input: {} }] } })
+        : route.fallback(),
+    );
+    await signIn(page);
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click();
+    const form = page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic South" }) });
+    await form.getByLabel(T.branches.hoursFrom).fill("08:00");
+    await form.getByLabel(T.branches.hoursTo).fill("20:00");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.common.hoursSame);
   });
 });

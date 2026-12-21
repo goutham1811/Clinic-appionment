@@ -111,7 +111,7 @@
     "editButton": "Edit {name}",
     "editTitle": "Edit {name}",
     "range": "{start} to {end}",
-    "overnight": "Ends the next day",
+    "overnight": "(Ends the next day)",
     "fieldName": "Name",
     "fieldStart": "Start (24-hour, for example 06:00)",
     "fieldEnd": "End (24-hour, for example 14:00)",
