@@ -8,7 +8,8 @@ import { CONTRACT, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.
 // STF-19 (a policy value change, with the API's typed refusals in plain words), STF-08 and STF-16 (no
 // patient data on any screen), NFR-17 (keyboard walks here; the axe scan is in a11y.spec.js). STF-20
 // (audit before and after) is the backend's test_stf20_* in backend/tests/test_admin_config.py.
-// Not built, for want of a route: adding a doctor or a service (#180), changing a doctor's shift (#181).
+// Not built, for want of a route: adding a doctor or a service (#180), changing a doctor's shift or
+// specialty (#181), removing a typed policy's text once set (the API refuses an empty or null text).
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
 const status = (page) => page.getByRole("status");
@@ -468,6 +469,21 @@ test.describe("one request per click (double-click guards)", () => {
     await expect(status(page)).toHaveText(fill(T.doctors.serviceAdded, { doctor: RAO, service: "Follow-up visit" }));
     once(api, "PUT /admin/doctors/1/services/2");
     await expect(alert(page)).toHaveText("");
+  });
+
+  test("details hidden while a per-doctor price is saving: the page stays and the saved notice shows", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openDetails(page);
+    await row(page, "General consultation").getByRole("button", { name: fill(T.doctors.setPrice, { name: "General consultation" }) }).click();
+    await page.getByLabel(T.doctors.fieldOwnPrice).fill("900");
+    api.slow = 800;
+    await page.getByRole("form", { name: fill(T.doctors.priceTitle, { name: "General consultation" }) }).getByRole("button", { name: T.common.save }).click();
+    await card(page, RAO).getByRole("button", { name: fill(T.doctors.hideDetails, { name: RAO }) }).click();
+    await expect(status(page)).toHaveText(fill(T.doctors.priceSaved, { doctor: RAO, price: "900.00", service: "General consultation" }));
+    await expect(heading(page, T.doctors.title)).toBeVisible();
+    await expect(card(page, RAO).getByRole("button", { name: fill(T.doctors.showDetails, { name: RAO }) })).toBeVisible();
+    once(api, "PUT /admin/doctors/1/services/1");
   });
 
   test("doctor Save, the deactivate confirm and Activate each send one PATCH", async ({ page }) => {

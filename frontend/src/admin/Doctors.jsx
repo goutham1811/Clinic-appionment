@@ -225,7 +225,12 @@ export default function Doctors() {
   }, [call]);
 
   const put = (doctor) => setDoctors((list) => list.map((d) => (d.id === doctor.id ? doctor : d)));
-  const setLinks = (doctorId, change) => setDetails((all) => ({ ...all, [doctorId]: { ...all[doctorId], services: change(all[doctorId].services) } }));
+  const setLinks = (doctorId, change) =>
+    setDetails((all) => {
+      const shown = all[doctorId];
+      if (!opened.current.has(doctorId) || !Array.isArray(shown?.services)) return all;
+      return { ...all, [doctorId]: { ...shown, services: change(shown.services) } };
+    });
 
   const toggleDetails = (doctor) => {
     if (opened.current.has(doctor.id)) {
