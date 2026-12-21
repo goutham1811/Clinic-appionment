@@ -23,9 +23,9 @@ plain words) and Shifts have screens, and so do:
   API names; the saved notice gives the new version number. No route reads earlier versions.
 
 No route lists specialties, so adding a doctor or a service has no screen (#180). Moving a doctor
-to another shift is API-only (`shift_id` on `PATCH /admin/doctors/{id}`), and `PATCH` takes no
-`specialty_id`, so a doctor's specialty cannot be changed (#181). `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
-optional text of a typed policy can be changed but not removed once set. Users,
+to another shift is API-only (`shift_id` on `PATCH /admin/doctors/{id}`). A doctor's specialty
+cannot be changed through the admin API. `PUT /admin/policies/{key}` refuses an empty or `null`
+text, so the optional text of a typed policy can be changed but not removed once set. Users,
 reports and monitoring are still API-only until their pages land, and no route reads the audit log
 yet, so there is no audit view (#174). All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
