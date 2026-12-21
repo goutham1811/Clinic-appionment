@@ -8,6 +8,7 @@ export default function Login({ onSignedIn, notice, focusHeading }) {
   const [form, setForm] = useState({ email: "", password: "", totp_code: "" });
   const [error, setError] = useState("");
   const busy = useRef(false);
+  const [pending, setPending] = useState(false);
   const heading = useRef(null);
   useEffect(() => {
     if (focusHeading) heading.current?.focus();
@@ -17,6 +18,7 @@ export default function Login({ onSignedIn, notice, focusHeading }) {
     event.preventDefault();
     if (busy.current) return;
     busy.current = true;
+    setPending(true);
     setError("");
     try {
       const session = await api("/staff/auth/login", { method: "POST", body: form });
@@ -36,6 +38,7 @@ export default function Login({ onSignedIn, notice, focusHeading }) {
       setForm({ ...form, password: "", totp_code: "" });
     } finally {
       busy.current = false;
+      setPending(false);
     }
   }
 
@@ -52,7 +55,7 @@ export default function Login({ onSignedIn, notice, focusHeading }) {
         <Field label={text.login.email} type="email" value={form.email} onChange={set("email")} autoComplete="username" required />
         <Field label={text.login.password} type="password" value={form.password} onChange={set("password")} autoComplete="current-password" required />
         <Field label={text.login.code} inputMode="numeric" value={form.totp_code} onChange={set("totp_code")} autoComplete="one-time-code" required />
-        <button className={`w-full ${primary}`}>{text.login.submit}</button>
+        <button aria-disabled={pending} className={`w-full ${primary}`}>{text.login.submit}</button>
       </form>
     </main>
   );

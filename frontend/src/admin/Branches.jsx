@@ -16,6 +16,11 @@ function describeHours(branch) {
   return fill(text.branches.hoursRange, { days: label, from, to });
 }
 
+// Staffed hours are the same when every field is the same. Never by comparing JSON text: PostgreSQL
+// returns object keys in its own order, and "daily" means all seven days.
+const dayList = (days) => (days === "daily" ? DAYS : DAYS.filter((d) => Array.isArray(days) && days.includes(d)));
+const sameHours = (a, b) => a.from === b.from && a.to === b.to && dayList(a.days).join() === dayList(b.days).join();
+
 // Every day checked is sent as "daily", as the backend's staffed-hours format has it.
 function storedHours(days, from, to) {
   return { days: DAYS.every((d) => days.includes(d)) ? "daily" : DAYS.filter((d) => days.includes(d)), from, to };
@@ -53,7 +58,7 @@ function BranchForm({ branch, title, onSave, onCancel }) {
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">{text.branches.hoursLegend}</legend>
         <p className="text-sm text-slate-700">{text.branches.hoursHelp}</p>
-        <div role="group" className="flex flex-wrap gap-2">
+        <div role="group" aria-label={text.branches.hoursDays} className="flex flex-wrap gap-2">
           {DAYS.map((day) => (
             <label key={day} className="inline-flex min-h-11 items-center gap-1 text-sm">
               <input type="checkbox" className="h-5 w-5" checked={days.includes(day)} onChange={() => toggle(day)} />
@@ -101,6 +106,7 @@ export default function Branches() {
     run(async () => {
       const hoursGiven = values.from.trim() !== "" || values.to.trim() !== "";
       if (hoursGiven && (values.from.trim() === "" || values.to.trim() === "")) return notify("error", text.branches.hoursBoth);
+      if (hoursGiven && values.days.length === 0) return notify("error", text.branches.hoursNoDays);
       const hours = hoursGiven ? storedHours(values.days, values.from.trim(), values.to.trim()) : null;
       const fields = { name: values.name, address: values.address, phone: values.phone, emergency_contact: values.emergency_contact, timezone: values.timezone };
       try {
@@ -112,7 +118,7 @@ export default function Branches() {
           return focus.focusAfterRender(`h:${created.id}`);
         }
         const body = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== existing[key]));
-        if (hours && JSON.stringify(hours) !== JSON.stringify(hoursOf(existing))) body.staffed_hours = hours;
+        if (hours && !sameHours(hours, hoursOf(existing))) body.staffed_hours = hours;
         if (Object.keys(body).length === 0) {
           setMode(null);
           focus.focusAfterRender(`h:${existing.id}`);
@@ -176,7 +182,7 @@ export default function Branches() {
       {mode?.type === "add" ? (
         <BranchForm title={text.branches.addTitle} onSave={(values) => save(null, values)} onCancel={() => closeForm("add")} />
       ) : (
-        <button ref={focus.register("add")} onClick={() => setMode({ type: "add" })} className={primary}>
+        <button ref={focus.register("add")} onClick={() => setMode({ type: "add" })} aria-disabled={pending} className={primary}>
           {text.branches.add}
         </button>
       )}

@@ -7,7 +7,9 @@ export const T = JSON.parse(readFileSync(new URL("../src/admin/admin-text.json",
 export const CONTRACT = JSON.parse(readFileSync(new URL("./fixtures/admin-contract.json", import.meta.url), "utf8"));
 export const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, k) => values[k]);
 
-// Not real credentials. Tests never assert on these values, so a failing test never prints them.
+// Not real credentials, but still never printed: an assertion that holds one of these must compare with
+// === and assert the boolean (or only key names), never toEqual or toHaveText on a value that contains it,
+// because a failing assertion prints both sides.
 export const CREDENTIALS = { email: "admin@example.test", password: "not-a-real-password-1", code: "000000" };
 export const TOKEN = "admin-token-1";
 
@@ -53,9 +55,21 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     bodies: [],
     logouts: [],
     expire: false,
+    slow, // milliseconds each admin answer is held; a test may change it
+    answered: 0, // admin answers sent
     nextId: 10,
   };
-  const wrap = (row) => (leak ? { ...row, ...LEAK } : row);
+  // PostgreSQL jsonb returns object keys shorter first, then alphabetical ("to", "days", "from"),
+  // not in the order they were sent. The stub answers the same way, so a page that compares
+  // staffed hours by key order is caught.
+  const jsonbOrder = (value) =>
+    Array.isArray(value) || value === null || typeof value !== "object"
+      ? value
+      : Object.fromEntries(Object.keys(value).sort((a, b) => a.length - b.length || a.localeCompare(b)).map((k) => [k, jsonbOrder(value[k])]));
+  const wrap = (row) => {
+    const out = "staffed_hours" in row ? { ...row, staffed_hours: jsonbOrder(row.staffed_hours) } : row;
+    return leak ? { ...out, ...LEAK } : out;
+  };
 
   await page.route("**/staff/auth/login", async (route) => {
     state.loginBodies.push(route.request().postDataJSON());
@@ -75,7 +89,8 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     state.auth.push(req.headers().authorization);
     const body = method === "GET" ? null : req.postDataJSON();
     if (body) state.bodies.push({ method, path, body });
-    if (slow) await new Promise((resolve) => setTimeout(resolve, slow));
+    if (state.slow) await new Promise((resolve) => setTimeout(resolve, state.slow));
+    state.answered += 1;
     if (state.expire) return route.fulfill(refusal("session_expired", "Your session has ended."));
 
     if (path === "/admin/branches" && method === "GET") return route.fulfill({ json: { branches: state.branches.map(wrap) } });

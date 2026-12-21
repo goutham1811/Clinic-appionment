@@ -13,6 +13,7 @@ export function explain(error) {
     const message = String(first.msg ?? "");
     if (/a shift cannot start and end at the same time/i.test(message)) return text.errors.invalid_shift;
     if (/staffed hours cannot start and end at the same time/i.test(message)) return text.common.hoursSame;
+    if ((first.loc ?? []).includes("days")) return text.branches.hoursNoDays;
     if (TIME_FIELDS.includes(first.loc?.at(-1))) return text.common.timeFormat;
     return text.common.validationFallback;
   }

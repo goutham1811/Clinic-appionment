@@ -192,6 +192,10 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await form.getByRole("button", { name: T.common.save }).click();
       await expect(page.getByRole("alert")).toHaveText(T.errors.invalid_shift);
       await scan(page);
+      await form.getByRole("button", { name: T.common.cancel }).click();
+      await page.getByRole("button", { name: fill(T.shifts.editButton, { name: "Morning" }) }).click();
+      await expect(page.getByRole("form", { name: fill(T.shifts.editTitle, { name: "Morning" }) })).toBeVisible();
+      await scan(page); // the edit form
     });
   }
 

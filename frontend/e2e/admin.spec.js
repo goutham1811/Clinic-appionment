@@ -17,7 +17,12 @@ test.describe("sign-in", () => {
     const api = await stubAdmin(page);
     await signIn(page);
     await expect(heading(page, T.branches.title)).toBeVisible();
-    expect(api.loginBodies).toEqual([{ email: CREDENTIALS.email, password: CREDENTIALS.password, totp_code: CREDENTIALS.code }]);
+    // Key names and boolean equality only: a failing diff must never print the password or the code.
+    expect(api.loginBodies).toHaveLength(1);
+    expect(Object.keys(api.loginBodies[0]).sort()).toEqual(["email", "password", "totp_code"]);
+    expect(api.loginBodies[0].email === CREDENTIALS.email).toBe(true);
+    expect(api.loginBodies[0].password === CREDENTIALS.password).toBe(true);
+    expect(api.loginBodies[0].totp_code === CREDENTIALS.code).toBe(true);
     expect(api.auth.length).toBeGreaterThan(0);
     expect(api.auth.every((a) => a === `Bearer ${TOKEN}`)).toBe(true);
   });
@@ -28,7 +33,8 @@ test.describe("sign-in", () => {
     await expect(alert(page)).toHaveText(T.login.notAdmin);
     await expect(heading(page, T.login.title)).toBeVisible();
     expect(api.calls).toEqual([]); // no admin request was made with that session
-    expect(api.logouts).toEqual([`Bearer ${TOKEN}`]);
+    expect(api.logouts).toHaveLength(1);
+    expect(api.logouts[0] === `Bearer ${TOKEN}`).toBe(true);
   });
 
   test("wrong credentials show the server's refusal in the page's words", async ({ page }) => {
@@ -44,8 +50,7 @@ test.describe("sign-in", () => {
     page.on("pageerror", (e) => seen.push(String(e)));
     await signIn(page);
     await expect(heading(page, T.branches.title)).toBeVisible();
-    const leaked = seen.filter((s) => [CREDENTIALS.password, CREDENTIALS.code, TOKEN].some((secret) => s.includes(secret)));
-    expect(leaked).toHaveLength(0);
+    expect(seen.some((s) => [CREDENTIALS.password, CREDENTIALS.code, TOKEN].some((secret) => s.includes(secret)))).toBe(false);
   });
 
   test("the STAFF portal still refuses an admin", async ({ page }) => {
@@ -64,7 +69,8 @@ test.describe("sign-in", () => {
     await signIn(page);
     await page.getByRole("button", { name: T.site.signOut }).click();
     await expect(heading(page, T.login.title)).toBeFocused();
-    expect(api.logouts).toEqual([`Bearer ${TOKEN}`]);
+    expect(api.logouts).toHaveLength(1);
+    expect(api.logouts[0] === `Bearer ${TOKEN}`).toBe(true);
     await expect(page.getByText("Clinic North")).toHaveCount(0);
   });
 });
@@ -92,6 +98,22 @@ test.describe("session end", () => {
     await expect(heading(page, T.shifts.title)).toBeVisible();
     await page.clock.fastForward(500 * 1000);
     await expect(heading(page, T.shifts.title)).toBeVisible();
+  });
+
+  test("signing out while a request is in flight never re-arms the idle timer", async ({ page }) => {
+    await page.clock.install();
+    const api = await stubAdmin(page, { idle: 600 });
+    await signIn(page);
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    api.slow = 1500;
+    const before = api.answered;
+    await page.getByRole("link", { name: T.nav.shifts }).click(); // a request is now in flight
+    await page.getByRole("button", { name: T.site.signOut }).click();
+    await expect(heading(page, T.login.title)).toBeFocused();
+    await expect.poll(() => api.answered, { timeout: 8000 }).toBeGreaterThan(before); // the answer has come back
+    await page.clock.fastForward(1000 * 1000);
+    await expect(heading(page, T.login.title)).toBeVisible();
+    await expect(alert(page)).toHaveText(""); // no idle or expired notice from a timer the sign-out should have ended
   });
 
   test("a refused session (401) signs out with the expired notice", async ({ page }) => {
@@ -145,6 +167,28 @@ test.describe("branches (STF-17)", () => {
     await expect(east.getByRole("button", { name: /Activate/ })).toHaveCount(0);
   });
 
+  test("saving staffed hours exactly as the server sent them sends nothing, whatever order the keys come in", async ({ page }) => {
+    const api = await stubAdmin(page); // the stub answers in PostgreSQL jsonb key order: to, days, from
+    await signIn(page);
+    const north = card(page, "Clinic North");
+    expect(Object.keys(api.branches[0].staffed_hours)).toEqual(["days", "from", "to"]); // stored as sent
+    await north.getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic North" }) }).click();
+    await page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic North" }) }).getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(T.common.nothingChanged);
+    expect(api.calls.filter((c) => c.startsWith("PATCH"))).toHaveLength(0);
+  });
+
+  test("changing only the name does not send the staffed hours", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await card(page, "Clinic North").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic North" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic North" }) });
+    await edit.getByLabel(T.branches.fieldName).fill("Clinic North 2");
+    await edit.getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(fill(T.branches.updated, { name: "Clinic North 2" }));
+    expect(Object.keys(api.bodies.at(-1).body)).toEqual(["name"]);
+  });
+
   test("chosen weekdays are sent as a list; all seven as daily", async ({ page }) => {
     const api = await stubAdmin(page);
     await signIn(page);
@@ -188,6 +232,34 @@ test.describe("branches (STF-17)", () => {
     await north.getByRole("button", { name: T.branches.confirmYes }).click();
     await expect(status(page)).toHaveText(fill(T.branches.deactivated, { name: "Clinic North" }));
     await expect(north).toContainText(T.branches.statusInactive);
+  });
+});
+
+test.describe("the stub's rows are the contract's rows", () => {
+  const sorted = (list) => [...list].sort();
+  test("every branch and shift the stub serves, and creates, has exactly the contract's fields", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await page.getByRole("button", { name: T.branches.add }).click();
+    const form = page.getByRole("form", { name: T.branches.addTitle });
+    await form.getByLabel(T.branches.fieldName).fill("Clinic West");
+    await form.getByLabel(T.branches.fieldAddress).fill("4 Test Road");
+    await form.getByLabel(T.branches.fieldPhone).fill("+910000000007");
+    await form.getByLabel(T.branches.fieldEmergency).fill("+910000000008");
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(fill(T.branches.created, { name: "Clinic West" }));
+    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await page.getByRole("button", { name: T.shifts.add }).click();
+    const shift = page.getByRole("form", { name: T.shifts.addTitle });
+    await shift.getByLabel(T.shifts.fieldName).fill("Evening");
+    await shift.getByLabel(T.shifts.fieldStart).fill("14:00");
+    await shift.getByLabel(T.shifts.fieldEnd).fill("22:00");
+    await shift.getByRole("button", { name: T.common.save }).click();
+    await expect(status(page)).toHaveText(fill(T.shifts.created, { name: "Evening" }));
+    expect(api.branches).toHaveLength(3);
+    expect(api.shifts).toHaveLength(3);
+    for (const row of api.branches) expect(sorted(Object.keys(row))).toEqual(sorted(CONTRACT.branchFields));
+    for (const row of api.shifts) expect(sorted(Object.keys(row))).toEqual(sorted(CONTRACT.shiftFields));
   });
 });
 
@@ -315,6 +387,111 @@ test("a double click on Activate or Save sends one request", async ({ page }) =>
   await expect(status(page)).toHaveText(fill(T.shifts.created, { name: "Evening" }));
   expect(api.calls.filter((c) => c === "POST /admin/shifts")).toHaveLength(1);
   await expect(alert(page)).toHaveText("");
+});
+
+test.describe("one request per click, and the button says it is busy", () => {
+  test("sign in: a double click sends one login, and the button is aria-disabled while it runs", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await page.route("**/staff/auth/login", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await route.fallback();
+    });
+    await page.goto("/admin.html");
+    await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
+    await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
+    await page.getByLabel(T.login.code).fill(CREDENTIALS.code);
+    const button = page.getByRole("button", { name: T.login.submit });
+    await button.dblclick();
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    expect(api.loginBodies).toHaveLength(1);
+  });
+
+  test("branch Save: a double click sends one PATCH", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic South" }) });
+    await edit.getByLabel(T.branches.fieldName).fill("Clinic South 2");
+    api.slow = 400;
+    await edit.getByRole("button", { name: T.common.save }).dblclick();
+    await expect(status(page)).toHaveText(fill(T.branches.updated, { name: "Clinic South 2" }));
+    expect(api.calls.filter((c) => c === "PATCH /admin/branches/2")).toHaveLength(1);
+    await expect(alert(page)).toHaveText("");
+  });
+
+  test("Add branch is aria-disabled while another action runs", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    api.slow = 800;
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.activate, { name: "Clinic South" }) }).click();
+    await expect(page.getByRole("button", { name: T.branches.add })).toHaveAttribute("aria-disabled", "true");
+    await expect(alert(page)).toContainText(T.missing.staffed_hours);
+  });
+
+  test("deactivate: a double click on the confirm button sends one request", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    const north = card(page, "Clinic North");
+    await north.getByRole("button", { name: fill(T.branches.deactivate, { name: "Clinic North" }) }).click();
+    api.slow = 400;
+    await north.getByRole("button", { name: T.branches.confirmYes }).dblclick();
+    await expect(status(page)).toHaveText(fill(T.branches.deactivated, { name: "Clinic North" }));
+    expect(api.calls.filter((c) => c === "POST /admin/branches/1/deactivate")).toHaveLength(1);
+    await expect(alert(page)).toHaveText("");
+  });
+
+  test("shift edit Save: a double click sends one PATCH", async ({ page }) => {
+    const api = await stubAdmin(page);
+    api.shiftsInUse.clear();
+    await signIn(page, "shifts");
+    await card(page, "Morning").getByRole("button", { name: fill(T.shifts.editButton, { name: "Morning" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.shifts.editTitle, { name: "Morning" }) });
+    await edit.getByLabel(T.shifts.fieldName).fill("Early");
+    api.slow = 400;
+    await edit.getByRole("button", { name: T.common.save }).dblclick();
+    await expect(status(page)).toHaveText(fill(T.shifts.updated, { name: "Early" }));
+    expect(api.calls.filter((c) => c === "PATCH /admin/shifts/1")).toHaveLength(1);
+    await expect(alert(page)).toHaveText("");
+  });
+});
+
+test.describe("staffed-hours form hints", () => {
+  test("unchecking every weekday gives a weekday hint and sends nothing", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page);
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic South" }) });
+    for (const day of Object.keys(T.weekdays)) await edit.getByLabel(T.weekdays[day]).uncheck();
+    await edit.getByLabel(T.branches.hoursFrom).fill("09:00");
+    await edit.getByLabel(T.branches.hoursTo).fill("17:00");
+    await edit.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.branches.hoursNoDays);
+    expect(api.calls.filter((c) => c.startsWith("PATCH"))).toHaveLength(0);
+  });
+
+  test("the API's refusal of an empty day list gets the same hint", async ({ page }) => {
+    await stubAdmin(page);
+    await page.route("**/admin/branches/2", (route) =>
+      route.request().method() === "PATCH"
+        ? route.fulfill({ status: 422, json: { detail: [{ type: "too_short", loc: ["body", "staffed_hours", "days", "list[literal]"], msg: "List should have at least 1 item after validation, not 0", input: [] }] } })
+        : route.fallback(),
+    );
+    await signIn(page);
+    await card(page, "Clinic South").getByRole("button", { name: fill(T.branches.editButton, { name: "Clinic South" }) }).click();
+    const edit = page.getByRole("form", { name: fill(T.branches.editTitle, { name: "Clinic South" }) });
+    await edit.getByLabel(T.branches.hoursFrom).fill("09:00");
+    await edit.getByLabel(T.branches.hoursTo).fill("17:00");
+    await edit.getByRole("button", { name: T.common.save }).click();
+    await expect(alert(page)).toHaveText(T.branches.hoursNoDays);
+  });
+
+  test("the weekday boxes are one named group", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page);
+    await page.getByRole("button", { name: T.branches.add }).click();
+    await expect(page.getByRole("group", { name: T.branches.hoursDays }).getByRole("checkbox")).toHaveCount(Object.keys(T.weekdays).length);
+  });
 });
 
 test.describe("keyboard only (NFR-17)", () => {

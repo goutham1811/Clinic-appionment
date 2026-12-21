@@ -26,6 +26,9 @@ export default function Admin() {
   const heading = useRef(null);
   const idleTimer = useRef(null);
   const idleSeconds = useRef(null);
+  const generation = useRef(0); // changes at every sign-in and sign-out, so a late answer can be told apart
+
+  useEffect(() => () => clearTimeout(idleTimer.current), []);
 
   useEffect(() => {
     const onHash = () => setPage(routeFromHash());
@@ -41,6 +44,8 @@ export default function Admin() {
 
   const endSession = useCallback((message) => {
     clearTimeout(idleTimer.current);
+    idleSeconds.current = null;
+    generation.current += 1;
     setToken(null);
     setSession(null);
     setSaved("");
@@ -57,13 +62,16 @@ export default function Admin() {
 
   const call = useCallback(
     async (path, options) => {
+      const mine = generation.current;
       try {
         const result = await api(path, options);
-        armIdle();
+        if (mine === generation.current) armIdle(); // an answer that comes after sign-out starts nothing
         return result;
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) endSession(text.session.expired);
-        else armIdle();
+        if (mine === generation.current) {
+          if (err instanceof ApiError && err.status === 401) endSession(text.session.expired);
+          else armIdle();
+        }
         throw err;
       }
     },
@@ -72,6 +80,7 @@ export default function Admin() {
 
   const signedIn = ({ idleSeconds: seconds }) => {
     idleSeconds.current = seconds;
+    generation.current += 1;
     setNotice("");
     setEnded(false);
     setSession({});

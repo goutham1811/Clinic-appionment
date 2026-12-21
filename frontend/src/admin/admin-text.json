@@ -27,7 +27,6 @@
   "common": {
     "save": "Save",
     "cancel": "Cancel",
-    "saved": "Saved.",
     "nothingChanged": "Nothing was changed.",
     "loading": "Loading…",
     "loadFailed": "We could not load this page. Reload the page and try again.",
@@ -36,7 +35,6 @@
     "validationFallback": "Some details are not valid. Check them and try again.",
     "timeFormat": "Enter times as hours and minutes in 24-hour form, for example 09:30.",
     "empty": "Nothing here yet.",
-    "none": "Not set",
     "hoursSame": "Staffed hours cannot start and end at the same time."
   },
   "errors": {
@@ -91,7 +89,8 @@
     "hoursFrom": "From (24-hour, for example 08:00)",
     "hoursTo": "To (24-hour, or 24:00 for the end of the day)",
     "hoursBoth": "Fill in both From and To, or leave both empty.",
-    "hoursHelp": "A window that ends before it starts runs past midnight."
+    "hoursHelp": "A window that ends before it starts runs past midnight.",
+    "hoursNoDays": "Choose at least one day for the staffed hours."
   },
   "weekdays": {
     "mon": "Mon",
