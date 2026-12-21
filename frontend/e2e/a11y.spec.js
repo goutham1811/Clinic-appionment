@@ -135,10 +135,39 @@ test.describe("axe scan: serious and critical violations fail", () => {
     await scan(page);
   });
 
-  // The admin portal and the privacy portal have no frontend route yet (frontend/ ships only the
-  // staff portal and the chat). Turn these on, with a stub for each page, when the pages land.
+  // The admin portal has no frontend route yet. Turn this on, with a stub, when the pages land.
   test.fixme("admin portal", async () => {});
-  test.fixme("privacy portal", async () => {});
+
+  // The patient privacy pages (#172). privacy.spec.js scans them again at mobile width.
+  test("privacy: notice and complaint contact (no sign-in)", async ({ page }) => {
+    await page.goto("/privacy.html#/notice");
+    await expect(page.getByRole("heading", { level: 1, name: "Privacy notice" })).toBeVisible();
+    await scan(page);
+  });
+
+  for (const [route, heading] of [
+    ["memory", "What the assistant remembers"],
+    ["delete", "Delete my data"],
+    ["sms", "SMS reminders"],
+  ]) {
+    test(`privacy: ${route}`, async ({ page }) => {
+      await page.route("**/auth/otp/request", (r) => r.fulfill({ json: { status: "sent" } }));
+      await page.route("**/auth/otp/verify", (r) => r.fulfill({ json: { session_token: "t" } }));
+      await page.route("**/account/memory", (r) =>
+        r.fulfill({ json: { facts: [{ id: 1, key: "language", value: "Hindi", category: "preference", created_at: "2026-03-01T10:00:00Z" }] } }),
+      );
+      await page.route("**/account/consent", (r) => r.fulfill({ json: { sms: true } }));
+      await page.goto(`/privacy.html#/${route}`);
+      await scan(page); // the sign-in step
+      const step = page.getByRole("form", { name: "Verify your phone" });
+      await step.getByLabel("Phone number").fill("+910000007790");
+      await step.getByRole("button", { name: "Send code" }).click();
+      await step.getByLabel("Code").fill("123456");
+      await step.getByRole("button", { name: "Verify" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+      await scan(page);
+    });
+  }
 });
 
 test.describe("keyboard-only walk", () => {

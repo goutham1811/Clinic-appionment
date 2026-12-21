@@ -23,3 +23,27 @@ Plan sections 8.7 and 12 (D35, D54). Rules live in `backend/app/privacy.py` and
   visit is over or the appointment is no longer confirmed. The patient's confirmation says that
   upcoming appointments remain and reminders are stopped.
 - Audit entry `account.deletion_requested` holds no phone or text.
+
+## Patient pages (#172)
+
+`frontend/privacy.html`, code in `frontend/src/privacy/`, over the routes above (no new backend
+route). One page, four hash addresses: `#/memory` (list, delete one, delete all), `#/delete` (what
+is deleted now, what is kept and for how long, what happens next, then a checkbox and a second
+button before anything is sent), `#/sms` (one switch, one request either way, PRV-11) and
+`#/notice` (privacy notice and complaint contact, no sign-in). Sign-in is the chat's phone-code step
+and the same server session; the token stays in memory.
+
+- **Wording:** every legal text (notice, SMS consent, deletion explanation, complaint contact) is in
+  one editable file, `frontend/src/legal-text.json`. It is DRAFT wording for the legal advisor's
+  review under #23, and the pages say so. The chat's own notice is unchanged. The complaint contact
+  is not decided: the file holds a marked placeholder the clinic must fill in.
+- **Deletion page:** it says chats and memory are deleted now, name and phone become a token,
+  appointment records are kept until retention ends, confirmed future appointments stay with
+  reminders stopped, and the front desk is told so it can handle them manually. It states no
+  deadline, because the plan sets none. After the request it shows the server's own confirmation
+  (which says whether appointments remain) and signs the patient out.
+- **Tests:** `frontend/e2e/privacy.spec.js` (stubbed backend: PRV-08, PRV-10, PRV-11, ACC-02, the
+  deletion flow, keyboard-only walks, axe scan at desktop and 375px width) and the scan in
+  `a11y.spec.js`; the data rules themselves are `backend/tests/test_privacy.py`, and
+  `test_privacy_page_text.py` holds the page wording to them. A screen-reader pass and the clinic
+  team's review are human steps still to do before launch.

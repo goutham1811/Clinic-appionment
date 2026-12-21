@@ -109,6 +109,13 @@ If the backend is not on port 8000, start the portal with `BACKEND_URL=http://lo
 |---|---|---|
 | Staff portal (Schedule, Inbox) | http://localhost:5173/ | staff login above plus its authenticator code |
 | Patient chat | http://localhost:5173/chat.html | a demo patient phone, then the SMS code (below) |
+| Privacy: what the assistant remembers | http://localhost:5173/privacy.html#/memory | a demo patient phone, then the SMS code |
+| Privacy: delete my data | http://localhost:5173/privacy.html#/delete | a demo patient phone, then the SMS code |
+| Privacy: SMS reminders | http://localhost:5173/privacy.html#/sms | a demo patient phone, then the SMS code |
+| Privacy notice and complaint contact | http://localhost:5173/privacy.html#/notice | nothing (no sign-in) |
+
+Careful with the "Delete my data" page: it really runs the deletion on the demo patient you sign in
+as. Re-run `python -m seed.dev_users` to bring the demo patients back.
 
 The admin login works on the API only (`/staff/auth/login`, then the `/admin/...` routes, see
 `docs/admin-config.md`). There is no admin screen yet.
