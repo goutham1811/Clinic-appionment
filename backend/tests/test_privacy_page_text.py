@@ -14,7 +14,13 @@ import pytest
 from sqlalchemy import text
 
 from app.defaults import RETENTION
-from app.privacy import DONE_MESSAGE, KEPT_MESSAGE
+from app.privacy import (
+    DELETED_NOW,
+    DONE_MESSAGE,
+    KEPT_MESSAGE,
+    KEPT_RECORDS,
+    NEXT_STEPS,
+)
 from tests.factories import make_account
 from tests.test_privacy import (
     PHONE_B,
@@ -57,41 +63,23 @@ def test_the_deletion_page_text_describes_what_the_endpoint_really_does(client, 
 
     response = _request_deletion(client, sms)
 
-    deleted_now = DELETION["deletedNow"]
-    kept = DELETION["kept"]
-    nxt = DELETION["next"]
-    # deletedNow[0]: chats and memory; [1]: front-desk ticket text; [2]: the SMS choice.
-    assert "chats" in deleted_now[0] and "memory" in deleted_now[0]
     assert scalar(db, "SELECT count(*) FROM chat_messages WHERE account_id = :a", a=account_id) == 0
     assert scalar(db, "SELECT count(*) FROM memory_facts WHERE account_id = :a", a=account_id) == 0
-    assert "front desk" in deleted_now[1]
     assert scalar(db, "SELECT count(*) FROM handoffs WHERE summary IS NOT NULL") == 0
     assert scalar(db, "SELECT count(*) FROM handoff_messages") == 0
-    assert "SMS choices" in deleted_now[2]
     assert (
         scalar(db, "SELECT consent_flags::text FROM patient_accounts WHERE id = :a", a=account_id)
         == "{}"
     )
-    # kept[0]: name and phone become a token.
-    assert "token" in kept[0]
     assert PHONE_B not in scalar(
         db, "SELECT phone FROM patient_accounts WHERE id = :a", a=account_id
     )
-    # kept[1]: appointment rows stay for the retention period set in the defaults.
-    days = dict(RETENTION)["appointment_record"]
-    assert f"{days // 365} years from the visit date" in kept[1]
     assert scalar(db, "SELECT count(*) FROM appointments WHERE id = :i", i=appointment_id) == 1
-    # kept[2]: future appointments stay and reminders stop.
-    assert "future appointments stay" in kept[2] and "reminders stop" in kept[2]
     status = scalar(
         db, "SELECT status FROM notifications WHERE appointment_id = :i", i=appointment_id
     )
     assert status == "cancelled"
-    # next[0]: the front desk is told so it can handle them manually.
-    assert "front desk is told" in nxt[0] and "manually" in nxt[0]
     assert scalar(db, "SELECT count(*) FROM handoffs WHERE reason_code = 'deletion_requested'") == 1
-    # next[1]: signed out.
-    assert "signed out" in nxt[1]
     assert (
         scalar(db, "SELECT count(*) FROM patient_sessions WHERE account_id = :a", a=account_id) == 0
     )
@@ -128,22 +116,20 @@ def test_a_deletion_with_nothing_upcoming_returns_the_done_wording_and_no_ticket
     assert scalar(db, "SELECT count(*) FROM handoffs") == 0
 
 
-def test_the_pre_delete_wording_agrees_with_the_backends_own_confirmation_text():
-    """What the patient reads before confirming must say what app.privacy tells them afterwards."""
-    done, kept_msg = DONE_MESSAGE.lower(), KEPT_MESSAGE.lower()
-    deleted_now = " ".join(DELETION["deletedNow"]).lower()
-    kept = DELETION["kept"]
-    nxt = DELETION["next"]
-    # Chats and memory are deleted: both confirmations say it, and so does the page.
-    for word in ("chats", "memory"):
-        assert word in done and word in kept_msg and word in deleted_now
-    # Appointments remain (confirmation) / stay (page); reminders stop; the front desk is told.
-    assert "upcoming appointments remain" in kept_msg and "appointments stay" in kept[2].lower()
-    assert "reminders" in kept_msg and "stopped" in kept_msg and "reminders stop" in kept[2].lower()
-    assert "front desk has been told" in kept_msg and "front desk is told" in nxt[0].lower()
-    assert "handle them" in kept_msg and "manually" in nxt[0].lower()
-    # With nothing upcoming the confirmation makes none of those claims.
-    assert not any(w in done for w in ("remain", "reminders", "front desk"))
+DRAFT_TAG = " [DRAFT, pending legal review]"
+YEARS = dict(RETENTION)["appointment_record"] // 365
+
+
+def _expected(constants, tagged):
+    return [
+        c.format(years=YEARS) + (DRAFT_TAG if n in tagged else "") for n, c in enumerate(constants)
+    ]
+
+
+def test_the_pre_delete_explanation_equals_the_backends_own_lists():
+    assert DELETION["deletedNow"] == _expected(DELETED_NOW, set())
+    assert DELETION["kept"] == _expected(KEPT_RECORDS, {2})
+    assert DELETION["next"] == _expected(NEXT_STEPS, {0})
 
 
 def test_the_page_promises_no_deadline_the_plan_does_not_set():

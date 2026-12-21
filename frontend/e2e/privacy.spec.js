@@ -138,6 +138,14 @@ test("PRV-05, PRV-06, PRV-13: the deletion page says what happens, and one click
   await signIn(page, "delete");
   await expect(page.getByRole("heading", { level: 1, name: "Delete my data" })).toBeVisible();
   const body = page.getByRole("main");
+  for (const [heading, items] of [
+    [LEGAL.deletion.deletedNowHeading, LEGAL.deletion.deletedNow],
+    [LEGAL.deletion.keptHeading, LEGAL.deletion.kept],
+    [LEGAL.deletion.nextHeading, LEGAL.deletion.next],
+  ]) {
+    const list = body.getByRole("heading", { name: heading }).locator("xpath=following-sibling::ul[1]");
+    await expect(list.getByRole("listitem")).toHaveText(items);
+  }
   await expect(body).toContainText(/chats and (the assistant's )?memory are deleted now/i);
   await expect(body).toContainText(/name and phone number are replaced/i);
   await expect(body).toContainText(/appointment records are kept until their retention period ends/i);

@@ -25,6 +25,25 @@ KEPT_MESSAGE = (
 )
 DONE_MESSAGE = "Your request is done: your chats and saved memory are deleted."
 
+DELETED_NOW = (
+    "Your chats and the assistant's memory are deleted now.",
+    "Any messages and summaries from conversations with the front desk are deleted with them.",
+    "Your saved SMS choices and any waiting-list entries are removed.",
+)
+KEPT_RECORDS = (
+    "Your name and phone number are replaced by a token, so the clinic can no longer tell who the "
+    "records belong to.",
+    "Appointment records are kept until their retention period ends, then removed. Retention is "
+    "set by the clinic and the legal advisor; the current setting is {years} years from the visit "
+    "date.",
+    "Confirmed future appointments stay, and their reminders stop.",
+)
+NEXT_STEPS = (
+    "The front desk is told about each confirmed future appointment so it can handle them "
+    "manually, with you directly.",
+    "You will be signed out. You cannot undo this.",
+)
+
 
 class MemoryFactNotFound(Exception):
     pass

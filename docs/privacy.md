@@ -37,6 +37,7 @@ and the same server session; the token stays in memory.
   one editable file, `frontend/src/legal-text.json`. It is DRAFT wording for the legal advisor's
   review under #23, and the pages say so. The chat's own notice is unchanged. The complaint contact
   is not decided: the file holds a marked placeholder the clinic must fill in.
+- **Explanation text:** `app.privacy` exports `DELETED_NOW`, `KEPT_RECORDS` (retention years as `{years}`) and `NEXT_STEPS`; the wording file's three lists must equal them (a test checks it), apart from the DRAFT tag.
 - **Draft sentence:** "confirmed future appointments stay and their reminders stop" (and the front-desk next step) is the backend's current behaviour, recorded here as an owner decision but not in the plan's decision log; it is an open ruling for the legal advisor under #23, so it is marked DRAFT in the wording file.
 - **Deletion page:** it says chats and memory are deleted now, name and phone become a token,
   appointment records are kept until retention ends, confirmed future appointments stay with
