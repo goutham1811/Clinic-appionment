@@ -35,8 +35,8 @@ function AddDoctorForm({ branches, specialties, shifts, services, onSave, onCanc
     own.focusAfterRender(field);
   };
   return (
-    <form aria-label={text.doctors.addTitle} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
-      <h2 className="font-semibold">{text.doctors.addTitle}</h2>
+    <form aria-label={text.doctors.newTitle} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
+      <h2 className="font-semibold">{text.doctors.newTitle}</h2>
       <Field label={text.doctors.fieldName} value={values.display_name} onChange={set("display_name")} {...mark("display_name")} />
       <Select id="add-doctor-branch" label={text.doctors.fieldBranch} empty={text.doctors.chooseBranch} options={branches.map((b) => ({ id: b.id, label: b.name }))} value={values.branch_id} onChange={set("branch_id")} {...mark("branch_id")} />
       <Select id="add-doctor-specialty" label={text.doctors.fieldSpecialty} empty={text.doctors.chooseSpecialty} options={specialties.map((s) => ({ id: s.id, label: s.name }))} value={values.specialty_id} onChange={set("specialty_id")} {...mark("specialty_id")} />

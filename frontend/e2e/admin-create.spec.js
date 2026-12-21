@@ -13,7 +13,7 @@ const status = (page) => page.getByRole("status");
 const alert = (page) => page.getByRole("alert");
 const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2 }) });
 const serviceForm = (page) => page.getByRole("form", { name: T.services.addTitle });
-const doctorForm = (page) => page.getByRole("form", { name: T.doctors.addTitle });
+const doctorForm = (page) => page.getByRole("form", { name: T.doctors.newTitle });
 const focused = (page) => page.evaluate(() => document.activeElement?.getAttribute("data-field") ?? document.activeElement?.tagName);
 const optionTexts = (select) => select.locator("option").allTextContents();
 const tooLong = (field, max) => fill(T.create.tooLong, { field: T.create.fields[field], max });
@@ -201,6 +201,14 @@ test.describe("add a doctor", () => {
     await expect(menon.getByRole("list", { name: T.doctors.servicesTitle })).toContainText("General consultation");
     await expect(menon.getByRole("list", { name: T.doctors.servicesTitle })).toContainText(fill(T.doctors.servicePrice, { price: "500.00" }));
     expect(api.calls).toContain(`GET /admin/doctors/${api.doctors.at(-1).id}`);
+    // The details' offer form keeps its own name; with Add doctor open too, each form is named apart.
+    expect(T.doctors.addTitle).toBe("Offer another service");
+    expect(T.doctors.newTitle).toBe("Add a doctor");
+    await expect(menon.getByRole("form", { name: T.doctors.addTitle })).toBeVisible();
+    await expect(menon.getByRole("heading", { level: 4, name: T.doctors.addTitle })).toBeVisible();
+    await page.getByRole("button", { name: T.doctors.add }).click();
+    await expect(page.getByRole("form", { name: T.doctors.newTitle, exact: true })).toHaveCount(1);
+    await expect(page.getByRole("form", { name: T.doctors.addTitle, exact: true })).toHaveCount(1);
   });
 
   test("an emptied bio and no services are sent as the API's empty values", async ({ page }) => {

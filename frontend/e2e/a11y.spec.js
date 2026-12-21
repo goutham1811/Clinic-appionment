@@ -275,7 +275,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await stubAdmin(page);
       await signInAdmin(page, "doctors");
       await page.getByRole("button", { name: T.doctors.add }).click();
-      const form = page.getByRole("form", { name: T.doctors.addTitle });
+      const form = page.getByRole("form", { name: T.doctors.newTitle });
       await expect(form).toBeVisible();
       await scan(page);
       await form.getByLabel(T.doctors.fieldName).fill("Dr. Test Menon");
