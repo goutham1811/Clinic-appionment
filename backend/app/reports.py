@@ -15,6 +15,11 @@ own midnight. Definitions:
   patient-requested handoffs are reported on their own lines, as is anonymous FAQ, which is a
   count of anonymous FAQ answers, not sessions: one visitor asking three questions counts three,
   whether or not they keep the same anonymous session token between messages.
+- anonymous urgent = urgent messages sent without signing in, by what flagged them (the keyword
+  pre-screen, the classifier or the orchestrator model). Messages, not people. An event with no
+  known branch is in ``anonymous_urgent_no_branch`` and in the overall count, dated in the clinic's
+  timezone; both leave it out when one branch is asked for. There is no rate: nothing stores how
+  many anonymous messages each branch received in a day.
 - All rates are None when the denominator is zero.
 """
 
@@ -22,6 +27,8 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Engine, text
+
+from app import anonymous_urgent
 
 
 def _rate(numerator: int, denominator: int) -> float | None:
@@ -45,6 +52,7 @@ def _block(raw: dict) -> dict:
         "handoffs": raw["handoffs"],
         "containment": {**c, "counted_in_rate": eligible, "rate": _rate(c["contained"], eligible)},
         "anonymous_faq": raw["anonymous_faq"],
+        "anonymous_urgent": raw["anonymous_urgent"],
     }
 
 
@@ -140,6 +148,7 @@ def _branch_raw(conn, branch_id: int, tz: str, start: date, end: date) -> dict:
         },
         # answers, not sessions: each answer adds one to its session's faq_answers
         "anonymous_faq": {"answers": anonymous},
+        "anonymous_urgent": anonymous_urgent.read(conn, branch_id, start, end),
     }
 
 
@@ -162,16 +171,20 @@ def build_report(engine: Engine, start: date, end: date, branch_id: int | None =
             {"b": branch_id},
         ).all()
         raws = [(row, _branch_raw(conn, row.id, row.timezone, start, end)) for row in branches]
+        no_branch = None if branch_id is not None else anonymous_urgent.read(conn, None, start, end)
     overall: dict = {}
     for _, raw in raws:
         overall = _add(overall, raw) if overall else raw
     if not overall:
         overall = _branch_raw_empty()
+    if no_branch is not None:
+        overall = _add(overall, {"anonymous_urgent": no_branch})
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
         "branches": [{"branch_id": row.id, "name": row.name, **_block(raw)} for row, raw in raws],
         "overall": _block(overall),
+        "anonymous_urgent_no_branch": no_branch,
     }
 
 
@@ -187,4 +200,5 @@ def _branch_raw_empty() -> dict:
             "patient_requested_handoffs": 0,
         },
         "anonymous_faq": {"answers": 0},
+        "anonymous_urgent": anonymous_urgent.empty(),
     }

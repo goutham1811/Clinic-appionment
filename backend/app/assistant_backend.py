@@ -23,7 +23,7 @@ from assistant.stub_backend import BackendError
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from app import availability, bookings, catalog, handoffs, profiles
+from app import anonymous_urgent, availability, bookings, catalog, handoffs, profiles
 from app.availability import OpenSlot, TimeWindow
 from app.clock import Clock
 from app.config import Settings
@@ -540,5 +540,7 @@ class RealBackend:
         raise BackendError("resume_unavailable")
 
     def count_anonymous_urgent(self, branch_id: str | None, stage: str) -> None:
-        """Content-free: a counter only. No text, no address, no session."""
+        """Content-free: a metric and a stored count per branch, day and stage. No text, no
+        address, no session. A failed write is logged, never raised."""
         self._metrics.inc("assistant_anonymous_urgent")
+        anonymous_urgent.record(self._engine, branch_id, stage, self.now())

@@ -46,6 +46,7 @@ const NOTHING = {
   handoffs: { total: 0, by_reason: {} },
   containment: { verified_conversations: 0, contained: 0, urgent_handoffs: 0, patient_requested_handoffs: 0, counted_in_rate: 0, rate: null },
   anonymous_faq: { answers: 0 },
+  anonymous_urgent: { total: 0, by_stage: { keyword: 0, classifier: 0, model: 0 } },
 };
 const NORTH = {
   bookings: { total: 40, confirmed: 10, completed: 21, cancelled: 6, no_show: 3 },
@@ -55,6 +56,7 @@ const NORTH = {
   handoffs: { total: 9, by_reason: { patient_request: 5, urgent: 4 } },
   containment: { verified_conversations: 50, contained: 32, urgent_handoffs: 4, patient_requested_handoffs: 6, counted_in_rate: 40, rate: 0.8 },
   anonymous_faq: { answers: 17 },
+  anonymous_urgent: { total: 5, by_stage: { keyword: 3, classifier: 1, model: 1 } },
 };
 const REPORTS = {
   branches: [
@@ -401,6 +403,7 @@ function report(state, query) {
       end,
       branches: branches.map((b) => ({ ...pick(CONTRACT.reportBranchKeys, b), ...reportBlock(b) })),
       overall: reportBlock(id === null ? state.reports.overall : (branches[0] ?? NOTHING)),
+      anonymous_urgent_no_branch: id === null ? NOTHING.anonymous_urgent : null,
     },
   };
 }

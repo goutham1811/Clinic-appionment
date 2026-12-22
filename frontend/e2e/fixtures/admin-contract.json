@@ -39,16 +39,18 @@
     "staff.break_glass_unlock"
   ],
   "_reports": "GET /admin/reports: one block of counts and rates for each branch and one overall. A rate is a number from 0 to 1, or null when there is nothing to divide by. end is the day after the last one counted, and the period is at most reportMaxDays.",
-  "reportFields": ["start", "end", "branches", "overall"],
+  "reportFields": ["start", "end", "branches", "overall", "anonymous_urgent_no_branch"],
   "reportBranchKeys": ["branch_id", "name"],
-  "reportBlockFields": ["bookings", "utilization", "cancellation_rate", "no_show_rate", "handoffs", "containment", "anonymous_faq"],
+  "reportBlockFields": ["bookings", "utilization", "cancellation_rate", "no_show_rate", "handoffs", "containment", "anonymous_faq", "anonymous_urgent"],
   "reportPartFields": {
     "bookings": ["total", "confirmed", "completed", "cancelled", "no_show"],
     "utilization": ["booked_minutes", "available_minutes", "rate"],
     "handoffs": ["total", "by_reason"],
     "containment": ["verified_conversations", "contained", "urgent_handoffs", "patient_requested_handoffs", "counted_in_rate", "rate"],
-    "anonymous_faq": ["answers"]
+    "anonymous_faq": ["answers"],
+    "anonymous_urgent": ["total", "by_stage"]
   },
+  "anonymousUrgentStages": ["keyword", "classifier", "model"],
   "reportMaxDays": 366,
   "handoffReasons": ["not_in_data", "patient_request", "complaint", "repeated_failure", "urgent", "distress", "agent_error"],
   "_monitoring": "GET /admin/monitoring: counts since the server started and the latest alert codes, oldest first. A count nobody has raised yet is absent. An alert may carry more keys than these two; the page shows none of them.",
