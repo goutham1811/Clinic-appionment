@@ -81,6 +81,7 @@ test.describe("session end", () => {
     await stubAdmin(page, { idle: 600 });
     await signIn(page);
     await expect(heading(page, T.branches.title)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible(); // the branch list has been answered
     await page.clock.fastForward(590 * 1000);
     await expect(heading(page, T.branches.title)).toBeVisible();
     await page.clock.fastForward(20 * 1000);
@@ -120,6 +121,7 @@ test.describe("session end", () => {
     const api = await stubAdmin(page);
     await signIn(page);
     await expect(heading(page, T.branches.title)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible(); // the branch list has been answered
     api.expire = true;
     await page.getByRole("link", { name: T.nav.shifts }).click();
     await expect(heading(page, T.login.title)).toBeFocused();
@@ -620,7 +622,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await tab(page, T.nav.shifts);
     await page.keyboard.press("Enter");
     await expect(heading(page, T.shifts.title)).toBeFocused();
-    await page.getByRole("link", { name: T.nav.alerts }).focus(); // the last page in the navigation
+    await page.getByRole("link", { name: T.nav.audit }).focus(); // the last page in the navigation
     await tab(page, T.site.signOut);
     await page.keyboard.press("Enter");
     await expect(heading(page, T.login.title)).toBeFocused();

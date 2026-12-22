@@ -363,6 +363,99 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(page.getByText(T.alerts.none)).toBeVisible();
       await scan(page);
     });
+
+    test(`admin: reports, a refused period, no branch, and a failure${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      await signInAdmin(page, "reports");
+      await expect(page.getByRole("heading", { name: T.reports.overall })).toBeVisible();
+      await scan(page);
+      await page.getByLabel(T.reports.fieldFrom).fill("");
+      await page.getByRole("button", { name: T.reports.show }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.reports.datesFirst);
+      await scan(page);
+      api.reports.branches = [];
+      await page.getByLabel(T.reports.fieldFrom).fill("2026-01-01");
+      await page.getByLabel(T.reports.fieldTo).fill("2026-01-31");
+      await page.getByRole("button", { name: T.reports.show }).click();
+      await expect(page.getByText(T.reports.noBranches)).toBeVisible();
+      await scan(page);
+      await page.route(/\/admin\/reports/, (route) => route.abort());
+      await page.getByRole("button", { name: T.reports.show }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.reports.failed);
+      await scan(page);
+      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.reports, exact: true }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.reports.failed);
+      await expect(page.getByRole("button", { name: T.common.tryAgain, exact: true })).toBeVisible();
+      await scan(page);
+    });
+
+    test(`admin: monitoring, nothing counted yet, and a failure${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      await signInAdmin(page, "monitoring");
+      await expect(page.getByText(T.monitoring.alerts.handoff_spike)).toBeVisible();
+      await scan(page);
+      Object.assign(api.monitoring, { counts: {}, recent_alerts: [] });
+      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.monitoring, exact: true }).click();
+      await expect(page.getByText(T.monitoring.noAlerts)).toBeVisible();
+      await scan(page);
+      await page.route(/\/admin\/monitoring/, (route) => route.abort());
+      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.monitoring, exact: true }).click();
+      await expect(page.getByText(T.monitoring.failed)).toBeVisible();
+      await scan(page);
+    });
+
+    test(`admin: audit log, none, and a failure${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "audit");
+      await expect(page.getByRole("heading", { name: T.audit.actions["admin.doctor.update"] })).toBeVisible();
+      await scan(page);
+      await page.getByLabel(T.audit.fieldKind).selectOption({ label: T.audit.kinds.time_off });
+      await page.getByRole("button", { name: T.audit.show }).click();
+      await expect(page.getByText(T.audit.none, { exact: true })).toBeVisible();
+      await scan(page);
+      const log = /\/admin\/audit/;
+      await page.route(log, (route) => route.abort());
+      await page.getByRole("button", { name: T.audit.show }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.audit.failedAgain);
+      await scan(page);
+      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.audit, exact: true }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.audit.failed);
+      await expect(page.getByRole("button", { name: T.common.tryAgain, exact: true })).toBeVisible();
+      await scan(page);
+      await page.unroute(log);
+      await page.route(/\/admin\/users/, (route) => route.abort());
+      await page.getByRole("button", { name: T.common.tryAgain, exact: true }).click();
+      await expect(page.getByText(T.audit.noNames, { exact: true })).toBeVisible();
+      await scan(page);
+    });
+
+    test(`admin: a doctor's shift change, none chosen, and one refused${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      await signInAdmin(page, "doctors");
+      await page.getByRole("button", { name: fill(T.doctors.showDetails, { name: "Dr. Test Rao" }) }).click();
+      await page.getByRole("button", { name: fill(T.doctors.changeShift, { name: "Dr. Test Rao" }) }).click();
+      const form = page.getByRole("form", { name: fill(T.doctors.shiftTitle, { name: "Dr. Test Rao" }) });
+      await expect(form).toBeVisible();
+      await scan(page);
+      await form.getByLabel(T.doctors.fieldShift).selectOption("");
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.doctors.shiftFirst);
+      await expect(form.getByLabel(T.doctors.fieldShift)).toHaveAttribute("aria-invalid", "true");
+      await scan(page);
+      api.shiftConflicts = [{}];
+      await form.getByLabel(T.doctors.fieldShift).selectOption("2");
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("alert")).toHaveText(fill(T.errors.appointment_conflicts, { count: 1 }));
+      await scan(page);
+    });
   }
 
   // The patient privacy pages (#172). privacy.spec.js scans them again at mobile width.

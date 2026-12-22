@@ -38,6 +38,49 @@ const reason = (name) => {
   return name;
 };
 
+const NOTHING = {
+  bookings: { total: 0, confirmed: 0, completed: 0, cancelled: 0, no_show: 0 },
+  utilization: { booked_minutes: 0, available_minutes: 0, rate: null },
+  cancellation_rate: null,
+  no_show_rate: null,
+  handoffs: { total: 0, by_reason: {} },
+  containment: { verified_conversations: 0, contained: 0, urgent_handoffs: 0, patient_requested_handoffs: 0, counted_in_rate: 0, rate: null },
+  anonymous_faq: { answers: 0 },
+};
+const NORTH = {
+  bookings: { total: 40, confirmed: 10, completed: 21, cancelled: 6, no_show: 3 },
+  utilization: { booked_minutes: 1200, available_minutes: 4800, rate: 0.25 },
+  cancellation_rate: 0.15,
+  no_show_rate: 0.125,
+  handoffs: { total: 9, by_reason: { patient_request: 5, urgent: 4 } },
+  containment: { verified_conversations: 50, contained: 32, urgent_handoffs: 4, patient_requested_handoffs: 6, counted_in_rate: 40, rate: 0.8 },
+  anonymous_faq: { answers: 17 },
+};
+const REPORTS = {
+  branches: [
+    { branch_id: 1, name: "Clinic North", ...NORTH },
+    { branch_id: 2, name: "Clinic South", ...NOTHING },
+  ],
+  overall: NORTH,
+};
+const MONITORING = {
+  counts: { assistant_turns: 321, assistant_turn_failures: 7, assistant_urgent_turns: 12, assistant_anonymous_urgent: 5, assistant_handoffs: 14, handoffs_by_reason_patient_request: 11, handoffs_by_reason_complaint: 3, tool_errors_create_hold_slot_taken: 2, tool_errors_find_slots_timeout: 4, otp_requests: 88, a_new_count: 999 },
+  observations: { assistant_turn_ms: { count: 321, avg: 900, p95: 2100 } },
+  recent_alerts: [
+    { code: "handoff_spike", at: "2026-03-01T10:00:00+00:00", count: 14, window_s: 600 },
+    { code: "allowlist_violation", at: "2026-03-01T18:30:00+00:00", session: "9f8e7d6c5b4a", agent: "faq", tool: "create_hold" },
+  ],
+  thresholds: { window_s: 600 },
+  agents: null,
+};
+const AUDIT = [
+  { id: 60, at: "2026-03-01T19:30:00+00:00", actor: "user:1", action: "admin.doctor.update", entity: "doctor", entity_id: "1", before: { shift_id: 1 }, after: { shift_id: 2 } },
+  { id: 59, at: "2026-03-01T19:00:00+00:00", actor: "system", action: "staff.account_locked", entity: "user", entity_id: "2", before: { failed_logins: 4, locked_until: null }, after: { failed_logins: 5, locked_until: "2026-03-01T19:15:00+00:00" } },
+  { id: 58, at: "2026-03-01T18:50:00+00:00", actor: "unknown", action: "staff.login", entity: "user", entity_id: null, before: null, after: { result: "failed" } },
+  { id: 57, at: "2026-03-01T18:40:00+00:00", actor: "user:99", action: "admin.branch.update", entity: "branch", entity_id: "1", before: { staffed_hours: {}, name: "Clinic Old" }, after: { staffed_hours: { days: "daily", from: "08:00", to: "20:00" }, name: "Clinic North" } },
+  { id: 56, at: "2026-03-01T18:20:00+00:00", actor: "operations:night-shift", action: "staff.break_glass_unlock", entity: "user", entity_id: "2", before: { failed_logins: 5, locked_until: "2026-03-01T18:30:00+00:00" }, after: { failed_logins: 0, locked_until: null } },
+];
+
 export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, leak = false, loginStatus = 200 } = {}) {
   const state = {
     branches: [
@@ -87,6 +130,12 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
       { id: 2, kind: "account_locked", user_id: 2, created_at: "2026-03-01T19:00:00+00:00" },
       { id: 1, kind: "account_locked", user_id: 99, created_at: "2026-02-27T06:15:00+00:00" },
     ],
+    // Reports, monitoring and the audit log (#171, PR D). Counts and codes only, as the backend answers.
+    reports: structuredClone(REPORTS),
+    monitoring: structuredClone(MONITORING),
+    audit: structuredClone(AUDIT),
+    shiftConflicts: [], // appointments that block a doctor's shift change
+    queries: [],
     hold: null, // (call) => promise: an answer already worked out waits for it, so a test can deliver it late
     calls: [],
     auth: [],
@@ -120,11 +169,12 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     return route.fulfill({ status: 204 });
   });
 
-  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|specialties|users)|\/staff\/(users|alerts)|\/privacy\//, async (route) => {
+  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|specialties|users|reports|monitoring|audit)|\/staff\/(users|alerts)|\/privacy\//, async (route) => {
     const req = route.request();
-    const path = new URL(req.url()).pathname;
+    const { pathname: path, searchParams: query } = new URL(req.url());
     const method = req.method();
     state.calls.push(`${method} ${path}`);
+    if (query.size) state.queries.push({ path, query: Object.fromEntries(query) });
     state.auth.push(req.headers().authorization);
     const body = method === "GET" ? null : req.postDataJSON();
     if (body) state.bodies.push({ method, path, body });
@@ -179,7 +229,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
       Object.assign(shift, next, { crosses_midnight: next.end_time <= next.start_time });
       return route.fulfill({ json: wrap(shift) });
     }
-    const other = configRoute(state, method, path, body);
+    const other = configRoute(state, method, path, body, query);
     if (other) {
       const answer = JSON.stringify(other.status >= 400 || !leak ? other.json : leakInto(other.json)); // as it is now, before any hold
       await state.hold?.(`${method} ${path}`);
@@ -204,7 +254,7 @@ const leakInto = (value) =>
   Array.isArray(value)
     ? value.map(leakInto)
     : value && typeof value === "object"
-      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "service_id", "user_id"].some((k) => k in value) ? LEAK : {}) }
+      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "service_id", "user_id", "branch_id", "code", "counts", "entries", "bookings"].some((k) => k in value) ? LEAK : {}) }
       : value;
 
 function details(state, doctor) {
@@ -329,7 +379,52 @@ function createUser(state, body) {
   return { status: 201, json: { user_id: user.id, role: user.role, branch_id, ...ENROLMENT } };
 }
 
-function configRoute(state, method, path, body) {
+// GET /admin/reports: the period as the backend checks it, and a block built from the contract's fields.
+const DAY = 86_400_000;
+const pick = (names, row) => Object.fromEntries(names.map((name) => {
+  if (!(name in row)) throw new Error(`the stub gives no ${name}`);
+  return [name, row[name]];
+}));
+const reportBlock = (block) => ({
+  ...pick(CONTRACT.reportBlockFields, block),
+  ...Object.fromEntries(Object.entries(CONTRACT.reportPartFields).map(([part, names]) => [part, pick(names, block[part])])),
+});
+function report(state, query) {
+  const [start, end] = [query.get("start"), query.get("end")];
+  const days = (Date.parse(end) - Date.parse(start)) / DAY;
+  if (!(days > 0 && days <= CONTRACT.reportMaxDays)) return { status: 422, json: { detail: "The period must run from one date up to a later date." } };
+  const id = query.get("branch_id");
+  const branches = state.reports.branches.filter((b) => id === null || b.branch_id === Number(id));
+  return {
+    json: {
+      start,
+      end,
+      branches: branches.map((b) => ({ ...pick(CONTRACT.reportBranchKeys, b), ...reportBlock(b) })),
+      overall: reportBlock(id === null ? state.reports.overall : (branches[0] ?? NOTHING)),
+    },
+  };
+}
+
+// GET /admin/audit: newest first, action as a prefix, before as the last id of the page before.
+function auditPage(state, query) {
+  const prefix = query.get("action") ?? "";
+  const before = query.get("before");
+  const limit = Number(query.get("limit") ?? 50);
+  const rows = state.audit.filter((e) => e.action.startsWith(prefix) && (before === null || e.id < Number(before)));
+  const entries = rows.slice(0, limit).map((e) => pick(CONTRACT.auditFields, e));
+  return { json: { entries, next_before: rows.length > limit ? entries.at(-1).id : null } };
+}
+
+// PATCH shift_id on a doctor: the same days with the new shift's hours, every day if there were none.
+function moveToShift(state, doctor, shift) {
+  const days = state.hours[doctor.id]?.length ? state.hours[doctor.id].map((h) => h.weekday) : [0, 1, 2, 3, 4, 5, 6];
+  state.hours[doctor.id] = days.map((weekday) => ({ weekday, start_time: shift.start_time, end_time: shift.end_time }));
+}
+
+function configRoute(state, method, path, body, query) {
+  if (path === "/admin/reports" && method === "GET") return report(state, query);
+  if (path === "/admin/monitoring" && method === "GET") return { json: pick(CONTRACT.monitoringFields, state.monitoring) };
+  if (path === "/admin/audit" && method === "GET") return auditPage(state, query);
   if (method === "POST" && CONTRACT.breakGlass.routes.includes(path.replace(/\/\d+/, "/{id}")))
     return { status: CONTRACT.breakGlass.status, json: { detail: { code: CONTRACT.breakGlass.code, message: "Your role cannot do this." } } };
   if (path === "/admin/users" && method === "GET") return { json: { users: state.users } };
@@ -380,6 +475,14 @@ function configRoute(state, method, path, body) {
       if (body.display_name !== undefined && !String(body.display_name).trim()) return fieldError("display_name");
       if (body.active === false && doctor.active && state.doctorUpcoming)
         return refusal("has_upcoming_appointments", "Move or cancel this doctor's upcoming appointments first.", { upcoming_appointments: state.doctorUpcoming });
+      if (body.shift_id !== undefined) {
+        const shift = state.shifts.find((s) => s.id === body.shift_id);
+        if (!shift) return refusal("not_found", `No such shift: ${body.shift_id}.`);
+        if (body.shift_id !== doctor.shift_id) {
+          if (state.shiftConflicts.length) return refusal("appointment_conflicts", "Appointments fall outside the new hours.", { conflicts: state.shiftConflicts });
+          moveToShift(state, doctor, shift);
+        }
+      }
       Object.assign(doctor, body);
       return { json: doctor };
     }

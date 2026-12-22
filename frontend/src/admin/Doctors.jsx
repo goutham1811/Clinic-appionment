@@ -188,11 +188,53 @@ function OfferService({ doctor, choices, onOffer }) {
   );
 }
 
-// The working days and the services a doctor offers, from GET /admin/doctors/{id}, with the
-// per-doctor price (set or cleared), unassigning behind a confirm step, and offering another service.
+// Another shift for a doctor. The shift they work now is chosen to begin with. Appointments outside
+// the new hours refuse it at the API, so nothing is lost by saving and there is no confirm step.
+function ShiftForm({ doctor, shifts, onSave, onCancel }) {
+  const [shiftId, setShiftId] = useState(String(doctor.shift_id));
+  const [invalid, setInvalid] = useState(null);
+  const { notify, pending } = useAdmin();
+  const own = useFocusTargets("shift_id");
+  const title = fill(text.doctors.shiftTitle, { name: doctor.display_name });
+  const submit = (event) => {
+    event.preventDefault();
+    if (pending) return;
+    setInvalid(shiftId === "" ? "shift_id" : null);
+    if (shiftId !== "") return onSave(Number(shiftId));
+    own.focusAfterRender("shift_id");
+    notify("error", text.doctors.shiftFirst);
+  };
+  return (
+    <form aria-label={title} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-slate-50 p-3">
+      <p className="font-semibold">{title}</p>
+      <p>{text.doctors.shiftHelp}</p>
+      <Select
+        id={`shift-${doctor.id}`}
+        label={text.doctors.fieldShift}
+        empty={text.doctors.chooseShift}
+        options={shifts.map((s) => ({ id: s.id, label: fill(text.doctors.shiftOption, { name: s.name, start: s.start_time, end: s.end_time }) }))}
+        value={shiftId}
+        onChange={setShiftId}
+        inputRef={own.register("shift_id")}
+        {...marks(invalid, "shift_id")}
+      />
+      <div className="flex flex-wrap gap-2">
+        <button aria-disabled={pending} className={primary}>
+          {text.common.save}
+        </button>
+        <button type="button" onClick={() => pending || onCancel()} aria-disabled={pending} className={secondary}>
+          {text.common.cancel}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// The working days, the shift (which can be changed) and the services a doctor offers, from
+// GET /admin/doctors/{id}, with the per-doctor price (set or cleared), unassigning behind a confirm step, and offering another service.
 // Which row has its price form or its unassign confirm open is the page's state, so the page's focus
 // targets move focus after every change to it.
-function DoctorDetails({ doctor, details, services, focus, actions, pending, rowMode, setRowMode }) {
+function DoctorDetails({ doctor, details, shifts, services, focus, actions, pending, rowMode, setRowMode }) {
   const mine = (type) => (rowMode?.type === type && rowMode.doctorId === doctor.id ? rowMode.serviceId : null);
   const priceFor = mine("price"); // the service whose price form is open
   const confirming = mine("unassign"); // the service whose unassign is being confirmed
@@ -220,10 +262,17 @@ function DoctorDetails({ doctor, details, services, focus, actions, pending, row
     focus.focusAfterRender(key("unassign", link.service_id));
   };
   const unassign = (link) => actions.unassign(link, key("unassign", link.service_id));
+  const changingShift = rowMode?.type === "shift" && rowMode.doctorId === doctor.id;
+  const closeShift = () => {
+    setRowMode(null);
+    focus.focusAfterRender(`shift:${doctor.id}`);
+  };
 
   return (
     <div role="region" aria-label={fill(text.doctors.detailsLabel, { name: doctor.display_name })} className="space-y-3 border-t border-slate-200 pt-3">
-      <h3 className="font-semibold">{text.doctors.daysTitle}</h3>
+      <h3 ref={focus.register(`days:${doctor.id}`)} tabIndex={-1} className="font-semibold focus:outline-none">
+        {text.doctors.daysTitle}
+      </h3>
       {details.working_hours.length === 0 ? (
         <p>{text.doctors.noDays}</p>
       ) : (
@@ -232,6 +281,13 @@ function DoctorDetails({ doctor, details, services, focus, actions, pending, row
             <li key={h.weekday}>{fill(text.doctors.dayHours, { day: text.weekdays[DAYS[h.weekday]], start: h.start_time, end: h.end_time })}</li>
           ))}
         </ul>
+      )}
+      {changingShift ? (
+        <ShiftForm doctor={doctor} shifts={shifts} onSave={actions.setShift} onCancel={closeShift} />
+      ) : (
+        <button ref={focus.register(`shift:${doctor.id}`)} onClick={() => setRowMode({ type: "shift", doctorId: doctor.id })} className={secondary}>
+          {fill(text.doctors.changeShift, { name: doctor.display_name })}
+        </button>
       )}
       <h3 ref={focus.register(`services:${doctor.id}`)} tabIndex={-1} className="font-semibold focus:outline-none">
         {text.doctors.servicesTitle}
@@ -385,6 +441,18 @@ export default function Doctors() {
       .catch(() => wanted() && setDetails((all) => ({ ...all, [doctor.id]: "failed" })));
   };
 
+  // The working days as the API has them after a shift change; the ones shown stay until they come.
+  // Dropped when the details were closed or asked for again meanwhile. Answers "failed" when that is shown.
+  const readHours = async (doctorId) => {
+    if (!opened.current.has(doctorId)) return null;
+    const request = (asked.current += 1);
+    opened.current.set(doctorId, request);
+    const data = await call(`/admin/doctors/${doctorId}`).catch(() => "failed");
+    if (opened.current.get(doctorId) !== request) return null;
+    setDetails((all) => ({ ...all, [doctorId]: data }));
+    return data;
+  };
+
   const save = (doctor, values) =>
     run(async () => {
       const typed = { display_name: values.display_name, bio: values.bio.trim() === "" ? null : values.bio };
@@ -422,6 +490,25 @@ export default function Doctors() {
 
   // The actions inside one doctor's details. Each answers true when the API accepted the change.
   const detailActions = (doctor) => ({
+    setShift: (shiftId) =>
+      run(async () => {
+        const closeForm = () => setRowMode((mode) => (mode?.type === "shift" && mode.doctorId === doctor.id ? null : mode));
+        if (shiftId === doctor.shift_id) {
+          closeForm();
+          focus.focusAfterRender(`shift:${doctor.id}`);
+          return notify("saved", text.common.nothingChanged);
+        }
+        try {
+          const updated = await call(`/admin/doctors/${doctor.id}`, { method: "PATCH", body: { shift_id: shiftId } });
+          put(updated);
+          closeForm();
+          notify("saved", fill(text.doctors.shiftChanged, { doctor: updated.display_name, shift: names.shifts.get(updated.shift_id)?.name }));
+        } catch (error) {
+          return notify("error", explain(error, { not_found: text.doctors.shiftGone })); // the form stays open as chosen
+        }
+        focus.focusAfterRender(`days:${doctor.id}`); // the form is gone; the days stay while the new hours load
+        if ((await readHours(doctor.id)) === "failed") focus.focusAfterRender(`h:${doctor.id}`);
+      }),
     setPrice: (link, price, focusKey) =>
       run(async () => {
         try {
@@ -562,7 +649,7 @@ export default function Doctors() {
                   pending={pending}
                 />
               )}
-              {shown && <DoctorDetails doctor={doctor} details={details[doctor.id]} services={services} focus={focus} actions={detailActions(doctor)} pending={pending} rowMode={rowMode} setRowMode={setRowMode} />}
+              {shown && <DoctorDetails doctor={doctor} details={details[doctor.id]} shifts={[...names.shifts.values()]} services={services} focus={focus} actions={detailActions(doctor)} pending={pending} rowMode={rowMode} setRowMode={setRowMode} />}
             </li>
           );
         })}

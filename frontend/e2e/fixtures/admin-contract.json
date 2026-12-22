@@ -27,6 +27,45 @@
   "_audit": "GET /admin/audit: a page of entries, newest first. next_before is the before of the next page, null on the last.",
   "auditPageFields": ["entries", "next_before"],
   "auditFields": ["id", "at", "actor", "action", "entity", "entity_id", "before", "after"],
+  "_auditActions": "Every action an admin may read. The audit page has plain words for each one.",
+  "auditActions": [
+    "admin.branch.create", "admin.branch.update", "admin.branch.activate",
+    "admin.branch.deactivate", "admin.shift.create", "admin.shift.update", "admin.service.create",
+    "admin.service.update", "admin.doctor_service.set", "admin.doctor_service.unassign",
+    "admin.doctor.create", "admin.doctor.update", "admin.policy.create", "admin.policy.update",
+    "admin.user.create", "doctor.shift_changed", "working_hours.changed", "time_off.created",
+    "time_off.removed", "rollout.canary", "rollout.promote", "rollout.rollback", "rollout.disable",
+    "rollout.enable", "staff.login", "staff.logout", "staff.account_locked", "staff.unlock",
+    "staff.break_glass_unlock"
+  ],
+  "_reports": "GET /admin/reports: one block of counts and rates for each branch and one overall. A rate is a number from 0 to 1, or null when there is nothing to divide by. end is the day after the last one counted, and the period is at most reportMaxDays.",
+  "reportFields": ["start", "end", "branches", "overall"],
+  "reportBranchKeys": ["branch_id", "name"],
+  "reportBlockFields": ["bookings", "utilization", "cancellation_rate", "no_show_rate", "handoffs", "containment", "anonymous_faq"],
+  "reportPartFields": {
+    "bookings": ["total", "confirmed", "completed", "cancelled", "no_show"],
+    "utilization": ["booked_minutes", "available_minutes", "rate"],
+    "handoffs": ["total", "by_reason"],
+    "containment": ["verified_conversations", "contained", "urgent_handoffs", "patient_requested_handoffs", "counted_in_rate", "rate"],
+    "anonymous_faq": ["answers"]
+  },
+  "reportMaxDays": 366,
+  "handoffReasons": ["not_in_data", "patient_request", "complaint", "repeated_failure", "urgent", "distress", "agent_error"],
+  "_monitoring": "GET /admin/monitoring: counts since the server started and the latest alert codes, oldest first. A count nobody has raised yet is absent. An alert may carry more keys than these two; the page shows none of them.",
+  "monitoringFields": ["counts", "observations", "recent_alerts", "thresholds", "agents"],
+  "monitoringCounts": [
+    "assistant_turns", "assistant_turn_failures", "assistant_urgent_turns",
+    "assistant_anonymous_urgent", "assistant_delegation_timeouts", "assistant_handoffs",
+    "otp_requests", "staff_lockouts"
+  ],
+  "recentAlertFields": ["code", "at"],
+  "alertCodes": [
+    "otp_volume_spike", "otp_ip_cap_hits", "otp_phone_cap_hits", "staff_lockout",
+    "urgent_classifier_outage", "allowlist_violation", "delegation_timeout_spike", "handoff_spike",
+    "error_rate_high", "rollout_state_unreadable"
+  ],
+  "_conflicts": "The appointments in the way of a shift change, in the appointment_conflicts refusal. The page shows how many there are and nothing about them.",
+  "conflictFields": ["appointment_id", "doctor_id", "doctor_name", "service_id", "service_name", "start_at", "end_at", "label", "status", "created_via"],
   "_created": "A service or doctor the API creates starts active.",
   "createdActive": true,
   "_limits": "The limits a create refusal names in its ctx, by field: min_length and max_length for text and the working days, gt, ge and le for minutes. The pages read them from the refusal; this file pins what the backend sends.",
@@ -59,6 +98,7 @@
     "has_upcoming_appointments": { "status": 409, "extra": "upcoming_appointments" },
     "shift_in_use": { "status": 409 },
     "specialty_services_assigned": { "status": 409, "extra": "services" },
+    "appointment_conflicts": { "status": 409, "extra": "conflicts" },
     "invalid_shift": { "status": 422 },
     "branch_not_ready": { "status": 422, "extra": "missing" },
     "invalid_service": { "status": 422 },
