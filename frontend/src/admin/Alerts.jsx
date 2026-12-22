@@ -3,7 +3,7 @@ import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
 import { fullWhen } from "./when.js";
 
-// Lockout alerts (GET /staff/alerts, STF-12). An alert carries a kind, a time and a staff user id; the
+// Lockout alerts (GET /staff/alerts, AUTH-25). An alert carries a kind, a time and a staff user id; the
 // account is named from the users list. Only those are shown, whatever else an answer may hold.
 export default function Alerts() {
   const { call, headingRef } = useAdmin();

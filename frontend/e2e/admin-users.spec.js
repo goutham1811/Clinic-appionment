@@ -56,6 +56,31 @@ function holdAnswers(api, call) {
   return { release: (n) => gates[n](), held: () => gates.length };
 }
 
+async function goTo(page, route) {
+  await page.getByRole("link", { name: T.nav[route], exact: true }).click();
+  await expect(heading(page, T[route].title)).toBeVisible();
+}
+const signOutGroup = (page) => page.getByRole("group", { name: U.signOutTitle });
+async function expectSecretWhenShown(page) {
+  await button(page, U.enrolShow).click();
+  const shown = await enrolment(page).innerText();
+  expect(shown.includes(ENROLMENT.totp_secret) && shown.includes(ENROLMENT.provisioning_uri)).toBe(true);
+}
+// Saves a new account and holds the answer. The returned function delivers it and waits for the page to read it.
+async function saveHeld(page, api) {
+  const form = await openAdd(page);
+  await fillUser(form);
+  const late = holdAnswers(api, "POST /admin/users");
+  await save(form);
+  await expect.poll(late.held).toBe(1);
+  return async () => {
+    const answered = page.waitForResponse((r) => r.url().endsWith("/admin/users") && r.request().method() === "POST");
+    late.release(0);
+    await (await answered).finished();
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+  };
+}
+
 test.describe("users list", () => {
   test("each account shows its role, branch, last sign-in with the full branch date, and whether it is locked", async ({ page }) => {
     await stubAdmin(page);
@@ -220,35 +245,174 @@ test.describe("the one-time enrolment", () => {
     expect(await secretOnPage(page)).toBe(false);
   });
 
-  for (const [how, leave] of [
-    ["leaving the page", async (page) => {
+  test("is never in storage, the address or a cookie", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "users");
+    await createUser(page);
+    await button(page, U.enrolShow).click();
+    const kept = await page.evaluate(
+      (secrets) => {
+        const all = [JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), location.href, document.cookie, JSON.stringify(history.state), document.title].join("\n");
+        return secrets.some((s) => all.includes(s));
+      },
+      SECRETS,
+    );
+    expect(kept).toBe(false);
+  });
+
+  test("another page and back keeps it, hidden again, and only the Users page shows it", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "users");
+    await createUser(page);
+    await button(page, U.enrolShow).click();
+    await goTo(page, "shifts");
+    await expect(enrolment(page)).toHaveCount(0);
+    expect(await secretOnPage(page)).toBe(false);
+    await goTo(page, "users");
+    await expect(heading(page, U.title)).toBeFocused();
+    await expect(enrolment(page)).toBeVisible();
+    expect(await secretOnPage(page)).toBe(false);
+    await expectSecretWhenShown(page);
+    await button(page, U.enrolClose).click();
+    await button(page, U.enrolCloseYes).click();
+    await expect(heading(page, NEW.name, 2)).toBeFocused();
+    await goTo(page, "shifts");
+    await goTo(page, "users");
+    await expect(button(page, U.add)).toBeVisible();
+    await expect(enrolment(page)).toHaveCount(0);
+  });
+
+  test("a create answered on another page keeps it for the return, and announces nothing there", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "users");
+    const answer = await saveHeld(page, api);
+    await goTo(page, "shifts");
+    await answer();
+    await expect(status(page)).toHaveText("");
+    await expect(heading(page, T.shifts.title)).toBeFocused();
+    expect(await secretOnPage(page)).toBe(false);
+    await goTo(page, "users");
+    await expectSecretWhenShown(page);
+    await expect(card(page, NEW.name)).toBeVisible();
+  });
+
+  test("a create answered after leaving and coming back shows it with focus, and lists the account", async ({ page }) => {
+    const api = await stubAdmin(page);
+    const older = structuredClone(api.users);
+    await signIn(page, "users");
+    const answer = await saveHeld(page, api);
+    await goTo(page, "shifts");
+    await page.route("**/admin/users", (route) => route.fulfill({ json: { users: older } }), { times: 1 }); // read before the account was written
+    await goTo(page, "users");
+    await expect(card(page, "Test Desk")).toBeVisible();
+    await expect(card(page, NEW.name)).toHaveCount(0);
+    await expect(button(page, U.add)).toHaveAttribute("aria-disabled", "true");
+    await button(page, U.add).click({ force: true });
+    await expect(addForm(page)).toHaveCount(0);
+    await answer();
+    await expect(heading(page, fill(U.enrolTitle, { email: NEW.email }), 2)).toBeFocused();
+    await expect(card(page, NEW.name)).toBeVisible();
+    await expectSecretWhenShown(page);
+  });
+
+  test("shows, and closes to the page heading, when the lists cannot be loaded on the return", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "users");
+    await createUser(page);
+    await goTo(page, "shifts");
+    await page.route("**/admin/users", (route) => route.fulfill({ status: 500, json: {} }));
+    await goTo(page, "users");
+    await expect(page.getByText(T.common.loadFailed)).toBeVisible();
+    await expectSecretWhenShown(page);
+    await button(page, U.enrolClose).click();
+    await button(page, U.enrolCloseYes).click();
+    await expect(enrolment(page)).toHaveCount(0);
+    await expect(heading(page, U.title)).toBeFocused();
+  });
+
+  test("signing out with it open asks first, from any page; keeping it loses nothing; yes removes it", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "users");
+    await createUser(page);
+    await goTo(page, "shifts");
+    await button(page, T.site.signOut).click();
+    await expect(signOutGroup(page)).toContainText(U.enrolCloseBody);
+    await expect(button(page, U.signOutKeep)).toBeFocused();
+    await button(page, U.signOutKeep).click();
+    await expect(button(page, T.site.signOut)).toBeFocused();
+    expect(api.logouts).toHaveLength(0);
+    await goTo(page, "users");
+    await expectSecretWhenShown(page);
+    await button(page, T.site.signOut).click();
+    await button(page, U.signOutYes).click();
+    await expect(heading(page, T.login.title)).toBeFocused();
+    expect(api.logouts).toHaveLength(1);
+    expect(await secretOnPage(page)).toBe(false);
+    await signInAgain(page);
+    await expect(card(page, NEW.name)).toBeVisible();
+    await expect(enrolment(page)).toHaveCount(0);
+    await expect(signOutGroup(page)).toHaveCount(0);
+    expect(await secretOnPage(page)).toBe(false);
+  });
+
+  test("signing out while the create runs asks too, and a late answer never reaches the next session", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "users");
+    const answer = await saveHeld(page, api);
+    await button(page, T.site.signOut).click();
+    await expect(button(page, U.signOutKeep)).toBeFocused();
+    await button(page, U.signOutYes).click();
+    await expect(heading(page, T.login.title)).toBeFocused();
+    await signInAgain(page);
+    await expect(card(page, "Test Desk")).toBeVisible();
+    await answer();
+    await expect(enrolment(page)).toHaveCount(0);
+    expect(await secretOnPage(page)).toBe(false);
+    await button(page, T.site.signOut).click(); // nothing to lose: no question
+    await expect(heading(page, T.login.title)).toBeFocused();
+  });
+
+  test("closing it, or a refused create, ends the sign-out question", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "users");
+    await createUser(page);
+    await button(page, T.site.signOut).click();
+    await button(page, U.enrolClose).click();
+    await button(page, U.enrolCloseYes).click();
+    await expect(signOutGroup(page)).toHaveCount(0);
+    await expect(heading(page, NEW.name, 2)).toBeFocused();
+    const form = await openAdd(page);
+    await fillUser(form); // the same email again
+    await save(form);
+    await expect(alert(page)).toHaveText(U.emailInUse);
+    await button(page, T.site.signOut).click();
+    await expect(heading(page, T.login.title)).toBeFocused();
+  });
+
+  for (const [how, end] of [
+    ["a refused session (401)", async (page, api) => {
+      api.expire = true;
       await page.getByRole("link", { name: T.nav.shifts, exact: true }).click();
-      await expect(heading(page, T.shifts.title)).toBeVisible();
-      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
     }],
-    ["signing out", async (page) => {
-      await button(page, T.site.signOut).click();
-      await expect(heading(page, T.login.title)).toBeVisible();
-      await signInAgain(page);
-    }],
+    ["the idle sign-out", (page) => page.clock.fastForward(1801 * 1000)],
   ]) {
-    test(`${how} removes it, and it was never in storage, the address or a cookie`, async ({ page }) => {
-      await stubAdmin(page);
+    test(`${how} clears it with no question, and the next sign-in never sees it`, async ({ page }) => {
+      await page.clock.install();
+      const api = await stubAdmin(page);
       await signIn(page, "users");
       await createUser(page);
       await button(page, U.enrolShow).click();
-      const kept = await page.evaluate(
-        (secrets) => {
-          const all = [JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), location.href, document.cookie, JSON.stringify(history.state), document.title].join("\n");
-          return secrets.some((s) => all.includes(s));
-        },
-        SECRETS,
-      );
-      expect(kept).toBe(false);
-      await leave(page);
-      await expect(heading(page, U.title)).toBeVisible();
+      await button(page, T.site.signOut).click();
+      await expect(signOutGroup(page)).toBeVisible();
+      await end(page, api);
+      await expect(heading(page, T.login.title)).toBeFocused();
+      expect(await secretOnPage(page)).toBe(false);
+      api.expire = false;
+      await signInAgain(page);
+      await goTo(page, "users");
       await expect(card(page, NEW.name)).toBeVisible();
       await expect(enrolment(page)).toHaveCount(0);
+      await expect(signOutGroup(page)).toHaveCount(0);
       expect(await secretOnPage(page)).toBe(false);
     });
   }
@@ -268,7 +432,7 @@ test.describe("the one-time enrolment", () => {
   });
 });
 
-test.describe("unlock (stories 6 to 9, STF-12)", () => {
+test.describe("unlock (stories 6 to 9, AUTH-23, AUTH-26)", () => {
   test("asks first with focus on the safe choice, then unlocks and focuses the account", async ({ page }) => {
     const api = await stubAdmin(page);
     await signIn(page, "users");
@@ -318,6 +482,28 @@ test.describe("unlock (stories 6 to 9, STF-12)", () => {
     expect(posts(api, "/staff/users/2/unlock")).toBe(1);
   });
 
+  test("No, Escape and the other Unlock buttons do nothing while an unlock runs, so a slow answer keeps its place", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "users");
+    await button(page, unlockName(DESK)).click();
+    const late = holdAnswers(api, "POST /staff/users/2/unlock");
+    await button(page, U.confirmYes).click();
+    await expect.poll(late.held).toBe(1);
+    await expect(button(page, U.confirmKeep)).toHaveAttribute("aria-disabled", "true");
+    await expect(button(page, unlockName(OPERATOR))).toHaveAttribute("aria-disabled", "true");
+    await button(page, U.confirmKeep).click({ force: true });
+    await expect(confirmGroup(page, DESK)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(confirmGroup(page, DESK)).toBeVisible();
+    await button(page, unlockName(OPERATOR)).click({ force: true });
+    await expect(confirmGroup(page, OPERATOR)).toHaveCount(0);
+    await expect(confirmGroup(page, DESK)).toBeVisible();
+    late.release(0);
+    await expect(status(page)).toHaveText(fill(U.unlocked, { email: DESK }));
+    await expect(heading(page, "Test Desk", 2)).toBeFocused();
+    await expect(button(page, unlockName(OPERATOR))).not.toHaveAttribute("aria-disabled", "true");
+  });
+
   test("a list asked for before the unlock and answered after it does not show the account as locked again", async ({ page }) => {
     const api = await stubAdmin(page);
     await signIn(page, "users");
@@ -341,7 +527,7 @@ test.describe("unlock (stories 6 to 9, STF-12)", () => {
   });
 });
 
-test.describe("alerts (STF-12)", () => {
+test.describe("alerts (AUTH-25)", () => {
   test("a lockout shows the staff account, the full branch date and whether it is still locked; newest first", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "alerts");
@@ -432,6 +618,25 @@ test.describe("keyboard only (NFR-17)", () => {
     await tab(page, unlockName(OPERATOR), "Shift+Tab");
   });
 
+  test("sign out with the enrolment open: Escape returns to Sign out, Tab reaches yes", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "users");
+    await createUser(page);
+    await page.getByRole("link", { name: T.nav.alerts, exact: true }).focus();
+    await tab(page, T.site.signOut);
+    await page.keyboard.press("Enter");
+    await expect(button(page, U.signOutKeep)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(button(page, T.site.signOut)).toBeFocused();
+    await tab(page, U.enrolShow);
+    await tab(page, T.site.signOut, "Shift+Tab");
+    await page.keyboard.press("Enter");
+    await expect(button(page, U.signOutKeep)).toBeFocused();
+    await tab(page, U.signOutYes);
+    await page.keyboard.press("Enter");
+    await expect(heading(page, T.login.title)).toBeFocused();
+  });
+
   test("Cancel returns focus to Add account", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "users");
@@ -457,6 +662,37 @@ test.describe("keyboard only (NFR-17)", () => {
     await page.keyboard.press("Enter");
     await expect(heading(page, "Test Desk", 2)).toBeFocused();
     await tab(page, unlockName(OPERATOR));
+  });
+});
+
+test.describe("no break-glass for an admin (STF-12)", () => {
+  test("no page offers or requests a break-glass route, and an admin session that calls one is refused", async ({ page }) => {
+    const api = await stubAdmin(page);
+    const requested = [];
+    page.on("request", (r) => requested.push(new URL(r.url()).pathname));
+    const offered = () => page.evaluate(() => /break[\s_-]?glass/i.test(document.documentElement.outerHTML));
+    await signIn(page, "users");
+    await button(page, unlockName(DESK)).click();
+    await expect(confirmGroup(page, DESK)).toBeVisible();
+    expect(await offered()).toBe(false);
+    await button(page, U.confirmYes).click();
+    await expect(status(page)).toHaveText(fill(U.unlocked, { email: DESK }));
+    for (const route of Object.keys(T.nav)) {
+      await goTo(page, route);
+      await page.waitForLoadState("networkidle");
+      expect(await offered()).toBe(false);
+    }
+    expect(requested).toContain("/staff/alerts");
+    expect(requested.filter((path) => /break-?glass/i.test(path))).toEqual([]);
+
+    const paths = CONTRACT.breakGlass.routes.map((path) => path.replace("{id}", "2"));
+    const answers = await page.evaluate(async (list) => {
+      const { api: send } = await import("/src/api.js"); // the portal's own client, with its session
+      const body = { reason: "Checking that an admin is refused here." };
+      return Promise.all(list.map((path) => send(path, { method: "POST", body }).then(() => "allowed", (e) => `${e.status} ${e.detail?.code}`)));
+    }, paths);
+    expect(answers).toEqual(["403 forbidden", "403 forbidden"]);
+    expect(api.auth.slice(-2).every((sent) => sent === `Bearer ${TOKEN}`)).toBe(true);
   });
 });
 
@@ -531,6 +767,7 @@ test("every word on the two pages is in the wording file or the API's data, and 
   await save(form);
   await button(page, U.enrolShow).click();
   await button(page, U.enrolClose).click();
+  await button(page, T.site.signOut).click();
   await button(page, unlockName(DESK)).click();
   expect(await strangers(page, api)).toEqual([]);
   await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
@@ -622,6 +859,7 @@ test.describe("mobile width", () => {
     await fillUser(form);
     await save(form);
     await button(page, U.enrolShow).click(); // the setup link is one long word
+    await button(page, T.site.signOut).click();
     await button(page, unlockName(DESK)).click();
     expect(await overflow()).toBeLessThanOrEqual(0);
     await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();

@@ -631,6 +631,20 @@ def test_unlocking_your_own_account_is_cannot_unlock_self(client, admin):
     )
 
 
+def test_stf12_every_break_glass_route_is_in_the_contract_and_refuses_an_admin(client, admin):
+    expected = CONTRACT["breakGlass"]
+    published = [path for path in client.app.openapi()["paths"] if "break-glass" in path]
+    assert sorted(re.sub(r"\{\w+\}", "{id}", path) for path in published) == expected["routes"]
+    for route in expected["routes"]:
+        response = client.post(
+            route.replace("{id}", str(admin.user.id)),
+            json={"reason": "Checking that an admin is refused here."},
+            headers=admin.headers,
+        )
+        assert response.status_code == expected["status"]
+        assert response.json()["detail"]["code"] == expected["code"]
+
+
 def test_unlocking_an_unknown_account_is_not_found(client, admin):
     detail(call(client, admin, "POST", "/staff/users/999999/unlock"), "not_found")
 
@@ -638,7 +652,7 @@ def test_unlocking_an_unknown_account_is_not_found(client, admin):
 def test_a_lockout_shows_as_locked_and_alerts_with_exactly_the_contract_fields(
     client, clock, db, settings, admin
 ):
-    """STF-12, and no patient identity: an alert is an id, a kind, an account id and a time."""
+    """AUTH-25, AUTH-23, and no patient identity: an alert is an id, a kind, an account id and a time."""
     locked = make_staff(db, settings)
     fail_logins(client, clock, locked, 5)
     rows = ok(call(client, admin, "GET", "/admin/users"))["users"]

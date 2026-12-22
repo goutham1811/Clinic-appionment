@@ -312,7 +312,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
     });
 
-    test(`admin: users: add form with a refusal, the enrolment hidden, shown and closing, unlock with a refusal${where}`, async ({ page }) => {
+    test(`admin: users: add form with a refusal, the enrolment hidden, shown, closing and at sign-out, unlock with a refusal${where}`, async ({ page }) => {
       if (viewport) await page.setViewportSize(viewport);
       const api = await stubAdmin(page);
       api.users[0].locked = true; // the signed-in admin's own account
@@ -338,6 +338,9 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
       await page.getByRole("button", { name: T.users.enrolClose, exact: true }).click();
       await expect(page.getByRole("button", { name: T.users.enrolCloseKeep })).toBeFocused();
+      await scan(page);
+      await page.getByRole("button", { name: T.site.signOut, exact: true }).click();
+      await expect(page.getByRole("button", { name: T.users.signOutKeep })).toBeFocused();
       await scan(page);
       await page.getByRole("button", { name: T.users.enrolCloseYes }).click();
       await page.getByRole("button", { name: fill(T.users.unlock, { email: "first.admin@example.test" }) }).click();

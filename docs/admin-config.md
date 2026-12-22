@@ -26,9 +26,10 @@ plain words) and Shifts have screens, and so do:
   API names; the saved notice gives the new version number. No route reads earlier versions.
 - Users: the accounts with role, branch, last sign-in and whether each is locked; add a staff or
   admin account; unlock a locked account (with a confirm step; the API refuses your own). The TOTP
-  secret and setup link of a new account are hidden until asked for, kept in the page's memory only,
-  and gone once closed, on leaving the page or on signing out. No route changes a role or turns an
-  account off, so the page offers neither.
+  secret and setup link of a new account are hidden until asked for and kept in the
+  portal's memory only: moving between pages keeps them. They are gone once closed (with a confirm
+  step), on signing out (which asks first while they are open), when the session ends or on reload.
+  No route changes a role or turns an account off yet (#187), so the page offers neither.
 - Alerts: the lockout alerts from `GET /staff/alerts`, with the staff account, the time and whether
   it is still locked.
 

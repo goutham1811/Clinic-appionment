@@ -10,7 +10,7 @@ import Shifts from "./Shifts.jsx";
 import Users from "./Users.jsx";
 import { AdminContext } from "./context.js";
 import text from "./text.js";
-import { secondary } from "./ui.jsx";
+import { Confirm, secondary } from "./ui.jsx";
 
 // The admin portal. One page with hash routes, as the privacy pages have; the sign-in is the staff
 // portal's own route and the same Bearer session, kept in memory only. Pages are added here as they
@@ -33,7 +33,13 @@ export default function Admin() {
   const [ended, setEnded] = useState(false); // the sign-in screen was reached by signing out or expiry
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
+  // The one-time enrolment of a new account, above the pages so that moving between them keeps it: null,
+  // { waiting: true } while the create runs, or the account with its secret. In memory only.
+  const [enrolment, setEnrolment] = useState(null);
+  const [leaving, setLeaving] = useState(false); // Sign out was pressed with an enrolment open: asking first
   const heading = useRef(null);
+  const signOutButton = useRef(null);
+  const stayButton = useRef(null);
   const idleTimer = useRef(null);
   const idleSeconds = useRef(null);
   const generation = useRef(0); // changes at every sign-in and sign-out, so a late answer can be told apart
@@ -55,6 +61,12 @@ export default function Admin() {
     if (session) heading.current?.focus();
   }, [page.id, session]);
 
+  // Closing the question hands focus back to Sign out, unless the page already took it.
+  useEffect(() => {
+    if (leaving) stayButton.current?.focus();
+    else if (document.activeElement === document.body) signOutButton.current?.focus();
+  }, [leaving]);
+
   const endSession = useCallback((message) => {
     clearTimeout(idleTimer.current);
     idleSeconds.current = null;
@@ -62,6 +74,8 @@ export default function Admin() {
     live.current = false;
     setToken(null);
     setSession(null);
+    setEnrolment(null);
+    setLeaving(false);
     setSaved("");
     setError("");
     setNotice(message);
@@ -111,6 +125,16 @@ export default function Admin() {
     endSession("");
   };
 
+  // Bound to its session: a create answered after sign-out never puts a secret in the next one.
+  const keepEnrolment = useMemo(() => {
+    const mine = generation.current;
+    return (value) => {
+      if (mine !== generation.current) return;
+      setEnrolment(value);
+      if (!value) setLeaving(false);
+    };
+  }, [session]);
+
   // One action at a time: a second click while one is running sends nothing.
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -148,7 +172,7 @@ export default function Admin() {
 
   const { View } = page;
   return (
-    <AdminContext.Provider value={{ call, notify: pageNotify, run, pending, headingRef: heading }}>
+    <AdminContext.Provider value={{ call, notify: pageNotify, run, pending, headingRef: heading, enrolment, keepEnrolment }}>
       <header className="border-b border-slate-200 bg-white p-3">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <p className="mr-2 text-sm font-semibold">{text.site.title}</p>
@@ -166,9 +190,23 @@ export default function Admin() {
               </a>
             ))}
           </nav>
-          <button onClick={signOut} className={`ml-auto text-sm ${secondary}`}>
-            {text.site.signOut}
-          </button>
+          {leaving ? (
+            <div className="w-full">
+              <Confirm
+                title={text.users.signOutTitle}
+                body={text.users.enrolCloseBody}
+                keep={text.users.signOutKeep}
+                yes={text.users.signOutYes}
+                onKeep={() => setLeaving(false)}
+                onYes={signOut}
+                keepRef={stayButton}
+              />
+            </div>
+          ) : (
+            <button ref={signOutButton} onClick={() => (enrolment ? setLeaving(true) : signOut())} className={`ml-auto text-sm ${secondary}`}>
+              {text.site.signOut}
+            </button>
+          )}
         </div>
       </header>
       <main className="mx-auto max-w-3xl space-y-4 p-4">

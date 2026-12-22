@@ -53,8 +53,8 @@ function AddUserForm({ branches, onSave, onCancel }) {
 }
 
 // The authenticator secret and setup link of a new account. The API gives them once, in the answer
-// to the create; they live in the page's memory only, are put on screen only when asked for, and are
-// dropped when this is closed, the page is left or the session ends.
+// to the create; they live in the shell's memory only, are put on screen only when asked for, and are
+// dropped when this is closed or the session ends.
 function Enrolment({ enrolment, onClose, headingRef }) {
   const [shown, setShown] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -113,15 +113,15 @@ function Enrolment({ enrolment, onClose, headingRef }) {
 }
 
 export default function Users() {
-  const { call, notify, run, pending, headingRef } = useAdmin();
+  const { call, notify, run, pending, headingRef, enrolment, keepEnrolment } = useAdmin();
   const [users, setUsers] = useState(null);
   const [branches, setBranches] = useState(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [stale, setStale] = useState(false); // the last refresh failed: the list is older than the last change
   const [adding, setAdding] = useState(false);
-  const [enrolment, setEnrolment] = useState(null);
   const [confirming, setConfirming] = useState(null); // the id of the account being unlocked
   const focus = useFocusTargets();
+  const enrolHeading = useRef(null);
   const asked = useRef(0); // the number of the last list asked for: an older answer never replaces a newer one
 
   useEffect(() => {
@@ -151,6 +151,16 @@ export default function Users() {
     }
   }, [call]);
 
+  const enrolled = enrolment?.id;
+  useEffect(() => {
+    if (enrolled) enrolHeading.current?.focus();
+  }, [enrolled]);
+  // The create's answer carries no list row, so the list is read again when the account is not in it.
+  const loaded = users !== null;
+  useEffect(() => {
+    if (enrolled && loaded && !users.some((u) => u.id === enrolled)) refresh();
+  }, [enrolled, loaded]);
+
   // Answers the field a refusal is about, "save" for one about no field, null once added.
   const create = (values) =>
     run(async () => {
@@ -166,16 +176,16 @@ export default function Users() {
       const body = { role: values.role, email: values.email, password: values.password };
       if (values.name.trim() !== "") body.name = values.name;
       if (staff) body.branch_id = Number(values.branch_id);
+      keepEnrolment({ waiting: true });
       try {
         const created = await call("/admin/users", { method: "POST", body });
         const email = values.email.trim();
-        setEnrolment({ id: created.user_id, email, secret: created.totp_secret, link: created.provisioning_uri });
+        keepEnrolment({ id: created.user_id, email, secret: created.totp_secret, link: created.provisioning_uri });
         setAdding(false);
         notify("saved", fill(text.users.created, { email }));
-        focus.focusAfterRender("enrol");
-        refresh(); // the answer carries no list row; the enrolment does not wait for one
         return null;
       } catch (error) {
+        keepEnrolment(null);
         const { field, message } = explainCreate(error, { already_exists: text.users.emailInUse, not_found: text.create.missing });
         notify("error", message); // the form stays open with what was typed
         return error.detail?.code === "already_exists" ? "email" : (field ?? "save");
@@ -186,10 +196,11 @@ export default function Users() {
     focus.focusAfterRender("add");
   };
   const closeEnrolment = () => {
-    const listed = users.some((u) => u.id === enrolment.id);
-    setEnrolment(null);
+    const listed = users?.some((u) => u.id === enrolment.id);
+    keepEnrolment(null);
     notify("saved", ""); // "Set up its authenticator now" is no longer true
-    focus.focusAfterRender(listed ? `h:${enrolment.id}` : "add");
+    if (loaded) focus.focusAfterRender(listed ? `h:${enrolment.id}` : "add");
+    else headingRef.current?.focus();
   };
 
   const unlock = (user) =>
@@ -208,6 +219,7 @@ export default function Users() {
       }
     });
   const askUnlock = (id) => {
+    if (pending) return;
     setConfirming(id);
     focus.focusAfterRender(`keep:${id}`); // never the button that unlocks
   };
@@ -218,10 +230,11 @@ export default function Users() {
 
   const branchOf = (user) => branches.find((b) => b.id === user.branch_id);
   const top = () => {
-    if (enrolment) return <Enrolment enrolment={enrolment} onClose={closeEnrolment} headingRef={focus.register("enrol")} />;
+    if (enrolment?.secret) return <Enrolment enrolment={enrolment} onClose={closeEnrolment} headingRef={enrolHeading} />;
+    if (!loaded) return null;
     if (adding) return <AddUserForm branches={branches} onSave={create} onCancel={closeAdd} />;
     return (
-      <button ref={focus.register("add")} onClick={() => setAdding(true)} className={primary}>
+      <button ref={focus.register("add")} onClick={() => pending || setAdding(true)} aria-disabled={pending} className={primary}>
         {text.users.add}
       </button>
     );
@@ -235,7 +248,7 @@ export default function Users() {
       <p className="text-sm text-slate-700">{text.users.intro}</p>
       {loadFailed && <p className="text-sm text-red-800">{text.common.loadFailed}</p>}
       {users === null && !loadFailed && <p className="text-sm">{text.common.loading}</p>}
-      {users !== null && top()}
+      {top()}
       {stale && <p className="text-sm text-red-800">{text.users.listStale}</p>}
       <ul aria-label={text.users.listLabel} className="space-y-3">
         {(users ?? []).map((user) => (
@@ -249,7 +262,7 @@ export default function Users() {
             {branchOf(user) && <p>{fill(text.users.branch, { name: branchOf(user).name })}</p>}
             <p>{user.last_login_at ? fill(text.users.lastLogin, { when: fullWhen(user.last_login_at, branchOf(user)?.timezone) }) : text.users.neverLogin}</p>
             {user.locked && confirming !== user.id && (
-              <button ref={focus.register(`unlock:${user.id}`)} onClick={() => askUnlock(user.id)} className={`max-w-full break-words ${danger}`}>
+              <button ref={focus.register(`unlock:${user.id}`)} onClick={() => askUnlock(user.id)} aria-disabled={pending} className={`max-w-full break-words ${danger}`}>
                 {fill(text.users.unlock, { email: user.email })}
               </button>
             )}

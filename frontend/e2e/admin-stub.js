@@ -120,7 +120,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     return route.fulfill({ status: 204 });
   });
 
-  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|specialties|users)|\/staff\/(users|alerts)/, async (route) => {
+  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|specialties|users)|\/staff\/(users|alerts)|\/privacy\//, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const method = req.method();
@@ -330,6 +330,8 @@ function createUser(state, body) {
 }
 
 function configRoute(state, method, path, body) {
+  if (method === "POST" && CONTRACT.breakGlass.routes.includes(path.replace(/\/\d+/, "/{id}")))
+    return { status: CONTRACT.breakGlass.status, json: { detail: { code: CONTRACT.breakGlass.code, message: "Your role cannot do this." } } };
   if (path === "/admin/users" && method === "GET") return { json: { users: state.users } };
   if (path === "/admin/users" && method === "POST") return createUser(state, body);
   if (path === "/staff/alerts" && method === "GET") return { json: { alerts: state.alerts } };

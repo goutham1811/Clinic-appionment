@@ -62,6 +62,12 @@
     "invalid_credentials": { "status": 401 },
     "session_expired": { "status": 401 }
   },
+  "_breakGlass": "Every break-glass route. They belong to the privacy officer: the portal never calls one, and an admin who does is refused with this status and code.",
+  "breakGlass": {
+    "routes": ["/privacy/break-glass/profiles/{id}", "/staff/users/{id}/break-glass-unlock"],
+    "status": 403,
+    "code": "forbidden"
+  },
   "validation": {
     "shiftSameTime": "a shift cannot start and end at the same time",
     "hoursSameTime": "staffed hours cannot start and end at the same time"

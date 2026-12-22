@@ -317,7 +317,7 @@
     "confirmYes": "Yes, unlock",
     "unlocked": "{email} is unlocked and can sign in again.",
     "enrolTitle": "Set up the authenticator for {email}",
-    "enrolIntro": "Add this secret, or the link, to the person's authenticator app now. It is shown only here and only once: closing it, leaving this page or signing out removes it, and it cannot be shown again.",
+    "enrolIntro": "Add this secret, or the link, to the person's authenticator app now. It stays here while you use the other admin pages. Closing it, signing out, a session that ends or reloading the page removes it, and it cannot be shown again.",
     "enrolShow": "Show the secret and link",
     "enrolHide": "Hide the secret and link",
     "enrolSecret": "Secret",
@@ -326,7 +326,10 @@
     "enrolCloseTitle": "Close and remove the secret?",
     "enrolCloseBody": "It cannot be shown again. Without it the person cannot sign in.",
     "enrolCloseKeep": "No, keep it open",
-    "enrolCloseYes": "Yes, the authenticator is set up"
+    "enrolCloseYes": "Yes, the authenticator is set up",
+    "signOutTitle": "Sign out and remove the secret?",
+    "signOutKeep": "No, stay signed in",
+    "signOutYes": "Yes, sign out"
   },
   "alerts": {
     "title": "Alerts",

@@ -78,14 +78,15 @@ export function useFocusTargets(initial = null) {
 }
 
 // The confirm step a destructive action opens. The safe choice comes first and is the one a page
-// focuses; Escape is the same as choosing it.
+// focuses; Escape is the same as choosing it. Neither does anything while the action runs.
 export function Confirm({ title, body, keep, yes, onKeep, onYes, keepRef, pending }) {
+  const stay = () => pending || onKeep();
   return (
-    <div role="group" aria-label={title} onKeyDown={(e) => e.key === "Escape" && onKeep()} className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm">
+    <div role="group" aria-label={title} onKeyDown={(e) => e.key === "Escape" && stay()} className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm">
       <p className="font-semibold">{title}</p>
       <p>{body}</p>
       <div className="flex flex-wrap gap-2">
-        <button ref={keepRef} onClick={onKeep} className={secondary}>
+        <button ref={keepRef} onClick={stay} aria-disabled={pending} className={secondary}>
           {keep}
         </button>
         <button onClick={onYes} aria-disabled={pending} className={danger}>
