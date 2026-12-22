@@ -44,10 +44,10 @@ pages land, and retention has no route or screen yet (#175). All the wording on 
 | Services and prices | `GET/POST /admin/services`, `PATCH /admin/services/{id}` | The price is the "from" price the catalog quotes. A new service starts on sale. |
 | Specialties | `GET /admin/specialties` | Each specialty's `id` and `name`, in name order, for choosing one when adding a doctor or a service. Read-only. |
 | Per-doctor price | `PUT /admin/doctors/{doctor_id}/services/{service_id}` | `{"price_override": "900.00"}` sets it, `null` clears it. Also offers the service from that doctor. |
-| Unassign a service | `DELETE /admin/doctors/{doctor_id}/services/{service_id}` | Stops offering it from that doctor and clears their override. `404` if they do not offer it; refused (`409`, a count only) while that doctor has confirmed appointments for the service that have not ended. Audited as `doctor_service.unassign`. |
+| Unassign a service | `DELETE /admin/doctors/{doctor_id}/services/{service_id}` | Stops offering it from that doctor and clears their override. `404` if they do not offer it; refused (`409`, a count only) while that doctor has confirmed appointments for the service that have not ended. Audited as `admin.doctor_service.unassign`. |
 | Policies | `GET /admin/policies`, `PUT /admin/policies/{key}` | Typed values for the keys the backend reads (`POLICY_RULES`), text for any other key. Gates read the table on every request, so a new value applies at once. Saving the current value changes nothing. |
 | Accounts | `GET/POST /admin/users` | Staff (one branch) or admin. The response carries the TOTP secret and `otpauth://` link once; nothing returns them again. A second branch means a second account. |
-| Audit log | `GET /admin/audit` | Configuration changes and staff-account events, newest first, with `before` and `after` as stored. See below. Read-only. |
+| Audit log | `GET /admin/audit` | Configuration changes and staff-account events, newest first, with `before` and `after`. See below. Read-only. |
 
 Prices and policy text are versioned. `price_versions` has one numbered history per service
 price and one per doctor override (a null price is a cleared override); `policy_versions` has
