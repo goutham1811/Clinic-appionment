@@ -333,6 +333,19 @@ def test_specialties_carry_exactly_the_contract_fields(client, admin, base, db):
         fields(specialty, "specialtyFields")
 
 
+def test_the_audit_log_carries_exactly_the_contract_fields(client, admin):
+    create_branch(client, admin)
+    page = ok(call(client, admin, "GET", "/admin/audit?limit=1"))
+    fields(page, "auditPageFields")
+    (entry,) = page["entries"]
+    fields(entry, "auditFields")
+    assert entry["action"] == "admin.branch.create"  # newest first: after the login
+    assert isinstance(page["next_before"], int)
+    last = ok(call(client, admin, "GET", f"/admin/audit?before={page['next_before']}"))
+    fields(last, "auditPageFields")
+    assert last["next_before"] is None
+
+
 def test_a_created_service_and_doctor_carry_the_contract_fields_and_start_active(
     client, admin, base
 ):
