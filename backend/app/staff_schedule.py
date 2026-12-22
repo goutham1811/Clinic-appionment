@@ -53,6 +53,11 @@ class WrongState(Exception):
 class Conflicts(Exception):
     """Confirmed appointments the change would strand. ``conflicts`` is the list to show."""
 
+    code = "appointment_conflicts"
+    message = (
+        "Confirmed appointments are affected. Move or cancel them first; the patients will be told."
+    )
+
     def __init__(self, conflicts: list[dict]):
         self.conflicts = conflicts
 
@@ -241,12 +246,12 @@ def _covered(
 
 def _stranded(
     conn: Connection,
-    staff: StaffSession,
+    branch_id: int,
     doctor_id: int,
     pattern: dict[int, tuple[time, time]],
     now: datetime,
 ) -> list[dict]:
-    tz = _branch_tz(conn, staff.branch_id)
+    tz = _branch_tz(conn, branch_id)
     rows = conn.execute(
         text(
             _APPOINTMENT + "WHERE a.doctor_id = :d AND a.status = 'confirmed' "
@@ -342,12 +347,12 @@ def remove_time_off(
 
 def _replace_pattern(
     conn: Connection,
-    staff: StaffSession,
+    branch_id: int,
     doctor_id: int,
     pattern: dict[int, tuple[time, time]],
     now: datetime,
 ) -> None:
-    stranded = _stranded(conn, staff, doctor_id, pattern, now)
+    stranded = _stranded(conn, branch_id, doctor_id, pattern, now)
     if stranded:
         raise Conflicts(stranded)
     conn.execute(text("DELETE FROM working_hours WHERE doctor_id = :d"), {"d": doctor_id})
@@ -359,7 +364,7 @@ def _replace_pattern(
             ),
             {"d": doctor_id, "w": weekday, "s": start, "e": end},
         )
-    tz = _branch_tz(conn, staff.branch_id)
+    tz = _branch_tz(conn, branch_id)
     holds = conn.execute(
         text(
             "SELECT id, start_at, end_at FROM pending_actions WHERE doctor_id = :d "
@@ -398,7 +403,7 @@ def set_working_hours(
     with engine.begin() as conn:
         _doctor(conn, staff, doctor_id, lock=True)
         before = _pattern(conn, doctor_id)
-        _replace_pattern(conn, staff, doctor_id, pattern, now)
+        _replace_pattern(conn, staff.branch_id, doctor_id, pattern, now)
         write_audit(
             conn,
             actor=f"user:{staff.user_id}",
@@ -411,24 +416,54 @@ def set_working_hours(
         )
 
 
+def shift_times(conn: Connection, shift_id: int) -> tuple[time, time]:
+    """A shift's start and end. Raises ``NotFound`` for an unknown shift."""
+    shift = conn.execute(
+        text("SELECT start_time, end_time FROM shifts WHERE id = :s"), {"s": shift_id}
+    ).one_or_none()
+    if shift is None:
+        raise NotFound
+    return shift.start_time, shift.end_time
+
+
+def put_on_shift(
+    conn: Connection,
+    branch_id: int,
+    doctor_id: int,
+    shift_id: int,
+    times: tuple[time, time],
+    weekdays: list[int],
+    now: datetime,
+) -> None:
+    """Working hours from a shift (``times``, from ``shift_times``) on ``weekdays``, and the
+    doctor's ``shift_id``, inside the caller's transaction with the doctor locked. Raises
+    ``Conflicts`` while confirmed appointments would be stranded (D9). The caller audits."""
+    pattern = {w: times for w in weekdays}
+    _replace_pattern(conn, branch_id, doctor_id, pattern, now)
+    conn.execute(
+        text("UPDATE doctors SET shift_id = :s WHERE id = :d"), {"s": shift_id, "d": doctor_id}
+    )
+
+
+def move_to_shift(
+    conn: Connection, branch_id: int, doctor_id: int, shift_id: int, now: datetime
+) -> None:
+    """The D9 shift change, inside the caller's transaction with the doctor locked: the new
+    shift's times on the weekdays the doctor works now (every day if none). Raises ``NotFound``
+    for an unknown shift and ``Conflicts`` while confirmed appointments would be stranded; the
+    caller writes the audit entry. Shared by the staff and admin routes."""
+    times = shift_times(conn, shift_id)
+    weekdays = sorted(_pattern(conn, doctor_id)) or list(range(7))
+    put_on_shift(conn, branch_id, doctor_id, shift_id, times, weekdays, now)
+
+
 def change_shift(
     engine: Engine, staff: StaffSession, doctor_id: int, shift_id: int, now: datetime
 ) -> None:
     """Move a doctor to another shift, on the weekdays they work now (every day if none)."""
     with engine.begin() as conn:
         doctor = _doctor(conn, staff, doctor_id, lock=True)
-        shift = conn.execute(
-            text("SELECT start_time, end_time FROM shifts WHERE id = :s"), {"s": shift_id}
-        ).one_or_none()
-        if shift is None:
-            raise NotFound
-        before = _pattern(conn, doctor_id)
-        weekdays = sorted(before) or list(range(7))
-        pattern = {w: (shift.start_time, shift.end_time) for w in weekdays}
-        _replace_pattern(conn, staff, doctor_id, pattern, now)
-        conn.execute(
-            text("UPDATE doctors SET shift_id = :s WHERE id = :d"), {"s": shift_id, "d": doctor_id}
-        )
+        move_to_shift(conn, staff.branch_id, doctor_id, shift_id, now)
         write_audit(
             conn,
             actor=f"user:{staff.user_id}",

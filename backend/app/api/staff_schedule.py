@@ -96,11 +96,8 @@ def _conflicts(error: schedule.Conflicts) -> HTTPException:
     return HTTPException(
         status_code=409,
         detail={
-            "code": "appointment_conflicts",
-            "message": (
-                "Confirmed appointments are affected. Move or cancel them first; "
-                "the patients will be told."
-            ),
+            "code": error.code,
+            "message": error.message,
             "conflicts": error.conflicts,
         },
     )
