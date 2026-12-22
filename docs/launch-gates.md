@@ -221,7 +221,7 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
 5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js)`
    Needs the `clinic_e2e` database from step 1. Runs the axe scan (serious and critical
    violations fail) and the keyboard-only booking walk, against a stubbed backend. The admin and
-   privacy portal scans are `test.fixme`: not yet covered. A human screen-reader pass by an
+   privacy portals are scanned too. A human screen-reader pass by an
    accessibility reviewer is not automated and is still to do; the owner names that reviewer.
 6. **NFR-08 timing run** (a booking, a reschedule and a cancel in chat, each under 2 minutes).
    `(cd assistant && python -m tests.nfr08_scripted)`
@@ -333,7 +333,7 @@ The production model is chosen (plan D56, 2026-12-17: NVIDIA-hosted
 | Any spend above $0 | the owner |
 | A real-model run of the safety and flow case sets | a live runner for them on the production model |
 | The live NFR-08 timing run | a live driver on the production model, and the real reschedule and cancel wiring |
-| The clinic team's accessibility review (screen-reader pass); admin and privacy portal axe scans | an accessibility reviewer the owner names; the portals' scans are `test.fixme` |
+| The clinic team's accessibility review (screen-reader pass) | an accessibility reviewer the owner names |
 | A load test at the clinic's real peak, on production-like hardware | the clinic's peak figure and the host |
 
 ## Turn case sets: safety, permission and injection (issue #56, slice B3)
