@@ -415,7 +415,7 @@
   },
   "monitoring": {
     "title": "Monitoring",
-    "intro": "How the assistant and sign-in are doing. Counts only, since the server last started; a restart sets them back to 0.",
+    "intro": "How the assistant and sign-in are doing. These are counts for all branches together, not rates, since the server last started; a restart sets them back to 0.",
     "failed": "We could not load the counts. Reload the page and try again.",
     "countsTitle": "Counts",
     "countsLabel": "Counts",
