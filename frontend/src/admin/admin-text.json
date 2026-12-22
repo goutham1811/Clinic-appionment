@@ -152,11 +152,18 @@
     "confirmKeep": "No, keep it on sale",
     "confirmYes": "Yes, take it off sale",
     "takenOff": "{name} is now off sale.",
-    "putOn": "{name} is now on sale."
+    "putOn": "{name} is now on sale.",
+    "add": "Add service",
+    "addTitle": "Add a service",
+    "specialty": "Specialty: {name}",
+    "fieldSpecialty": "Specialty",
+    "chooseSpecialty": "Choose a specialty",
+    "specialtyFirst": "Choose a specialty for the service.",
+    "created": "{name} was added and is on sale. The from price is ₹{price}."
   },
   "doctors": {
     "title": "Doctors",
-    "intro": "Change a doctor's name, bio and status, and the services and prices each doctor offers. Working days come from the doctor's shift.",
+    "intro": "Add a doctor; change a doctor's name, bio and status, and the services and prices each doctor offers. You choose the working days when you add a doctor; the hours on each day come from the shift.",
     "listLabel": "Doctors",
     "statusActive": "Active: offered to patients",
     "statusInactive": "Inactive: not offered to patients",
@@ -208,7 +215,25 @@
     "addButton": "Offer this service",
     "chooseFirst": "Choose a service to offer.",
     "noMoreServices": "This doctor already offers every service that is on sale.",
-    "serviceAdded": "{doctor} now offers {service}."
+    "serviceAdded": "{doctor} now offers {service}.",
+    "add": "Add doctor",
+    "newTitle": "Add a doctor",
+    "specialty": "Specialty: {name}",
+    "fieldBranch": "Branch",
+    "chooseBranch": "Choose a branch",
+    "fieldSpecialty": "Specialty",
+    "chooseSpecialty": "Choose a specialty",
+    "fieldShift": "Shift",
+    "chooseShift": "Choose a shift",
+    "shiftOption": "{name}, {start} to {end}",
+    "daysLegend": "Working days (the shift's hours on each day)",
+    "servicesLegend": "Services offered (optional)",
+    "noServicesOnSale": "No service is on sale yet. Services can be offered later from the doctor's details.",
+    "branchFirst": "Choose a branch for the doctor.",
+    "specialtyFirst": "Choose a specialty for the doctor.",
+    "shiftFirst": "Choose a shift for the doctor.",
+    "daysFirst": "Choose at least one working day.",
+    "created": "{name} was added and is active."
   },
   "policies": {
     "title": "Policies",
@@ -226,5 +251,23 @@
     "range": "Enter a whole number from {min} to {max}.",
     "textOnly": "This policy is text only and has no value to change.",
     "textEmpty": "The title and the policy text cannot be empty."
+  },
+  "create": {
+    "_note": "Refusals of a new service or doctor. {max} and {min} are the limits the API's refusal names.",
+    "tooLong": "{field} can be at most {max} characters.",
+    "empty": "{field} cannot be empty.",
+    "atMost": "{field} can be at most {max}.",
+    "moreThan": "{field} must be more than {min}.",
+    "atLeast": "{field} must be {min} or more.",
+    "missing": "Something you chose no longer exists. Reload the page and choose again.",
+    "fields": {
+      "name": "The name",
+      "appointment_type": "The appointment type",
+      "prep_instructions": "The preparation instructions",
+      "duration_min": "The length in minutes",
+      "buffer_min": "The minutes kept free",
+      "display_name": "The name",
+      "bio": "The bio"
+    }
   }
 }

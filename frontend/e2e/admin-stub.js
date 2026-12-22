@@ -46,7 +46,13 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
       { id: 1, name: "Morning", start_time: "06:00", end_time: "14:00", crosses_midnight: false },
       { id: 2, name: "Overnight", start_time: "22:00", end_time: "06:00", crosses_midnight: true },
     ],
-    // Services, doctors and policies (#171, PR B). No specialty names: no admin route lists them.
+    // Services, doctors and policies (#171, PR B), and the specialties a new service or doctor is
+    // given (GET /admin/specialties, issue #180, merged in #183).
+    specialties: [
+      { id: 1, name: "General medicine" },
+      { id: 2, name: "Night care" },
+      { id: 3, name: "Paediatrics" },
+    ],
     services: [
       { id: 1, name: "General consultation", specialty_id: 1, appointment_type: "consultation", duration_min: 30, buffer_min: 0, price: "500.00", price_version: 1, prep_instructions: null, active: true },
       { id: 2, name: "Follow-up visit", specialty_id: 1, appointment_type: "follow_up", duration_min: 15, buffer_min: 5, price: "300.00", price_version: 2, prep_instructions: "Bring earlier reports.", active: true },
@@ -100,7 +106,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     return route.fulfill({ status: 204 });
   });
 
-  await page.route(/\/admin\/(branches|shifts|services|doctors|policies)/, async (route) => {
+  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|specialties)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const method = req.method();
@@ -160,7 +166,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
       return route.fulfill({ json: wrap(shift) });
     }
     const other = configRoute(state, method, path, body);
-    if (other) return route.fulfill(other.status ? other : { json: leak ? leakInto(other.json) : other.json });
+    if (other) return route.fulfill(other.status >= 400 ? other : { status: other.status ?? 200, json: leak ? leakInto(other.json) : other.json });
     return route.fulfill({ status: 404, json: {} });
   });
   return state;
@@ -191,8 +197,103 @@ function details(state, doctor) {
   return { ...doctor, working_hours: state.hours[doctor.id] ?? [], services };
 }
 
+// A 422 entry with the limit the contract gives for the field, under the ctx key its type uses. A
+// limit the contract does not give is a mistake in the stub, not a default.
+const limitError = (field, type) => {
+  const key = CONTRACT.validationTypes[type];
+  const limit = CONTRACT.limits[field]?.[key];
+  if (limit === undefined) throw new Error(`the contract gives no ${key} for ${field}`);
+  return { status: 422, json: { detail: [{ type, loc: ["body", field], msg: "Input is out of range", input: "x", ctx: { [key]: limit } }] } };
+};
+// A text field as the backend's create models read it: stripped, required or optional, at most its limit.
+function textRefusal(body, field, required) {
+  const value = body[field];
+  if (value === undefined || value === null) return required ? fieldError(field, "Field required") : null;
+  if (typeof value !== "string") return fieldError(field);
+  const stripped = value.trim();
+  if (required && !stripped) return limitError(field, "string_too_short");
+  if (stripped.length > CONTRACT.limits[field].max_length) return limitError(field, "string_too_long");
+  return null;
+}
+function minutesRefusal(value, field) {
+  if (!Number.isInteger(value)) return fieldError(field, "Input should be a valid integer");
+  const limit = CONTRACT.limits[field];
+  if ("gt" in limit && value <= limit.gt) return limitError(field, "greater_than");
+  if ("ge" in limit && value < limit.ge) return limitError(field, "greater_than_equal");
+  if (value > limit.le) return limitError(field, "less_than_equal");
+  return null;
+}
+const idRefusal = (body, field) => (Number.isInteger(body[field]) ? null : fieldError(field, "Input should be a valid integer"));
+
+// POST /admin/services: the model's checks in field order, then the length of a day, then the specialty.
+function createService(state, body) {
+  const refused =
+    textRefusal(body, "name", true) ??
+    idRefusal(body, "specialty_id") ??
+    textRefusal(body, "appointment_type", true) ??
+    minutesRefusal(body.duration_min, "duration_min") ??
+    minutesRefusal(body.buffer_min ?? 0, "buffer_min") ??
+    (money(body.price) === null ? fieldError("price") : null) ??
+    textRefusal(body, "prep_instructions", false);
+  if (refused) return refused;
+  if (body.duration_min + (body.buffer_min ?? 0) > MAX_SERVICE_MINUTES) return refusal("invalid_service", "Duration and buffer together cannot exceed 1440 minutes.");
+  if (!state.specialties.some((s) => s.id === body.specialty_id)) return refusal("not_found", `No such specialty: ${body.specialty_id}.`);
+  const service = {
+    id: state.nextId++,
+    name: body.name.trim(),
+    specialty_id: body.specialty_id,
+    appointment_type: body.appointment_type.trim(),
+    duration_min: body.duration_min,
+    buffer_min: body.buffer_min ?? 0,
+    price: money(body.price),
+    price_version: 1,
+    prep_instructions: body.prep_instructions == null ? null : body.prep_instructions.trim(),
+    active: CONTRACT.createdActive,
+  };
+  state.services.push(service);
+  return { status: 201, json: service };
+}
+
+// POST /admin/doctors: the model's checks, then the branch, specialty and shift, then the services.
+function createDoctor(state, body) {
+  const weekdays = body.weekdays ?? [0, 1, 2, 3, 4, 5, 6];
+  const serviceIds = body.service_ids ?? [];
+  const refused =
+    idRefusal(body, "branch_id") ??
+    idRefusal(body, "specialty_id") ??
+    idRefusal(body, "shift_id") ??
+    textRefusal(body, "display_name", true) ??
+    textRefusal(body, "bio", false) ??
+    (Array.isArray(weekdays) && weekdays.length === 0 ? limitError("weekdays", "too_short") : null);
+  if (refused) return refused;
+  if (!state.branches.some((b) => b.id === body.branch_id)) return refusal("not_found", `No such branch: ${body.branch_id}.`);
+  if (!state.specialties.some((s) => s.id === body.specialty_id)) return refusal("not_found", `No such specialty: ${body.specialty_id}.`);
+  const shift = state.shifts.find((s) => s.id === body.shift_id);
+  if (!shift) return refusal("not_found", `No such shift: ${body.shift_id}.`);
+  for (const id of serviceIds) {
+    const svc = state.services.find((s) => s.id === id);
+    if (!svc) return refusal("not_found", `No such service: ${id}.`);
+    if (!svc.active) return refusal("service_inactive", `Service ${id} is not active.`);
+  }
+  const doctor = {
+    id: state.nextId++,
+    branch_id: body.branch_id,
+    specialty_id: body.specialty_id,
+    shift_id: body.shift_id,
+    display_name: body.display_name.trim(),
+    bio: body.bio == null ? null : body.bio.trim(),
+    active: CONTRACT.createdActive,
+  };
+  state.doctors.push(doctor);
+  state.links[doctor.id] = serviceIds.map((service_id) => ({ service_id, price_override: null }));
+  state.hours[doctor.id] = [...weekdays].sort((a, b) => a - b).map((weekday) => ({ weekday, start_time: shift.start_time, end_time: shift.end_time }));
+  return { status: 201, json: doctor };
+}
+
 function configRoute(state, method, path, body) {
+  if (path === "/admin/specialties" && method === "GET") return { json: { specialties: [...state.specialties].sort(byName) } };
   if (path === "/admin/services" && method === "GET") return { json: { services: [...state.services].sort(byName) } };
+  if (path === "/admin/services" && method === "POST") return createService(state, body);
   const service = /^\/admin\/services\/(\d+)$/.exec(path);
   if (service && method === "PATCH") {
     const row = state.services.find((s) => s.id === Number(service[1]));
@@ -217,6 +318,7 @@ function configRoute(state, method, path, body) {
   }
 
   if (path === "/admin/doctors" && method === "GET") return { json: { doctors: [...state.doctors].sort((a, b) => a.display_name.localeCompare(b.display_name) || a.id - b.id) } };
+  if (path === "/admin/doctors" && method === "POST") return createDoctor(state, body);
   const doctorOne = /^\/admin\/doctors\/(\d+)$/.exec(path);
   if (doctorOne) {
     const doctor = state.doctors.find((d) => d.id === Number(doctorOne[1]));

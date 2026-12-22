@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, setToken } from "../api.js";
 import Branches from "./Branches.jsx";
 import Doctors from "./Doctors.jsx";
@@ -34,6 +34,7 @@ export default function Admin() {
   const idleSeconds = useRef(null);
   const generation = useRef(0); // changes at every sign-in and sign-out, so a late answer can be told apart
   const live = useRef(false); // a session is open: a page's notice after sign-out or expiry is dropped
+  const shown = useRef(page.id); // the page on screen: a notice from a page the admin has left is dropped
 
   useEffect(() => () => clearTimeout(idleTimer.current), []);
 
@@ -46,6 +47,7 @@ export default function Admin() {
   // On arrival and on a route change, focus the page heading so a keyboard or screen-reader user
   // starts at the top of the new content.
   useEffect(() => {
+    shown.current = page.id;
     if (session) heading.current?.focus();
   }, [page.id, session]);
 
@@ -129,11 +131,20 @@ export default function Admin() {
     setError(kind === "error" ? message : "");
   }, []);
 
+  // Each page gets a notice of its own: an answer that comes after the admin moved to another page
+  // (a slow save, say) announces nothing there. Coming back shows the list as the API has it.
+  const pageNotify = useMemo(() => {
+    const mine = page.id;
+    return (kind, message) => {
+      if (shown.current === mine) notify(kind, message);
+    };
+  }, [page.id, notify]);
+
   if (!session) return <Login onSignedIn={signedIn} notice={notice} focusHeading={ended} />;
 
   const { View } = page;
   return (
-    <AdminContext.Provider value={{ call, notify, run, pending, headingRef: heading }}>
+    <AdminContext.Provider value={{ call, notify: pageNotify, run, pending, headingRef: heading }}>
       <header className="border-b border-slate-200 bg-white p-3">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <p className="mr-2 text-sm font-semibold">{text.site.title}</p>

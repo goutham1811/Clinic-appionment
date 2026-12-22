@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { explain } from "./errors.js";
+import { explain, explainCreate } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Confirm, Field, TextArea, danger, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, Select, TextArea, danger, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
 
 // Minutes typed as digits are sent as a number; anything else is sent as typed, so the API refuses it
 // with its own validation and the page explains that.
@@ -48,6 +48,48 @@ function ServiceForm({ service, title, onSave, onCancel }) {
   );
 }
 
+const byName = (a, b) => a.name.localeCompare(b.name) || a.id - b.id;
+const ADD_FIELDS = ["name", "specialty_id", "appointment_type", "duration_min", "buffer_min", "price", "prep_instructions", "save"];
+
+// A new service (POST /admin/services). The specialty is chosen by name from GET /admin/specialties.
+// `onSave` answers the field a refusal is about ("save" when it names none), so focus goes there.
+function AddServiceForm({ specialties, onSave, onCancel }) {
+  const [values, setValues] = useState({ name: "", specialty_id: "", appointment_type: "", duration_min: "", buffer_min: "0", price: "", prep_instructions: "" });
+  const [invalid, setInvalid] = useState(null); // { field } of the last refusal; a new object each time, so focus moves again
+  const { pending } = useAdmin();
+  const own = useFocusTargets("name");
+  const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
+  const mark = (field) => ({ ...marks(invalid?.field, field), inputRef: own.register(field) });
+  const submit = async (event) => {
+    event.preventDefault();
+    const bad = await onSave(values);
+    if (typeof bad !== "string") return; // added (the form is gone), or another action was running
+    const field = ADD_FIELDS.includes(bad) ? bad : "save";
+    setInvalid({ field });
+    own.focusAfterRender(field);
+  };
+  return (
+    <form aria-label={text.services.addTitle} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
+      <h2 className="font-semibold">{text.services.addTitle}</h2>
+      <Field label={text.services.fieldName} value={values.name} onChange={set("name")} {...mark("name")} />
+      <Select id="add-service-specialty" label={text.services.fieldSpecialty} empty={text.services.chooseSpecialty} options={specialties.map((s) => ({ id: s.id, label: s.name }))} value={values.specialty_id} onChange={set("specialty_id")} {...mark("specialty_id")} />
+      <Field label={text.services.fieldType} value={values.appointment_type} onChange={set("appointment_type")} {...mark("appointment_type")} />
+      <Field label={text.services.fieldDuration} value={values.duration_min} onChange={set("duration_min")} inputMode="numeric" {...mark("duration_min")} />
+      <Field label={text.services.fieldBuffer} value={values.buffer_min} onChange={set("buffer_min")} inputMode="numeric" {...mark("buffer_min")} />
+      <Field label={text.services.fieldPrice} value={values.price} onChange={set("price")} inputMode="decimal" {...mark("price")} />
+      <TextArea id="add-service-prep" label={text.services.fieldPrep} value={values.prep_instructions} onChange={set("prep_instructions")} {...mark("prep_instructions")} />
+      <div className="flex gap-2">
+        <button ref={own.register("save")} type="submit" aria-disabled={pending} className={primary}>
+          {text.common.save}
+        </button>
+        <button type="button" onClick={() => pending || onCancel()} aria-disabled={pending} className={secondary}>
+          {text.common.cancel}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 // Only what differs from the service as the API sent it. An emptied preparation is null (the API
 // lets it be cleared); every other field is sent as typed and the API decides whether it is valid.
 function changesFrom(service, values) {
@@ -65,16 +107,62 @@ function changesFrom(service, values) {
 export default function Services() {
   const { call, notify, run, pending, headingRef } = useAdmin();
   const [services, setServices] = useState(null);
+  const [specialties, setSpecialties] = useState(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null); // the id of the service whose form is open
   const [confirming, setConfirming] = useState(null); // the id of the service being taken off sale
   const focus = useFocusTargets();
 
   useEffect(() => {
-    call("/admin/services")
-      .then((data) => setServices(data.services))
-      .catch(() => setLoadFailed(true));
+    let gone = false; // the page was left before the lists came back: nothing is set
+    Promise.all([call("/admin/services"), call("/admin/specialties")])
+      .then(([data, s]) => {
+        if (gone) return;
+        setSpecialties(s.specialties);
+        setServices(data.services);
+      })
+      .catch(() => gone || setLoadFailed(true));
+    return () => {
+      gone = true;
+    };
   }, [call]);
+  const specialtyNames = new Map((specialties ?? []).map((s) => [s.id, s.name]));
+
+  // Answers the field a refusal is about, "save" for one about no field, null once added.
+  const create = (values) =>
+    run(async () => {
+      if (values.specialty_id === "") {
+        notify("error", text.services.specialtyFirst);
+        return "specialty_id";
+      }
+      const body = {
+        name: values.name,
+        specialty_id: Number(values.specialty_id),
+        appointment_type: values.appointment_type,
+        duration_min: minutes(values.duration_min),
+        buffer_min: minutes(values.buffer_min),
+        price: values.price.trim(),
+        prep_instructions: values.prep_instructions.trim() === "" ? null : values.prep_instructions,
+      };
+      try {
+        const created = await call("/admin/services", { method: "POST", body });
+        setServices((list) => [...list, created].sort(byName));
+        setAdding(false);
+        // The price as the API saved and formatted it, not as it was typed.
+        notify("saved", fill(text.services.created, { name: created.name, price: created.price }));
+        focus.focusAfterRender(`h:${created.id}`);
+        return null;
+      } catch (error) {
+        const { field, message } = explainCreate(error, { not_found: text.create.missing });
+        notify("error", message); // the form stays open with what was typed
+        return field ?? "save";
+      }
+    });
+  const closeAdd = () => {
+    setAdding(false);
+    focus.focusAfterRender("add");
+  };
 
   const put = (service) => setServices((list) => list.map((s) => (s.id === service.id ? service : s)));
 
@@ -136,6 +224,15 @@ export default function Services() {
         {text.services.title}
       </h1>
       <p className="text-sm text-slate-700">{text.services.intro}</p>
+      {services !== null &&
+        specialties !== null &&
+        (adding ? (
+          <AddServiceForm specialties={specialties} onSave={create} onCancel={closeAdd} />
+        ) : (
+          <button ref={focus.register("add")} onClick={() => setAdding(true)} className={primary}>
+            {text.services.add}
+          </button>
+        ))}
       {loadFailed && <p className="text-sm text-red-800">{text.common.loadFailed}</p>}
       {services === null && !loadFailed && <p className="text-sm">{text.common.loading}</p>}
       {services?.length === 0 && <p className="text-sm">{text.common.empty}</p>}
@@ -146,6 +243,7 @@ export default function Services() {
               {service.name}
             </h2>
             <p className={service.active ? "font-medium text-green-900" : "font-medium text-amber-900"}>{service.active ? text.services.statusActive : text.services.statusInactive}</p>
+            {specialtyNames.has(service.specialty_id) && <p>{fill(text.services.specialty, { name: specialtyNames.get(service.specialty_id) })}</p>}
             <p>{fill(text.services.price, { price: service.price })}</p>
             <p>{fill(text.services.type, { type: service.appointment_type })}</p>
             <p>{fill(text.services.length, { duration: service.duration_min, buffer: service.buffer_min })}</p>

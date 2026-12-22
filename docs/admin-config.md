@@ -14,21 +14,25 @@ signs in through `POST /staff/auth/login` with the authenticator code and takes 
 role. Branches (add, edit, staffed hours, activate and deactivate, with the `missing` reasons in
 plain words) and Shifts have screens, and so do:
 
-- Services and prices: edit every field `PATCH` takes, take off sale (with a confirm step) and put
-  back on sale. The page shows the price as the API returns it.
-- Doctors: edit the name and bio, activate and deactivate (with a confirm step), and a details view
+- Services and prices: add a service (`POST /admin/services`, the specialty chosen by name from
+  `GET /admin/specialties`), edit every field `PATCH` takes, take off sale (with a confirm step) and
+  put back on sale. The page shows the price as the API returns it, and each service's specialty.
+- Doctors: add a doctor (`POST /admin/doctors`: branch, specialty and shift chosen by name, the
+  working days, which start as all seven, the services on sale to offer, and a bio), edit the name
+  and bio, activate and deactivate (with a confirm step), and a details view
   from `GET /admin/doctors/{id}` with the working days and the services offered. There the per-doctor
   price is set or cleared, a service is offered (`PUT`) or stopped (`DELETE`, with a confirm step).
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
 
-`GET /admin/specialties` lists the specialties (#183); the Add doctor and Add service screens come
-in a separate pull request. Moving a doctor
-to another shift is API-only (`shift_id` on `PATCH /admin/doctors/{id}`). A doctor's specialty
-cannot be changed through the admin API yet (#185). `PUT /admin/policies/{key}` refuses an empty or `null`
-text, so the optional text of a typed policy can be changed but not removed once set. Users,
-reports and monitoring are still API-only until their pages land, and no route reads the audit log
-yet, so there is no audit view (#174). All the wording on the pages is in
+A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
+the field it is about. `GET /admin/specialties` lists the specialties (#183) for the Add doctor and
+Add service screens. Changing a doctor's shift is available through the API (`shift_id` on
+`PATCH /admin/doctors/{id}`, #184) with no screen yet; changing a doctor's specialty has no route
+yet (#185). `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
+optional text of a typed policy can be changed but not removed once set. Users,
+reports and monitoring are still API-only until their pages land, no route reads the audit log
+yet, so there is no audit view (#174), and retention has no route or screen yet (#175). All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
 
 | What | Route | Notes |
@@ -37,7 +41,8 @@ yet, so there is no audit view (#174). All the wording on the pages is in
 | Go live | `POST /admin/branches/{id}/activate`, `.../deactivate` | Activation needs staffed hours and an active doctor (`422`, with `missing`). From then on `/branches`, `/doctors` and `/availability` offer it: no deploy. Deactivation is refused while confirmed appointments are upcoming (`409`, a count only). |
 | Shifts | `GET/POST /admin/shifts`, `PATCH /admin/shifts/{id}` | Start and end must differ (`422`, also on a patch). A shift that doctors work cannot be edited (`409 shift_in_use`): changing a doctor's hours with appointments booked is the staff conflict check (D9). |
 | Doctors | `GET/POST /admin/doctors`, `GET/PATCH /admin/doctors/{id}` | `GET /admin/doctors/{id}` adds `working_hours` (branch-local `weekday`, `start_time`, `end_time`) and the assigned `services` with price and `price_override`; configuration only, `404` if unknown. Creating one generates `working_hours` from the shift for the chosen weekdays (default all seven). Deactivation is refused with upcoming appointments. A `shift_id` patch regenerates `working_hours` from the new shift on the weekdays the doctor works now and is refused with the staff conflict list (`409 appointment_conflicts`, D9) while confirmed appointments would be stranded; `404` for an unknown shift. It is audited as `admin.doctor.update` with the shift before and after. |
-| Services and prices | `GET/POST /admin/services`, `PATCH /admin/services/{id}` | The price is the "from" price the catalog quotes. |
+| Services and prices | `GET/POST /admin/services`, `PATCH /admin/services/{id}` | The price is the "from" price the catalog quotes. A new service starts on sale. |
+| Specialties | `GET /admin/specialties` | Each specialty's `id` and `name`, in name order, for choosing one when adding a doctor or a service. Read-only. |
 | Per-doctor price | `PUT /admin/doctors/{doctor_id}/services/{service_id}` | `{"price_override": "900.00"}` sets it, `null` clears it. Also offers the service from that doctor. |
 | Unassign a service | `DELETE /admin/doctors/{doctor_id}/services/{service_id}` | Stops offering it from that doctor and clears their override. `404` if they do not offer it; refused (`409`, a count only) while that doctor has confirmed appointments for the service that have not ended. Audited as `doctor_service.unassign`. |
 | Policies | `GET /admin/policies`, `PUT /admin/policies/{key}` | Typed values for the keys the backend reads (`POLICY_RULES`), text for any other key. Gates read the table on every request, so a new value applies at once. Saving the current value changes nothing. |

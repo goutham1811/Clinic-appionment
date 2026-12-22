@@ -8,8 +8,9 @@ import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "
 // STF-19 (a policy value change, with the API's typed refusals in plain words), STF-08 and STF-16 (no
 // patient data on any screen), NFR-17 (keyboard walks here; the axe scan is in a11y.spec.js). STF-20
 // (audit before and after) is the backend's test_stf20_* in backend/tests/test_admin_config.py.
-// Not built, for want of a route: adding a doctor or a service (#180), changing a doctor's shift or
-// specialty (#181), removing a typed policy's text once set (the API refuses an empty or null text).
+// Adding a service or a doctor is in admin-create.spec.js. Not built: a screen to change a doctor's
+// shift (issue #181; its route was merged in #184); for want of a route, changing a doctor's specialty
+// (issue #185) and removing a typed policy's text once set (the API refuses an empty or null text).
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
 const status = (page) => page.getByRole("status");
@@ -41,7 +42,7 @@ test.describe("services and prices (STF-18)", () => {
     expect(api.bodies.at(-1)).toEqual({ method: "PATCH", path: "/admin/services/2", body: { price: "325.5" } });
   });
 
-  test("the services list shows the API's values and no specialty, and offers no Add (no route lists specialties)", async ({ page }) => {
+  test("the services list shows the API's values and each specialty by name", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "services");
     const general = card(page, "General consultation");
@@ -50,8 +51,8 @@ test.describe("services and prices (STF-18)", () => {
     await expect(general).toContainText(fill(T.services.length, { duration: 30, buffer: 0 }));
     await expect(card(page, "Follow-up visit")).toContainText(fill(T.services.prep, { text: "Bring earlier reports." }));
     await expect(card(page, "Night check")).toContainText(T.services.statusInactive);
-    await expect(page.getByText(/specialt/i)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Add/ })).toHaveCount(0);
+    await expect(general).toContainText(fill(T.services.specialty, { name: "General medicine" }));
+    await expect(card(page, "Night check")).toContainText(fill(T.services.specialty, { name: "Night care" }));
   });
 
   test("every field PATCH takes can be changed; an emptied preparation is sent as null", async ({ page }) => {
@@ -125,7 +126,7 @@ test.describe("services and prices (STF-18)", () => {
 });
 
 test.describe("doctors", () => {
-  test("the list shows branch and shift by name, status and bio, and no specialty or Add", async ({ page }) => {
+  test("the list shows branch, specialty and shift by name, status and bio", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "doctors");
     await expect(heading(page, T.doctors.title)).toBeVisible();
@@ -135,8 +136,7 @@ test.describe("doctors", () => {
     await expect(rao).toContainText(fill(T.doctors.shift, { name: "Morning", start: "06:00", end: "14:00" }));
     await expect(rao).toContainText(fill(T.doctors.bio, { bio: "General physician." }));
     await expect(card(page, "Dr. Test Iyer")).toContainText(T.doctors.statusInactive);
-    await expect(page.getByText(/specialt/i)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Add/ })).toHaveCount(0);
+    await expect(rao).toContainText(fill(T.doctors.specialty, { name: "General medicine" }));
   });
 
   test("details show the working days and the services with the API's prices", async ({ page }) => {
@@ -424,7 +424,7 @@ test.describe("no patient-level data (STF-08, STF-16)", () => {
     await page.getByRole("link", { name: T.nav.policies }).click();
     await expect(card(page, "Cancellation terms")).toBeVisible();
     await noPatientData();
-    const allowed = /^\/(staff\/auth\/(login|logout)|admin\/(branches|shifts|services|doctors|policies)(\/[a-z0-9_]+(\/services\/\d+)?)?)$/;
+    const allowed = /^\/(staff\/auth\/(login|logout)|admin\/(branches|shifts|services|doctors|policies|specialties)(\/[a-z0-9_]+(\/services\/\d+)?)?)$/;
     expect(requested.filter((p) => !allowed.test(p))).toEqual([]);
     expect(api.calls.length).toBeGreaterThan(0);
     // Nothing identifying a person and no session token in the console or a page error.
@@ -561,6 +561,7 @@ const tab = async (page, expected, key = "Tab") => {
 // The doctors list is in name order: Dr. Test Iyer (inactive) comes first.
 const pastIyer = async (page) => {
   const name = "Dr. Test Iyer";
+  await tab(page, T.doctors.add); // Add doctor comes before the list
   for (const label of [T.doctors.editButton, T.doctors.showDetails, T.doctors.activate]) await tab(page, fill(label, { name }));
 };
 
@@ -571,6 +572,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await expect(heading(page, T.services.title)).toBeFocused();
     await expect(card(page, "Night check")).toBeVisible(); // the list has loaded
     const general = { edit: fill(T.services.editButton, { name: "General consultation" }), off: fill(T.services.offSale, { name: "General consultation" }) };
+    await tab(page, T.services.add); // Add service comes before the list
     await tab(page, fill(T.services.editButton, { name: "Follow-up visit" })); // the list is in name order
     await tab(page, fill(T.services.offSale, { name: "Follow-up visit" }));
     await tab(page, general.edit);
@@ -886,10 +888,10 @@ test.describe("wording in one file", () => {
     await expect(card(page, RAO)).toBeVisible();
     await page.evaluate(() => {
       const p = document.createElement("p");
-      p.textContent = "Specialty: 1";
+      p.textContent = "Specialty id 1";
       document.querySelector("main").append(p);
     });
-    expect(await strangers(page, api)).toEqual(["Specialty: 1"]);
+    expect(await strangers(page, api)).toEqual(["Specialty id 1"]);
   });
 });
 
@@ -899,10 +901,10 @@ test.describe("the stub's answers are the contract's shapes", () => {
   const sorted = (list) => [...list].sort();
   test("every service, doctor, details, override, unassign and policy answer has exactly the contract's fields", async ({ page }) => {
     await stubAdmin(page);
-    const answers = [];
-    page.on("response", async (r) => {
+    const reads = []; // every body is read before the checks below, however late it arrives
+    page.on("response", (r) => {
       const path = new URL(r.url()).pathname;
-      if (/^\/admin\/(services|doctors|policies)/.test(path) && r.ok()) answers.push({ method: r.request().method(), path, json: await r.json() });
+      if (/^\/admin\/(services|doctors|policies)/.test(path) && r.ok()) reads.push(r.json().then((json) => ({ method: r.request().method(), path, json })));
     });
     await signIn(page, "services");
     await card(page, "Follow-up visit").getByRole("button", { name: fill(T.services.editButton, { name: "Follow-up visit" }) }).click();
@@ -924,6 +926,7 @@ test.describe("the stub's answers are the contract's shapes", () => {
     await page.getByRole("button", { name: T.common.save }).click();
     await expect(status(page)).toContainText("2");
 
+    const answers = await Promise.all(reads);
     const find = (method, re) => answers.filter((a) => a.method === method && re.test(a.path)).map((a) => a.json);
     const shape = (rows, name) => {
       expect(rows.length).toBeGreaterThan(0);
