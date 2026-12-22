@@ -87,6 +87,8 @@ active state. A change to what is already there is accepted and not audited.
   account.
 - `active: false` ends every session of the account, and it can no longer sign in
   ([staff-auth.md](staff-auth.md)). `active: true` lets it sign in again; old sessions stay ended.
+- The caller must still be an active admin when the change is made. One who is turned off or made
+  staff while their request waits for another admin's change is refused, and nothing changes.
 - Audited as `admin.user.update`, with `role` and `branch_id`, `active`, or all three, before and
   after. The entry never holds a name or an email address.
 
@@ -94,6 +96,7 @@ active state. A change to what is already there is accepted and not audited.
 |---|---|
 | `409 cannot_change_self` | An admin changes their own role or active state. |
 | `409 last_active_admin` | No other active admin would be left. An admin in a temporary lock counts as active. Admin rows are locked for the change, so two admins cannot remove each other at once. |
+| `403 forbidden` | The caller is not an admin, or stopped being an active admin while the request waited. `last_active_admin` is answered first when both apply. |
 | `422 branch_required` | An admin becomes staff and no `branch_id` is sent. |
 | `422 branch_not_allowed` | A different `branch_id` is sent for an account that is already staff. |
 | `404 not_found` | The account, or the branch, does not exist or cannot be changed here. |

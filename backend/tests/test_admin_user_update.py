@@ -361,14 +361,57 @@ def test_an_admin_in_a_temporary_lock_still_counts_as_an_active_admin(
 ):
     third = make_staff(db, settings, role="admin")
     fail_logins(client, clock, third, 5)
+    assert listed(client, admin, third.id)["locked"] is True
+    assert ok(patch(client, admin, second_admin.id, active=False))["active"] is False
+
+
+def patch_while_the_caller_is_removed(client, db, admin, removal, target_id):
+    """The caller's request passes the session check, then waits while ``removal`` is saved."""
     with ThreadPoolExecutor(1) as pool:
         with db.begin() as other:
-            other.execute(
-                text("UPDATE users SET active = false WHERE id = :i"), {"i": admin.user.id}
-            )
-            waiting = pool.submit(patch, client, admin, second_admin.id, active=False)
+            other.execute(text(f"UPDATE users SET {removal} WHERE id = :i"), {"i": admin.user.id})
+            waiting = pool.submit(patch, client, admin, target_id, active=False)
             wait_for_a_blocked_query(db)
-        assert ok(waiting.result(timeout=30))["active"] is False
+        return waiting.result(timeout=30)
+
+
+@pytest.mark.parametrize("target_role", ["admin", "staff"])
+@pytest.mark.parametrize(
+    "removal",
+    ["active = false", "role = 'staff', branch_id = (SELECT min(id) FROM branches)"],
+    ids=["turned off", "made staff"],
+)
+def test_a_caller_removed_while_their_request_waits_changes_nothing(
+    client, db, clock, settings, admin, second_admin, desk, removal, target_role
+):
+    make_staff(db, settings, role="admin")  # so the target is not the last active admin
+    target = {"admin": second_admin, "staff": desk}[target_role]
+    guard = client.get("/admin/users", headers=bearer(login(client, clock, desk)))
+    if target_role == "admin":
+        login(client, clock, target)
+    before = stored(db, target.id)
+
+    response = patch_while_the_caller_is_removed(client, db, admin, removal, target.id)
+
+    refused(response, 403, "forbidden")
+    assert response.json() == guard.json()  # the answer any other role gets
+    assert differences(before, stored(db, target.id)) == set()
+    assert sessions(db, target.id) == 1
+    assert updates(db) == []
+
+
+def test_a_removed_caller_is_refused_as_such_when_the_only_other_admin_is_in_a_temporary_lock(
+    client, db, clock, settings, admin, second_admin
+):
+    """Not ``last_active_admin``: the third admin counts as active, since the lock runs out."""
+    third = make_staff(db, settings, role="admin")
+    fail_logins(client, clock, third, 5)
+    response = patch_while_the_caller_is_removed(
+        client, db, admin, "active = false", second_admin.id
+    )
+    refused(response, 403, "forbidden")
+    assert stored(db, second_admin.id)["active"] is True
+    assert updates(db) == []
 
 
 def test_an_inactive_admin_can_become_staff(client, db, admin, second_admin, branch):

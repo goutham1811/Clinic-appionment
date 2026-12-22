@@ -18,7 +18,8 @@ role. Business rules stay in this backend:
 - A doctor changes specialty only once they have no upcoming confirmed appointments for, and no
   longer offer, services of the old one, so they never silently offer a service outside it.
 - An admin never changes their own role or turns their own account off, and the last active admin
-  is never removed. Turning an account off ends all its sessions.
+  is never removed. Turning an account off ends all its sessions. An admin who was removed while
+  their own request waited changes no account.
 """
 
 import json
@@ -1032,16 +1033,20 @@ def _check_user_change(
     *,
     others: Iterable[dict[str, Any]],
 ) -> None:
-    """Refuse a change to the caller's own account, one that leaves no active admin, and a staff
-    account without a branch that exists. ``others`` are the other admin accounts, locked."""
+    """Refuse a change to the caller's own account, one that leaves no active admin, one by a caller
+    who is no longer an active admin, and a staff account without a branch that exists. ``others``
+    are the other admin accounts, locked."""
     if current["id"] == actor:
         raise AdminError(
             409, "cannot_change_self", "Another admin must change your role or turn you off."
         )
+    active_admins = {o["id"] for o in others if o["active"]}
     # Any change to an active admin takes them away: to staff, or to inactive. One in a temporary
     # lock still counts as active, since the lock runs out.
-    if current["role"] == "admin" and current["active"] and not any(o["active"] for o in others):
+    if current["role"] == "admin" and current["active"] and not active_admins:
         raise AdminError(409, "last_active_admin", "This is the last active admin account.")
+    if actor not in active_admins:
+        raise AdminError(403, "forbidden", "Your role cannot do this.")
     if changed.get("role") == "staff":
         if changed["branch_id"] is None:
             raise AdminError(422, "branch_required", "A staff account belongs to one branch.")
