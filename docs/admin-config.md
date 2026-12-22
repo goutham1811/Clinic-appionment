@@ -42,7 +42,10 @@ plain words) and Shifts have screens, and so do:
   together; no route serves them as a rate, by branch or by date.
 - Audit log: `GET /admin/audit`, read only, with the actions, fields and people in plain words, a
   choice of the kind of change, and older entries on request. A field the wording file has no words
-  for is said to have changed, without its name or value.
+  for is said to have changed, without its name or value. When only the accounts cannot be loaded, the
+  entries show account numbers instead of names.
+
+Reports and the audit log offer "Try again" when their first load fails.
 
 A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
 the field it is about. `GET /admin/specialties` lists the specialties (#183) for the Add doctor and

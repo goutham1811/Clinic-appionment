@@ -191,15 +191,19 @@ test.describe("reports (STF-09)", () => {
     expect(calls(api, "GET /admin/reports")).toBe(2);
   });
 
-  test("no branch at all is said in words, and a page that cannot load says so", async ({ page }) => {
+  test("no branch at all is said in words", async ({ page }) => {
     const api = await start(page, "branches");
     api.reports.branches = [];
     await goTo(page, "reports");
     await expect(page.getByText(R.noBranches)).toBeVisible();
-    await goTo(page, "branches");
-    await page.route(/\/admin\/reports/, (route) => route.abort());
+  });
+
+  test("a handoff reason the page has no words for is counted as another reason and not printed", async ({ page }) => {
+    const api = await start(page, "branches");
+    api.reports.branches[0].handoffs.by_reason = { patient_request: 5, brand_new_reason: 3, second_new_reason: 4 };
     await goTo(page, "reports");
-    await expect(page.getByText(T.common.loadFailed)).toBeVisible();
+    await expect(card(page, "Clinic North").getByText("Another reason: 7", { exact: true })).toBeVisible();
+    await expect(page.getByRole("main")).not.toContainText("new_reason");
   });
 });
 
@@ -214,6 +218,13 @@ test.describe("monitoring", () => {
     await expect(page.getByText(fill(R.reason, { reason: R.reasons.patient_request, count: 11 }), { exact: true })).toBeVisible();
     await expect(page.getByText(fill(R.reason, { reason: R.reasons.complaint, count: 3 }), { exact: true })).toBeVisible();
     await expect(page.getByRole("main")).not.toContainText("999");
+  });
+
+  test("the counts say what they count: failed replies are among the messages, and refused codes are not counted", async ({ page }) => {
+    await start(page, "monitoring"); // app/monitoring.py counts every turn; app/auth/otp.py counts after the SMS went out
+    const list = page.getByRole("list", { name: M.countsLabel });
+    await expect(list.getByText("Messages the assistant handled, including those where the reply failed: 321", { exact: true })).toBeVisible();
+    await expect(list.getByText("Sign-in codes sent: 88", { exact: true })).toBeVisible();
   });
 
   test("recent alerts are newest first with a plain word, the code and the time, and no session", async ({ page }) => {
@@ -401,7 +412,7 @@ test.describe("audit log (STF-20)", () => {
     expect(calls(api, "GET /admin/audit")).toBe(3);
   });
 
-  test("a page that cannot load, and older entries that cannot, are said in words and keep what is shown", async ({ page }) => {
+  test("older entries that cannot be loaded are said in words and keep what is shown", async ({ page }) => {
     const api = await start(page, "branches");
     api.audit = manyLogins(60);
     await goTo(page, "audit");
@@ -410,11 +421,103 @@ test.describe("audit log (STF-20)", () => {
     await button(page, A.older).click();
     await expect(alert(page)).toHaveText(A.failedAgain);
     await expect(entries(page)).toHaveCount(50);
-    await goTo(page, "branches");
+  });
+
+  test("accounts that cannot be loaded leave the log readable by account number, and Show brings the names back", async ({ page }) => {
+    const accounts = /\/admin\/users/;
+    const fail = (route) => route.fulfill({ status: 500, body: "Traceback" });
+    const api = await start(page, "branches");
+    api.audit = manyLogins(3);
+    await page.route(accounts, fail);
     await goTo(page, "audit");
-    await expect(page.getByText(A.failed)).toBeVisible();
+    await expect(entries(page)).toHaveCount(3);
+    await expect(entries(page).first().getByText("By: account 1", { exact: true })).toBeVisible(); // not "not in the list of accounts"
+    await expect(page.getByText(A.noNames, { exact: true })).toBeVisible();
+    await expect(alert(page)).toHaveText("");
+
+    await page.unroute(accounts);
+    await button(page, A.show).click();
+    await expect(status(page)).toHaveText(fill(A.shown, { count: 3 }));
+    await expect(entries(page).first()).toContainText("(account 1)");
+    await expect(page.getByText(A.noNames, { exact: true })).toHaveCount(0);
+
+    await page.route(accounts, fail);
+    await auditForm(page).getByLabel(A.fieldKind).selectOption({ label: A.kinds.staff });
+    await button(page, A.show).click();
+    await expect(status(page)).toHaveText(fill(A.shownNoNames, { count: 3 }));
+    await expect(entries(page).first().getByText("By: account 1", { exact: true })).toBeVisible();
+    await expect(page.getByText(A.noNames, { exact: true })).toBeVisible();
+    expect(queries(api, "/admin/audit").at(-1)).toEqual({ action: "staff" });
   });
 });
+
+// Reports and the audit log offer a retry when their first load fails: no reload, so no new sign-in.
+for (const [route, path, words, loaded, next] of [
+  ["reports", "/admin/reports", { failed: R.failed, shown: R.shown }, (page) => card(page, "Clinic North"), R.fieldFrom],
+  ["audit", "/admin/audit", { failed: A.failed, shown: fill(A.shown, { count: 5 }) }, (page) => entries(page).first(), A.fieldKind],
+])
+  test.describe(`${route}: the first load failed`, () => {
+    const pattern = new RegExp(path);
+    const retry = (page) => button(page, "Try again");
+    async function openBroken(page) {
+      const api = await start(page, "branches");
+      await page.route(pattern, (r) => r.fulfill({ status: 500, body: "Traceback" }));
+      await goTo(page, route);
+      await expect(alert(page)).toHaveText(words.failed);
+      await expect(alert(page)).not.toContainText("Reload");
+      return api;
+    }
+
+    test("keyboard only: Try again fails and keeps focus, then loads the page, and Tab goes on into it", async ({ page }) => {
+      await openBroken(page);
+      await expect(heading(page, T[route].title)).toBeFocused();
+      await tab(page, "Try again");
+      const failed = page.waitForResponse(pattern);
+      await page.keyboard.press("Enter");
+      await failed;
+      await expect(alert(page)).toHaveText(words.failed);
+      await expect(retry(page)).toBeFocused();
+      await expect(retry(page)).toHaveAttribute("aria-disabled", "false");
+      await page.unroute(pattern);
+      await page.keyboard.press("Enter");
+      await expect(loaded(page)).toBeVisible();
+      await expect(status(page)).toHaveText(words.shown);
+      await expect(alert(page)).toHaveText("");
+      await expect(retry(page)).toHaveCount(0);
+      await expect(heading(page, T[route].title)).toBeFocused();
+      await tab(page, next);
+    });
+
+    test("a double click asks once, the button says it is busy, and focus moved elsewhere stays there", async ({ page }) => {
+      const api = await openBroken(page);
+      await page.unroute(pattern);
+      const late = holdAnswers(api, `GET ${path}`);
+      await retry(page).dblclick();
+      await expect(retry(page)).toHaveAttribute("aria-disabled", "true");
+      await expect(page.getByText(T.common.loading)).toBeVisible();
+      const link = page.getByRole("link", { name: T.nav[route], exact: true });
+      await link.focus();
+      late.release(0);
+      await expect(loaded(page)).toBeVisible();
+      await expect(status(page)).toHaveText(words.shown);
+      await expect(link).toBeFocused();
+      expect(calls(api, `GET ${path}`)).toBe(1); // the failed one never reached the stub
+    });
+
+    test("a session that ends during the retry leaves no alert after signing in again", async ({ page }) => {
+      const api = await openBroken(page);
+      await page.unroute(pattern);
+      api.expire = true;
+      await retry(page).click();
+      await expect(heading(page, T.login.title)).toBeFocused();
+      await expect(alert(page)).toHaveText(T.session.expired);
+      api.expire = false;
+      await signInAgain(page);
+      await goTo(page, route);
+      await expect(loaded(page)).toBeVisible();
+      await expect(alert(page)).toHaveText("");
+    });
+  });
 
 test.describe("a doctor's shift", () => {
   test("changes to another shift: same days, the new hours, shown as the API has them", async ({ page }) => {
@@ -443,6 +546,7 @@ test.describe("a doctor's shift", () => {
     await button(form, T.common.save).click();
     await expect(status(page)).toHaveText(T.common.nothingChanged);
     await expect(form).toHaveCount(0);
+    await expect(button(page, fill(D.changeShift, { name: RAO }))).toBeFocused();
     expect(calls(api, "PATCH /admin/doctors/1")).toBe(0);
   });
 

@@ -1,4 +1,6 @@
 import { useEffect, useRef } from "react";
+import { useAdmin } from "./context.js";
+import text from "./text.js";
 
 export function Field({ label, value, onChange, inputRef, ...rest }) {
   return (
@@ -94,5 +96,23 @@ export function Confirm({ title, body, keep, yes, onKeep, onYes, keepRef, pendin
         </button>
       </div>
     </div>
+  );
+}
+
+// For a page whose first load failed. `load` answers true once the page is shown; this button then
+// goes away, so focus moves to the page's heading, unless the reader has moved on meanwhile.
+export function TryAgain({ load }) {
+  const { run, pending, headingRef } = useAdmin();
+  const button = useRef(null);
+  const again = () =>
+    run(async () => {
+      if (!(await load())) return;
+      const at = document.activeElement;
+      if (at === null || at === document.body || at === button.current) headingRef.current?.focus();
+    });
+  return (
+    <button ref={button} onClick={again} aria-disabled={pending} className={primary}>
+      {text.common.tryAgain}
+    </button>
   );
 }

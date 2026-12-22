@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAdmin } from "./context.js";
 import { count, percent, reasonLines } from "./figures.js";
 import text, { fill } from "./text.js";
-import { Field, Select, marks, primary, useFocusTargets } from "./ui.jsx";
+import { Field, Select, TryAgain, marks, primary, useFocusTargets } from "./ui.jsx";
 import { CLINIC_TIMEZONE } from "./when.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -20,6 +20,12 @@ const pathFor = ({ from, to, branch_id }) => {
   if (branch_id !== "") query.set("branch_id", branch_id);
   return `/admin/reports?${query}`;
 };
+
+// The first load, and each retry of it: the branches to choose from and the report asked for.
+async function firstReport(call, asked) {
+  const [{ branches }, data] = await Promise.all([call("/admin/branches"), call(pathFor(asked))]);
+  return { branches, report: { asked, data } };
+}
 
 function problem({ from, to }) {
   if (from === "") return { field: "from", message: text.reports.datesFirst };
@@ -83,20 +89,36 @@ export default function Reports() {
   useEffect(() => {
     gone.current = false;
     let left = false;
-    const asked = first.current;
-    Promise.all([call("/admin/branches"), call(pathFor(asked))])
-      .then(([b, data]) => {
+    firstReport(call, first.current)
+      .then((loaded) => {
         if (left) return;
-        setBranches(b.branches);
-        setReport({ asked, data });
+        setBranches(loaded.branches);
+        setReport(loaded.report);
       })
-      .catch(() => left || setLoadFailed(true));
+      .catch(() => {
+        if (left) return;
+        setLoadFailed(true);
+        notify("error", text.reports.failed);
+      });
     return () => {
       left = true;
       gone.current = true;
     };
-  }, [call]);
+  }, [call, notify]);
 
+  const retry = async () => {
+    try {
+      const loaded = await firstReport(call, first.current);
+      if (gone.current) return false;
+      setBranches(loaded.branches);
+      setReport(loaded.report);
+      notify("saved", text.reports.shown);
+      return true;
+    } catch {
+      if (!gone.current) notify("error", text.reports.failed);
+      return false;
+    }
+  };
   const show = (event) => {
     event.preventDefault();
     run(async () => {
@@ -127,8 +149,8 @@ export default function Reports() {
         {text.reports.title}
       </h1>
       <p className="text-sm text-slate-700">{text.reports.intro}</p>
-      {loadFailed && <p className="text-sm text-red-800">{text.common.loadFailed}</p>}
-      {branches === null && !loadFailed && <p className="text-sm">{text.common.loading}</p>}
+      {branches === null && loadFailed && <TryAgain load={retry} />}
+      {branches === null && (!loadFailed || pending) && <p className="text-sm">{text.common.loading}</p>}
       {branches !== null && (
         <form aria-label={text.reports.formLabel} onSubmit={show} noValidate className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
           <Field type="date" label={text.reports.fieldFrom} value={values.from} onChange={set("from")} {...mark("from")} />

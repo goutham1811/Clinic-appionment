@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAdmin } from "./context.js";
 import { wordsFor } from "./figures.js";
 import text, { fill } from "./text.js";
-import { Select, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Select, TryAgain, primary, secondary, useFocusTargets } from "./ui.jsx";
 import { fullWhen } from "./when.js";
 
 const DAYS = Object.keys(text.weekdays); // weekday 0 is the first of them
@@ -62,6 +62,7 @@ function whoWords(actor, users) {
   const [kind, ...rest] = actor.split(":");
   const name = rest.join(":");
   if (kind === "user") {
+    if (users === null) return fill(text.audit.whoNumber, { id: name });
     const user = users.get(Number(name));
     return user ? fill(text.audit.whoUser, { name: user.name ?? user.email, id: user.id }) : fill(text.audit.whoGone, { id: name });
   }
@@ -70,10 +71,15 @@ function whoWords(actor, users) {
   return actor === "unknown" ? text.audit.whoUnknown : text.audit.whoOther;
 }
 
-// The newest entries of a kind, with the accounts that name who made them.
+// The newest entries of a kind, with the accounts that name who made them. The log is still worth
+// reading without the names, so accounts that cannot be loaded are null, not a failure.
 async function firstPage(call, kind) {
-  const [page, { users }] = await Promise.all([call(pathFor(kind)), call("/admin/users")]);
-  return { users: new Map(users.map((u) => [u.id, u])), list: { kind, entries: page.entries, next: page.next_before } };
+  const accounts = call("/admin/users").then(
+    ({ users }) => new Map(users.map((u) => [u.id, u])),
+    () => null,
+  );
+  const [page, users] = await Promise.all([call(pathFor(kind)), accounts]);
+  return { users, list: { kind, entries: page.entries, next: page.next_before } };
 }
 
 // The audit log (GET /admin/audit, stories 60 and 142), read only. Every later list goes through
@@ -81,7 +87,7 @@ async function firstPage(call, kind) {
 // not one chosen in the form since.
 export default function Audit() {
   const { call, notify, run, pending, headingRef } = useAdmin();
-  const [users, setUsers] = useState(null);
+  const [users, setUsers] = useState(null); // by id; null when they could not be loaded
   const [list, setList] = useState(null); // { kind, entries, next }
   const [kind, setKind] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
@@ -97,12 +103,16 @@ export default function Audit() {
         setUsers(first.users);
         setList(first.list);
       })
-      .catch(() => left || setLoadFailed(true));
+      .catch(() => {
+        if (left) return;
+        setLoadFailed(true);
+        notify("error", text.audit.failed);
+      });
     return () => {
       left = true;
       gone.current = true;
     };
-  }, [call]);
+  }, [call, notify]);
 
   const load = (ask, use) =>
     run(async () => {
@@ -113,13 +123,25 @@ export default function Audit() {
         if (!gone.current) notify("error", text.audit.failedAgain); // the list shown stays
       }
     });
+  const use = (first) => {
+    setUsers(first.users);
+    setList(first.list);
+    notify("saved", fill(first.users === null ? text.audit.shownNoNames : text.audit.shown, { count: first.list.entries.length }));
+  };
   const show = (event) => {
     event.preventDefault();
-    load(() => firstPage(call, kind), (first) => {
-      setUsers(first.users);
-      setList(first.list);
-      notify("saved", fill(text.audit.shown, { count: first.list.entries.length }));
-    });
+    load(() => firstPage(call, kind), use);
+  };
+  const retry = async () => {
+    try {
+      const first = await firstPage(call, "");
+      if (gone.current) return false;
+      use(first);
+      return true;
+    } catch {
+      if (!gone.current) notify("error", text.audit.failed);
+      return false;
+    }
   };
   const older = () =>
     load(() => call(pathFor(list.kind, list.next)), (page) => {
@@ -134,8 +156,8 @@ export default function Audit() {
         {text.audit.title}
       </h1>
       <p className="text-sm text-slate-700">{text.audit.intro}</p>
-      {loadFailed && <p className="text-sm text-red-800">{text.audit.failed}</p>}
-      {list === null && !loadFailed && <p className="text-sm">{text.common.loading}</p>}
+      {list === null && loadFailed && <TryAgain load={retry} />}
+      {list === null && (!loadFailed || pending) && <p className="text-sm">{text.common.loading}</p>}
       {list !== null && (
         <>
           <form aria-label={text.audit.formLabel} onSubmit={show} className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
@@ -144,6 +166,7 @@ export default function Audit() {
               {text.audit.show}
             </button>
           </form>
+          {users === null && <p className="text-sm">{text.audit.noNames}</p>}
           {list.entries.length === 0 ? (
             <p className="text-sm">{text.audit.none}</p>
           ) : (

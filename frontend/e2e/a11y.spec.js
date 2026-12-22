@@ -386,7 +386,8 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
       await page.getByRole("link", { name: T.nav.users, exact: true }).click();
       await page.getByRole("link", { name: T.nav.reports, exact: true }).click();
-      await expect(page.getByText(T.common.loadFailed)).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveText(T.reports.failed);
+      await expect(page.getByRole("button", { name: T.common.tryAgain, exact: true })).toBeVisible();
       await scan(page);
     });
 
@@ -418,13 +419,20 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("button", { name: T.audit.show }).click();
       await expect(page.getByText(T.audit.none, { exact: true })).toBeVisible();
       await scan(page);
-      await page.route(/\/admin\/audit/, (route) => route.abort());
+      const log = /\/admin\/audit/;
+      await page.route(log, (route) => route.abort());
       await page.getByRole("button", { name: T.audit.show }).click();
       await expect(page.getByRole("alert")).toHaveText(T.audit.failedAgain);
       await scan(page);
       await page.getByRole("link", { name: T.nav.users, exact: true }).click();
       await page.getByRole("link", { name: T.nav.audit, exact: true }).click();
-      await expect(page.getByText(T.audit.failed, { exact: true })).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveText(T.audit.failed);
+      await expect(page.getByRole("button", { name: T.common.tryAgain, exact: true })).toBeVisible();
+      await scan(page);
+      await page.unroute(log);
+      await page.route(/\/admin\/users/, (route) => route.abort());
+      await page.getByRole("button", { name: T.common.tryAgain, exact: true }).click();
+      await expect(page.getByText(T.audit.noNames, { exact: true })).toBeVisible();
       await scan(page);
     });
 
