@@ -303,6 +303,7 @@
       "agent_operator": "Agent operator",
       "other": "Other"
     },
+    "noName": "No name ({email})",
     "email": "Email: {email}",
     "role": "Role: {role}",
     "branch": "Branch: {name}",

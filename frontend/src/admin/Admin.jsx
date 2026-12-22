@@ -36,6 +36,8 @@ export default function Admin() {
   // The one-time enrolment of a new account, above the pages so that moving between them keeps it: null,
   // { waiting: true } while the create runs, or the account with its secret. In memory only.
   const [enrolment, setEnrolment] = useState(null);
+  const [pending, setPending] = useState(false); // an action is running
+  const busy = useRef(false); // the same, known at once to a second click
   const [leaving, setLeaving] = useState(false); // Sign out was pressed with an enrolment open: asking first
   const heading = useRef(null);
   const signOutButton = useRef(null);
@@ -43,7 +45,6 @@ export default function Admin() {
   const idleTimer = useRef(null);
   const idleSeconds = useRef(null);
   const generation = useRef(0); // changes at every sign-in and sign-out, so a late answer can be told apart
-  const live = useRef(false); // a session is open: a page's notice after sign-out or expiry is dropped
   const shown = useRef(page.id); // the page on screen: a notice from a page the admin has left is dropped
 
   useEffect(() => () => clearTimeout(idleTimer.current), []);
@@ -67,11 +68,18 @@ export default function Admin() {
     else if (document.activeElement === document.body) signOutButton.current?.focus();
   }, [leaving]);
 
+  // At every sign-in and sign-out. An action the session before left running holds no button in the
+  // next one, and what it does when its answer comes is dropped by the checks on `generation`.
+  const newGeneration = useCallback(() => {
+    generation.current += 1;
+    busy.current = false;
+    setPending(false);
+  }, []);
+
   const endSession = useCallback((message) => {
     clearTimeout(idleTimer.current);
     idleSeconds.current = null;
-    generation.current += 1;
-    live.current = false;
+    newGeneration();
     setToken(null);
     setSession(null);
     setEnrolment(null);
@@ -80,7 +88,7 @@ export default function Admin() {
     setError("");
     setNotice(message);
     setEnded(true);
-  }, []);
+  }, [newGeneration]);
 
   // The server ends a session after the idle time it returned at sign-in; each request restarts it.
   const armIdle = useCallback(() => {
@@ -108,8 +116,7 @@ export default function Admin() {
 
   const signedIn = ({ idleSeconds: seconds }) => {
     idleSeconds.current = seconds;
-    generation.current += 1;
-    live.current = true;
+    newGeneration();
     setSaved(""); // nothing from the session before is shown in this one
     setError("");
     setNotice("");
@@ -136,10 +143,9 @@ export default function Admin() {
   }, [session]);
 
   // One action at a time: a second click while one is running sends nothing.
-  const [pending, setPending] = useState(false);
-  const busy = useRef(false);
   const run = useCallback(async (action) => {
     if (busy.current) return undefined;
+    const mine = generation.current;
     busy.current = true;
     setPending(true);
     setSaved("");
@@ -147,26 +153,24 @@ export default function Admin() {
     try {
       return await action();
     } finally {
-      busy.current = false;
-      setPending(false);
+      if (mine === generation.current) {
+        busy.current = false; // never releases an action of the next session
+        setPending(false);
+      }
     }
   }, []);
-  // One notice at a time: a new one clears the other region. A page that answers after its session
-  // ended (a 401 already signed the admin out) writes nothing.
-  const notify = useCallback((kind, message) => {
-    if (!live.current) return;
-    setSaved(kind === "error" ? "" : message);
-    setError(kind === "error" ? message : "");
-  }, []);
 
-  // Each page gets a notice of its own: an answer that comes after the admin moved to another page
-  // (a slow save, say) announces nothing there. Coming back shows the list as the API has it.
+  // One notice at a time: a new one clears the other region. Each page of each session gets a notice
+  // of its own: an answer that comes after the admin moved to another page, signed out or signed in
+  // again (a slow save, say) announces nothing there. Coming back shows the list as the API has it.
   const pageNotify = useMemo(() => {
-    const mine = page.id;
+    const mine = generation.current;
     return (kind, message) => {
-      if (shown.current === mine) notify(kind, message);
+      if (shown.current !== page.id || mine !== generation.current) return;
+      setSaved(kind === "error" ? "" : message);
+      setError(kind === "error" ? message : "");
     };
-  }, [page.id, notify]);
+  }, [page.id, session]);
 
   if (!session) return <Login onSignedIn={signedIn} notice={notice} focusHeading={ended} />;
 

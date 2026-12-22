@@ -254,7 +254,7 @@ export default function Users() {
         {(users ?? []).map((user) => (
           <li key={user.id} className="space-y-2 rounded border border-slate-300 bg-white p-3 text-sm">
             <h2 ref={focus.register(`h:${user.id}`)} tabIndex={-1} className="break-words text-base font-semibold focus:outline-none">
-              {user.name ?? user.email}
+              {user.name?.trim() || fill(text.users.noName, { email: user.email })}
             </h2>
             <p className={user.locked ? "font-medium text-amber-900" : "font-medium text-green-900"}>{user.locked ? text.users.statusLocked : text.users.statusOpen}</p>
             <p className="break-words">{fill(text.users.email, { email: user.email })}</p>

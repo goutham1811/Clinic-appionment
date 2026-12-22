@@ -82,6 +82,18 @@ async function saveHeld(page, api) {
 }
 
 test.describe("users list", () => {
+  for (const [what, name] of [["an empty", ""], ["a blank", "  "]]) {
+    test(`an account with ${what} name is headed by the fallback label with its email, never by nothing`, async ({ page }) => {
+      const api = await stubAdmin(page);
+      api.users[1].name = name;
+      await signIn(page, "users");
+      await expect(heading(page, "No name (desk@example.test)", 2)).toBeVisible();
+      await expect(page.getByRole("list", { name: U.listLabel }).getByRole("heading", { level: 2 })).toHaveText([
+        "First Admin", "No name (desk@example.test)", "No name (privacy@example.test)", "Test Operator",
+      ]);
+    });
+  }
+
   test("each account shows its role, branch, last sign-in with the full branch date, and whether it is locked", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "users");
@@ -97,9 +109,9 @@ test.describe("users list", () => {
     await expect(desk).toContainText("Role: Staff");
     await expect(desk).toContainText("Branch: Clinic North");
     await expect(desk).toContainText("Locked after too many wrong sign-ins");
-    // An account with no name is headed by its email.
-    await expect(card(page, "privacy@example.test")).toContainText("Role: Privacy officer");
-    await expect(card(page, "privacy@example.test")).toContainText("Has not signed in yet");
+    // An account with no name is headed by a label that says so, with its email.
+    await expect(card(page, "No name (privacy@example.test)")).toContainText("Role: Privacy officer");
+    await expect(card(page, "No name (privacy@example.test)")).toContainText("Has not signed in yet");
     await expect(card(page, "Test Operator")).toContainText("Role: Agent operator");
   });
 
@@ -144,7 +156,7 @@ test.describe("create an account (story 141)", () => {
     await save(form);
     await expect(enrolment(page)).toBeVisible();
     expect(Object.keys(api.bodies.at(-1).body).sort()).toEqual(["email", "password", "role"]);
-    await expect(card(page, NEW.email)).toContainText("Role: Admin");
+    await expect(card(page, `No name (${NEW.email})`)).toContainText("Role: Admin");
   });
 
   test("the form offers only the roles the API creates, masks the password and states the API's minimum", async ({ page }) => {
@@ -845,6 +857,74 @@ test.describe("session end and late answers", () => {
     await page.waitForLoadState("networkidle");
     await expect(status(page)).toHaveText("");
     await expect(heading(page, T.alerts.title)).toBeFocused();
+  });
+
+  // Holds the answers to both unlocks. `deliver` lets one go and waits for the page to have read it.
+  async function holdUnlocks(page, api) {
+    const gates = {};
+    api.hold = (name) => (/^POST .*unlock$/.test(name) ? new Promise((resolve) => (gates[name] = resolve)) : undefined);
+    const call = (id) => `POST /staff/users/${id}/unlock`;
+    return {
+      held: (id) => expect.poll(() => call(id) in gates).toBe(true),
+      deliver: async (id) => {
+        const answered = page.waitForResponse((r) => r.url().endsWith(`/staff/users/${id}/unlock`));
+        gates[call(id)]();
+        await (await answered).finished();
+        await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+      },
+    };
+  }
+
+  for (const [how, end] of [
+    ["signing out", (page) => button(page, T.site.signOut).click()],
+    ["a refused session (401)", async (page, api) => {
+      api.expire = true;
+      await page.getByRole("link", { name: T.nav.shifts, exact: true }).click();
+    }],
+  ]) {
+    test(`${how} while an unlock runs leaves no button locked in the next session, and its late answer changes nothing there`, async ({ page }) => {
+      const api = await stubAdmin(page);
+      await signIn(page, "users");
+      const unlocks = await holdUnlocks(page, api);
+      await button(page, unlockName(DESK)).click();
+      await button(page, U.confirmYes).click();
+      await unlocks.held(2);
+      await end(page, api);
+      await expect(heading(page, T.login.title)).toBeFocused();
+      api.expire = false;
+      await signInAgain(page);
+      await goTo(page, "users");
+      await expect(button(page, U.add)).not.toHaveAttribute("aria-disabled", "true");
+      // The next session's own unlock runs, and the old answer neither announces itself nor lets a second action start.
+      await button(page, unlockName(OPERATOR)).click();
+      await button(page, U.confirmYes).click();
+      await unlocks.held(4);
+      await unlocks.deliver(2);
+      await expect(status(page)).toHaveText("");
+      await expect(alert(page)).toHaveText("");
+      await expect(button(page, U.confirmYes)).toHaveAttribute("aria-disabled", "true");
+      await button(page, U.confirmYes).click({ force: true });
+      expect(posts(api, "/staff/users/4/unlock")).toBe(1);
+      await unlocks.deliver(4);
+      await expect(status(page)).toHaveText(fill(U.unlocked, { email: OPERATOR }));
+      await expect(button(page, U.add)).not.toHaveAttribute("aria-disabled", "true");
+    });
+  }
+
+  test("signing out while a create runs leaves Add account usable next time, and the late answer announces nothing", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "users");
+    const answer = await saveHeld(page, api);
+    await button(page, T.site.signOut).click();
+    await button(page, U.signOutYes).click();
+    await expect(heading(page, T.login.title)).toBeFocused();
+    await signInAgain(page);
+    const form = await openAdd(page);
+    await expect(button(form, T.common.save)).not.toHaveAttribute("aria-disabled", "true");
+    await answer();
+    await expect(status(page)).toHaveText("");
+    await expect(form).toBeVisible();
+    expect(await secretOnPage(page)).toBe(false);
   });
 });
 
