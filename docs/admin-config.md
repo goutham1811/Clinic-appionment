@@ -31,8 +31,8 @@ Add service screens. Changing a doctor's shift is available through the API (`sh
 `PATCH /admin/doctors/{id}`, #184) with no screen yet; changing a doctor's specialty has no route
 yet (#185). `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
 optional text of a typed policy can be changed but not removed once set. Users,
-reports and monitoring are still API-only until their pages land, no route reads the audit log
-yet, so there is no audit view (#174), and retention has no route or screen yet (#175). All the wording on the pages is in
+reports, monitoring and the audit log (`GET /admin/audit`, #174) are still API-only until their
+pages land, and retention has no route or screen yet (#175). All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
 
 | What | Route | Notes |
@@ -47,8 +47,31 @@ yet, so there is no audit view (#174), and retention has no route or screen yet 
 | Unassign a service | `DELETE /admin/doctors/{doctor_id}/services/{service_id}` | Stops offering it from that doctor and clears their override. `404` if they do not offer it; refused (`409`, a count only) while that doctor has confirmed appointments for the service that have not ended. Audited as `doctor_service.unassign`. |
 | Policies | `GET /admin/policies`, `PUT /admin/policies/{key}` | Typed values for the keys the backend reads (`POLICY_RULES`), text for any other key. Gates read the table on every request, so a new value applies at once. Saving the current value changes nothing. |
 | Accounts | `GET/POST /admin/users` | Staff (one branch) or admin. The response carries the TOTP secret and `otpauth://` link once; nothing returns them again. A second branch means a second account. |
+| Audit log | `GET /admin/audit` | Configuration changes and staff-account events, newest first, with `before` and `after` as stored. See below. Read-only. |
 
 Prices and policy text are versioned. `price_versions` has one numbered history per service
 price and one per doctor override (a null price is a cleared override); `policy_versions` has
 one per policy. Something that existed before its first admin change becomes version 1 with no
 author. The audit log records who changed what.
+
+## Reading the audit log
+
+`GET /admin/audit` takes these optional filters:
+
+- `start` and `end`: instants with a timezone (`2026-03-02T00:00:00+05:30`), start included, end
+  excluded. A bare date is refused (`422`), because the log covers every branch's timezone.
+- `actor`: the exact actor, such as `user:12`.
+- `action`: a prefix, such as `admin.doctor` or `staff.login`.
+- `limit`: 50 by default, 100 at most (`422` above that).
+- `before`: the previous page's `next_before`, which is `null` on the last page.
+
+It serves only the exact action names in `ADMIN_VISIBLE_ACTIONS` (`backend/app/audit.py`): the
+`admin.*` changes on this page, and staff logins, logouts, locks and unlocks. A new action stays
+hidden until it is added there, after a check that its rows cannot hold patient data. The reason
+typed for a break-glass unlock is left out of the response, since it is free text.
+
+Not served because the rows carry account, profile, appointment or ticket ids, phone digits or
+typed reasons: `account.*`, `walk_in.*`, `privacy.*`, `appointment.*`, `booking.*`, `hold.*`,
+`waitlist.*`, `handoff.*`, `consent.*` and the other patient-request actions.
+Also not served, because they are neither admin configuration nor staff-account events:
+`rollout.*`, `time_off.*`, `working_hours.changed` and `doctor.shift_changed`.

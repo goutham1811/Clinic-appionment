@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -24,6 +25,7 @@ from sqlalchemy import Connection
 from sqlalchemy.exc import IntegrityError
 
 from app import admin_config as config
+from app.audit import DEFAULT_PAGE, MAX_PAGE, read_admin_audit
 from app.auth.staff import MIN_PASSWORD_LENGTH
 from app.auth.staff_deps import StaffSession, require_roles
 from app.reports import build_report
@@ -503,3 +505,31 @@ def reports(
     if end <= start or (end - start).days > 366:
         raise HTTPException(422, "The period must run from one date up to a later date.")
     return build_report(request.app.state.engine, start, end, branch_id)
+
+
+@router.get("/audit")
+def audit(
+    request: Request,
+    _admin: Admin,
+    start: Annotated[AwareDatetime | None, Query()] = None,
+    end: Annotated[AwareDatetime | None, Query()] = None,
+    actor: Annotated[str | None, Query(max_length=100, pattern=r"^[^\x00]+$")] = None,
+    action: Annotated[str, Query(max_length=100)] = "",
+    before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = DEFAULT_PAGE,
+) -> dict[str, Any]:
+    """Configuration changes and staff-account events, newest first (stories 60 and 142).
+    ``action`` is a prefix, and ``before`` takes the previous page's ``next_before``. Rows that
+    can point at a patient are not served, whatever the filters say."""
+    if start is not None and end is not None and end <= start:
+        raise HTTPException(422, "The period must run from one time up to a later time.")
+    with read_only(request) as conn:
+        return read_admin_audit(
+            conn,
+            start=start,
+            end=end,
+            actor=actor,
+            action_prefix=action,
+            before=before,
+            limit=limit,
+        )

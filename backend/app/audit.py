@@ -2,6 +2,9 @@
 so a change and its audit entry commit together or not at all.
 
 Keep entries free of passwords, codes, phone numbers, email addresses and message text.
+
+``read_admin_audit`` is the admin's view of the log: configuration changes and staff-account
+events only, never a row that can point at a patient.
 """
 
 import json
@@ -9,6 +12,37 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Connection, text
+
+from app.auth.sessions import utc_iso
+
+# The only actions an admin may read, by exact name, so a new action stays hidden until someone
+# has checked that its rows cannot hold patient data and added it here. Left out because they
+# carry account, profile, appointment or ticket ids, phone digits or typed reasons: account.*,
+# walk_in.*, privacy.*, appointment.*, booking.*, hold.*, waitlist.*, handoff.*, consent.*.
+ADMIN_VISIBLE_ACTIONS = (
+    "admin.branch.create",
+    "admin.branch.update",
+    "admin.branch.activate",
+    "admin.branch.deactivate",
+    "admin.shift.create",
+    "admin.shift.update",
+    "admin.service.create",
+    "admin.service.update",
+    "admin.doctor_service.set",
+    "admin.doctor_service.unassign",
+    "admin.doctor.create",
+    "admin.doctor.update",
+    "admin.policy.create",
+    "admin.policy.update",
+    "admin.user.create",
+    "staff.login",
+    "staff.logout",
+    "staff.account_locked",
+    "staff.unlock",
+    "staff.break_glass_unlock",
+)
+DEFAULT_PAGE = 50
+MAX_PAGE = 100
 
 
 def write_audit(
@@ -38,3 +72,63 @@ def write_audit(
             "at": at,
         },
     )
+
+
+def read_admin_audit(
+    conn: Connection,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    actor: str | None = None,
+    action_prefix: str = "",
+    before: int | None = None,
+    limit: int = DEFAULT_PAGE,
+) -> dict[str, Any]:
+    """One page of the entries an admin may read, newest first, for instants [start, end).
+
+    ``before`` is the last entry id of the previous page. The next page starts after that entry
+    rather than at a row count, so entries written while an admin reads shift nothing.
+    """
+    filters = ["action = ANY(:actions)"]
+    params: dict[str, Any] = {
+        "actions": [name for name in ADMIN_VISIBLE_ACTIONS if name.startswith(action_prefix)],
+        "limit": limit + 1,  # one more than asked for, to know whether there is a next page
+    }
+    for clause, name, value in (
+        ("at >= :start", "start", start),
+        ("at < :end", "end", end),
+        ("actor = :actor", "actor", actor),
+        ("(at, id) < (SELECT at, id FROM audit_log WHERE id = :before)", "before", before),
+    ):
+        if value is not None:
+            filters.append(clause)
+            params[name] = value
+    rows = conn.execute(
+        text(
+            "SELECT id, at, actor, action, entity, entity_id, before, after FROM audit_log "
+            f"WHERE {' AND '.join(filters)} ORDER BY at DESC, id DESC LIMIT :limit"
+        ),
+        params,
+    ).all()
+    entries = [_admin_entry(row) for row in rows[:limit]]
+    return {
+        "entries": entries,
+        "next_before": entries[-1]["id"] if len(rows) > limit else None,
+    }
+
+
+def _admin_entry(row) -> dict[str, Any]:
+    after = row.after
+    if row.action == "staff.break_glass_unlock" and after is not None:
+        # The reason is typed by a person, so it could name a patient. (A login's is a code.)
+        after = {key: value for key, value in after.items() if key != "reason"}
+    return {
+        "id": row.id,
+        "at": utc_iso(row.at),
+        "actor": row.actor,
+        "action": row.action,
+        "entity": row.entity,
+        "entity_id": row.entity_id,
+        "before": row.before,
+        "after": after,
+    }
