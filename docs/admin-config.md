@@ -25,7 +25,7 @@ plain words) and Shifts have screens, and so do:
 `GET /admin/specialties` lists the specialties (#183); the Add doctor and Add service screens come
 in a separate pull request. Moving a doctor
 to another shift is API-only (`shift_id` on `PATCH /admin/doctors/{id}`). A doctor's specialty
-cannot be changed through the admin API. `PUT /admin/policies/{key}` refuses an empty or `null`
+cannot be changed through the admin API yet (#185). `PUT /admin/policies/{key}` refuses an empty or `null`
 text, so the optional text of a typed policy can be changed but not removed once set. Users,
 reports and monitoring are still API-only until their pages land, and no route reads the audit log
 yet, so there is no audit view (#174). All the wording on the pages is in
