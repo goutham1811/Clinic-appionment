@@ -120,11 +120,8 @@ as. Re-run `python -m seed.dev_users` to bring the demo patients back.
 
 The admin login now works in the portal at `/admin.html`, on the same `/staff/auth/login` as the staff
 portal, and it accepts only an admin (the staff portal still refuses an admin). Branches, Shifts,
-Services and prices (with Add service), Doctors (with Add doctor) and Policies have screens; users,
-reports and monitoring are still on the API only (the `/admin/...` routes, see `docs/admin-config.md`).
-Changing a doctor's shift is available through the API (`shift_id` on `PATCH /admin/doctors/{id}`,
-#184) with no screen yet; changing a doctor's specialty has no route yet (#185). An audit view of configuration changes has no route yet
-(#174), and retention (#175) has no route or screen yet.
+Services and prices (with Add service), Doctors (with Add doctor) and Policies have screens. What is
+still API-only or has no route yet is listed in [Admin configuration](admin-config.md).
 
 ## 6. Patient sign-in code and the local chat
 
