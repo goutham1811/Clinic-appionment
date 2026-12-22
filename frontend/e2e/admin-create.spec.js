@@ -162,6 +162,18 @@ test.describe("add a service", () => {
 // ---- Add doctor ----
 
 test.describe("add a doctor", () => {
+  test("the page intro agrees with the form: the days are chosen when adding, the hours come from the shift", async ({ page }) => {
+    await stubAdmin(page);
+    await signIn(page, "doctors");
+    const intro = page.getByText(T.doctors.intro, { exact: true });
+    await expect(intro).toBeVisible();
+    await expect(intro).toContainText(/choose the working days when you add a doctor/i);
+    await expect(intro).toContainText(/hours on each day come from the shift/i);
+    await expect(intro).not.toContainText(/working days come from/i);
+    const form = await openAddDoctor(page);
+    await expect(form.getByRole("group", { name: T.doctors.daysLegend }).getByRole("checkbox")).toHaveCount(7);
+  });
+
   test("branch, specialty and shift are chosen by name; days and services are optional choices; the new doctor shows what the API saved", async ({ page }) => {
     const api = await stubAdmin(page);
     await signIn(page, "doctors");

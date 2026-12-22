@@ -163,7 +163,7 @@
   },
   "doctors": {
     "title": "Doctors",
-    "intro": "Add a doctor; change a doctor's name, bio and status, and the services and prices each doctor offers. Working days come from the doctor's shift.",
+    "intro": "Add a doctor; change a doctor's name, bio and status, and the services and prices each doctor offers. You choose the working days when you add a doctor; the hours on each day come from the shift.",
     "listLabel": "Doctors",
     "statusActive": "Active: offered to patients",
     "statusInactive": "Inactive: not offered to patients",

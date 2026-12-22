@@ -124,7 +124,7 @@ Services and prices (with Add service), Doctors (with Add doctor) and Policies h
 reports and monitoring are still on the API only (the `/admin/...` routes, see `docs/admin-config.md`).
 Changing a doctor's shift is available through the API (`shift_id` on `PATCH /admin/doctors/{id}`,
 #184) with no screen yet; changing a doctor's specialty has no route yet (#185). An audit view of configuration changes has no route yet
-(#174), and retention (#175) has no screen yet.
+(#174), and retention (#175) has no route or screen yet.
 
 ## 6. Patient sign-in code and the local chat
 
