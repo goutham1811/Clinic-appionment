@@ -81,6 +81,7 @@ test.describe("session end", () => {
     await stubAdmin(page, { idle: 600 });
     await signIn(page);
     await expect(heading(page, T.branches.title)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible(); // the branch list has been answered
     await page.clock.fastForward(590 * 1000);
     await expect(heading(page, T.branches.title)).toBeVisible();
     await page.clock.fastForward(20 * 1000);
@@ -120,6 +121,7 @@ test.describe("session end", () => {
     const api = await stubAdmin(page);
     await signIn(page);
     await expect(heading(page, T.branches.title)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible(); // the branch list has been answered
     api.expire = true;
     await page.getByRole("link", { name: T.nav.shifts }).click();
     await expect(heading(page, T.login.title)).toBeFocused();
