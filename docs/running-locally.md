@@ -119,10 +119,8 @@ Careful with the "Delete my data" page: it really runs the deletion on the demo 
 as. Re-run `python -m seed.dev_users` to bring the demo patients back.
 
 The admin login now works in the portal at `/admin.html`, on the same `/staff/auth/login` as the staff
-portal, and it accepts only an admin (the staff portal still refuses an admin). Branches, Shifts,
-Services and prices (with Add service), Doctors (with Add doctor), Policies, Users (with Add account
-and Unlock), Alerts, Reports, Monitoring and Audit log have screens. What is still
-API-only or has no route yet is listed in [Admin configuration](admin-config.md).
+portal, and it accepts only an admin (the staff portal still refuses an admin). What each page does,
+and what has no route or screen yet, is in [Admin configuration](admin-config.md).
 
 ## 6. Patient sign-in code and the local chat
 
@@ -167,7 +165,7 @@ The image check CI runs, locally: from the repository root,
 
 ## What is still missing or limited
 
-- Admin portal: some settings are API-only and some have no route yet. The current list is in
+- Admin portal: some settings have no route or screen yet. The current list is in
   [Admin configuration](admin-config.md).
 - The Celery worker has its own in-memory fake SMS provider. A message the worker sends (such as a
   reminder) cannot be read with `/__dev/last-sms`, which reads the backend process only. Login

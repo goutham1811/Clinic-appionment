@@ -47,8 +47,9 @@ plain words) and Shifts have screens, and so do:
 A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
 the field it is about. `GET /admin/specialties` lists the specialties (#183) for the Add doctor and
 Add service screens. Changing a doctor's specialty is available through the API (`specialty_id` on
-`PATCH /admin/doctors/{id}`, #185) with no screen yet. `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
-optional text of a typed policy can be changed but not removed once set.
+`PATCH /admin/doctors/{id}`, #185) with no screen yet.
+`PUT /admin/policies/{key}` refuses an empty or `null` text, so the optional text of a typed policy
+can be changed but not removed once set.
 Retention has no route or screen yet (#175). All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
 
