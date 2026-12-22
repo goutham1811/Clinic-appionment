@@ -122,8 +122,9 @@ The admin login now works in the portal at `/admin.html`, on the same `/staff/au
 portal, and it accepts only an admin (the staff portal still refuses an admin). Branches, Shifts,
 Services and prices (with Add service), Doctors (with Add doctor) and Policies have screens; users,
 reports and monitoring are still on the API only (the `/admin/...` routes, see `docs/admin-config.md`).
-Changing a doctor's shift or specialty (#181), an audit view of configuration changes (#174) and
-retention (#175) have no screen yet.
+Changing a doctor's shift is available on the API only, with no screen yet (#181); changing a
+doctor's specialty has no route yet (#185). An audit view of configuration changes has no route yet
+(#174), and retention (#175) has no screen yet.
 
 ## 6. Patient sign-in code and the local chat
 
@@ -168,7 +169,7 @@ The image check CI runs, locally: from the repository root,
 
 ## What is still missing or limited
 
-- Admin screens: Branches, Shifts, Services and prices (with Add service), Doctors (with Add doctor) and Policies exist. Users, reports and monitoring are API-only until their pages land (issue #171). An audit view of configuration changes has no read route yet (#174), and retention has no route yet (#175). Changing a doctor's shift or specialty needs `shift_id` or `specialty_id` on `PATCH /admin/doctors/{id}` (#181).
+- Admin screens: Branches, Shifts, Services and prices (with Add service), Doctors (with Add doctor) and Policies exist. Users, reports and monitoring are API-only until their pages land (issue #171). An audit view of configuration changes has no read route yet (#174), and retention has no route yet (#175). Changing a doctor's shift is available on the API only (`shift_id` on `PATCH /admin/doctors/{id}`, #181), with no screen yet; changing a doctor's specialty has no route yet (#185).
 - The Celery worker has its own in-memory fake SMS provider. A message the worker sends (such as a
   reminder) cannot be read with `/__dev/last-sms`, which reads the backend process only. Login
   codes are sent by the backend, so those work.

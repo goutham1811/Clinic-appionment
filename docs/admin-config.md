@@ -26,8 +26,9 @@ plain words) and Shifts have screens, and so do:
   API names; the saved notice gives the new version number. No route reads earlier versions.
 
 A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
-the field it is about. `PATCH /admin/doctors/{id}` takes no `shift_id` or `specialty_id`, so
-changing a doctor's shift or specialty has no screen (#181). `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
+the field it is about. Changing a doctor's shift is available on the API only (`shift_id` on
+`PATCH /admin/doctors/{id}`, #181), with no screen yet; changing a doctor's specialty has no route
+yet (#185). `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
 optional text of a typed policy can be changed but not removed once set. Users,
 reports and monitoring are still API-only until their pages land, no route reads the audit log
 yet, so there is no audit view (#174), and retention has no route or screen yet (#175). All the wording on the pages is in
