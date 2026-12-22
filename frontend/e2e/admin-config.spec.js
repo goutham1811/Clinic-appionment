@@ -9,8 +9,8 @@ import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "
 // patient data on any screen), NFR-17 (keyboard walks here; the axe scan is in a11y.spec.js). STF-20
 // (audit before and after) is the backend's test_stf20_* in backend/tests/test_admin_config.py.
 // Adding a service or a doctor is in admin-create.spec.js. Not built: a screen to change a doctor's
-// shift (issue #181; its route was merged in #184); for want of a route, changing a doctor's specialty
-// (issue #185) and removing a typed policy's text once set (the API refuses an empty or null text).
+// shift or specialty (the API takes both, see docs/admin-config.md); for want of a route, removing a
+// typed policy's text once set (the API refuses an empty or null text).
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
 const status = (page) => page.getByRole("status");

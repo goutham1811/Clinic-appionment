@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import text
 
 from app.staffed_hours import WEEKDAYS
 from tests.factories import make_account, make_appointment, make_specialty
@@ -243,6 +244,33 @@ def test_unassigning_a_booked_service_reports_a_count_and_nothing_else(client, d
         call(client, admin, "DELETE", f"/admin/doctors/{clinic.doctor['id']}/services/999999"),
         "not_found",
     )
+
+
+def test_a_specialty_change_is_refused_with_its_codes(client, db, admin, base):
+    clinic = new_clinic(client, admin, base)
+    with db.begin() as conn:
+        other = make_specialty(conn, "Dermatology")
+        account, profile = make_account(conn)
+        make_appointment(
+            conn,
+            account_id=account,
+            profile_id=profile,
+            start_at=datetime(2026, 3, 3, 4, 0, tzinfo=IST),
+            doctor_id=clinic.doctor["id"],
+            service_id=clinic.service["id"],
+            branch_id=clinic.branch["id"],
+        )
+    path = f"/admin/doctors/{clinic.doctor['id']}"
+    detail(call(client, admin, "PATCH", path, {"specialty_id": 999999}), "not_found")
+    booked = call(client, admin, "PATCH", path, {"specialty_id": other})
+    body = detail(booked, "has_upcoming_appointments")
+    assert set(body) == {"code", "message", "upcoming_appointments"}
+    with db.begin() as conn:
+        conn.execute(text("UPDATE appointments SET status = 'cancelled'"))
+    assigned = call(client, admin, "PATCH", path, {"specialty_id": other})
+    body = detail(assigned, "specialty_services_assigned")
+    assert set(body) == {"code", "message", "services"}
+    assert [sorted(row) for row in body["services"]] == [sorted(CONTRACT["specialtyServiceFields"])]
 
 
 def test_a_service_too_long_for_a_day_is_invalid_service(client, admin, base):
