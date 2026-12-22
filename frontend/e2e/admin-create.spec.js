@@ -586,10 +586,12 @@ test.describe("the stub's answers are the contract's shapes", () => {
   const sorted = (list) => [...list].sort();
   test("the specialties list and the created service and doctor have exactly the contract's fields", async ({ page }) => {
     await stubAdmin(page);
-    const answers = [];
-    page.on("response", async (r) => {
+    // Each answer's body is read as it arrives; the reads are awaited before the check, so an answer
+    // whose body is still being read when the page shows its notice is not missed.
+    const reads = [];
+    page.on("response", (r) => {
       const path = new URL(r.url()).pathname;
-      if (/^\/admin\/(services|doctors|specialties)$/.test(path) && r.ok()) answers.push({ method: r.request().method(), path, json: await r.json() });
+      if (/^\/admin\/(services|doctors|specialties)$/.test(path) && r.ok()) reads.push(r.json().then((json) => ({ method: r.request().method(), path, json })));
     });
     await signIn(page, "services");
     const form = await openAddService(page);
@@ -601,6 +603,7 @@ test.describe("the stub's answers are the contract's shapes", () => {
     await fillDoctor(doctor);
     await doctor.getByRole("button", { name: T.common.save }).click();
     await expect(status(page)).toHaveText(fill(T.doctors.created, { name: "Dr. Test Menon" }));
+    const answers = await Promise.all(reads);
     const find = (method, path) => answers.filter((a) => a.method === method && a.path === path).map((a) => a.json);
     const shape = (rows, name) => {
       expect(rows.length).toBeGreaterThan(0);
