@@ -525,6 +525,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await tab(page, T.login.submit);
     await page.keyboard.press("Enter");
     await expect(heading(page, T.branches.title)).toBeFocused(); // landing on the new page's heading
+    await expect(card(page, "Clinic South")).toBeVisible(); // the list has loaded
 
     const south = {
       edit: fill(T.branches.editButton, { name: "Clinic South" }),
@@ -589,6 +590,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await stubAdmin(page);
     await signIn(page, "shifts");
     await expect(heading(page, T.shifts.title)).toBeFocused();
+    await expect(card(page, "Morning")).toBeVisible(); // the list has loaded
     await tab(page, T.shifts.add);
     await page.keyboard.press("Enter");
     await focusIs(page, T.shifts.fieldName);
