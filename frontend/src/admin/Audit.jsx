@@ -70,6 +70,12 @@ function whoWords(actor, users) {
   return actor === "unknown" ? text.audit.whoUnknown : text.audit.whoOther;
 }
 
+// The newest entries of a kind, with the accounts that name who made them.
+async function firstPage(call, kind) {
+  const [page, { users }] = await Promise.all([call(pathFor(kind)), call("/admin/users")]);
+  return { users: new Map(users.map((u) => [u.id, u])), list: { kind, entries: page.entries, next: page.next_before } };
+}
+
 // The audit log (GET /admin/audit, stories 60 and 142), read only. Every later list goes through
 // `run`, so two are never on their way at once; older entries keep the filter of the list on screen,
 // not one chosen in the form since.
@@ -85,11 +91,11 @@ export default function Audit() {
   useEffect(() => {
     gone.current = false;
     let left = false;
-    Promise.all([call(pathFor("")), call("/admin/users")])
-      .then(([page, u]) => {
+    firstPage(call, "")
+      .then((first) => {
         if (left) return;
-        setUsers(new Map(u.users.map((x) => [x.id, x])));
-        setList({ kind: "", entries: page.entries, next: page.next_before });
+        setUsers(first.users);
+        setList(first.list);
       })
       .catch(() => left || setLoadFailed(true));
     return () => {
@@ -98,24 +104,25 @@ export default function Audit() {
     };
   }, [call]);
 
-  const load = (path, use) =>
+  const load = (ask, use) =>
     run(async () => {
       try {
-        const page = await call(path);
-        if (!gone.current) use(page);
+        const answer = await ask();
+        if (!gone.current) use(answer);
       } catch {
         if (!gone.current) notify("error", text.audit.failedAgain); // the list shown stays
       }
     });
   const show = (event) => {
     event.preventDefault();
-    load(pathFor(kind), (page) => {
-      setList({ kind, entries: page.entries, next: page.next_before });
-      notify("saved", fill(text.audit.shown, { count: page.entries.length }));
+    load(() => firstPage(call, kind), (first) => {
+      setUsers(first.users);
+      setList(first.list);
+      notify("saved", fill(text.audit.shown, { count: first.list.entries.length }));
     });
   };
   const older = () =>
-    load(pathFor(list.kind, list.next), (page) => {
+    load(() => call(pathFor(list.kind, list.next)), (page) => {
       setList({ ...list, entries: [...list.entries, ...page.entries], next: page.next_before });
       notify("saved", fill(text.audit.olderShown, { count: page.entries.length }));
       if (page.entries.length > 0) focus.focusAfterRender(page.entries[0].id); // reading goes on where the list ended

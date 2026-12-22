@@ -6,6 +6,7 @@ timings. The tests use a synthetic sentinel as a message body and name and look 
 
 import json
 import logging
+from pathlib import Path
 
 import pytest
 from assistant.model import ModelCallFailed, ModelReply, ScriptedModel, calls, say
@@ -23,6 +24,9 @@ from tests.test_assistant_turn import (  # noqa: F401  (fixtures)
     rig_for,
 )
 
+CONTRACT = json.loads(
+    (Path(__file__).parents[2] / "frontend/e2e/fixtures/admin-contract.json").read_text()
+)
 SENTINEL_MESSAGE = "my zzqx-sentinel chest feels odd and I take zzqx-pills"
 
 
@@ -214,6 +218,67 @@ def test_the_admin_snapshot_is_admin_only_and_content_free(rig_for, clinic, db, 
     assert body["agents"]["stable"]["booking"] == "v1" and body["agents"]["disabled"] == []
     assert body["counts"]["assistant_turns"] == 1
     assert "zzqx" not in response.text
+
+
+def test_every_count_the_monitoring_page_shows_rises_when_its_event_happens(
+    rig_for, clinic, db, settings, clock
+):
+    from tests.staff_helpers import login as staff_login
+
+    def down(request):
+        raise ModelCallFailed("down", retryable=True, attempts=3)
+
+    slow = say("Sorry for the wait.")
+    slow.timeouts = 2
+    rig = rig_for(
+        [
+            say("Hello."),
+            down,
+            slow,
+            calls(("create_handoff", {"reason_code": "not_a_reason", "summary": "A question."})),
+            say("Sorry."),
+            calls(("create_handoff", {"reason_code": "complaint", "summary": "A complaint."})),
+            say("I have passed this to the branch team."),
+        ]
+    )
+    admin = make_staff(db, settings, role="admin")
+    desk = make_staff(db, settings, role="admin")
+    headers = bearer(staff_login(rig._client, clock, admin))
+    seen: set[str] = set()
+
+    def rises(act) -> dict[str, int]:
+        before = rig.get("/admin/monitoring", headers).json()["counts"]
+        act()
+        after = rig.get("/admin/monitoring", headers).json()["counts"]
+        changed = {k: n - before.get(k, 0) for k, n in after.items() if n != before.get(k, 0)}
+        seen.update(changed)
+        return changed
+
+    def shown(changed) -> dict[str, int]:
+        families = ("handoffs_by_reason_", "tool_errors_")
+        names = CONTRACT["monitoringCounts"]
+        return {k: n for k, n in changed.items() if k in names or k.startswith(families)}
+
+    patient = rig.patient()
+    turn = {"assistant_turns": 1}
+    assert shown(rises(lambda: request_otp(rig._client, phone(7)))) == {"otp_requests": 1}
+    assert shown(rises(lambda: rig.events("hi"))) == turn
+    assert shown(rises(lambda: rig.events("hi"))) == turn | {"assistant_turn_failures": 1}
+    assert shown(rises(lambda: rig.events("hi"))) == turn | {"assistant_delegation_timeouts": 2}
+    assert shown(rises(lambda: rig.events("I have crushing chest pain"))) == turn | {
+        "assistant_urgent_turns": 1,
+        "assistant_anonymous_urgent": 1,
+    }
+    [(tool_error, times)] = (
+        shown(rises(lambda: rig.events("a question", patient.headers))).items() - turn.items()
+    )
+    assert tool_error.startswith("tool_errors_create_handoff_") and times == 1
+    assert shown(rises(lambda: rig.events("I want to complain", patient.headers))) == turn | {
+        "assistant_handoffs": 1,
+        "handoffs_by_reason_complaint": 1,
+    }
+    assert shown(rises(lambda: fail_logins(rig._client, clock, desk, 5))) == {"staff_lockouts": 1}
+    assert set(CONTRACT["monitoringCounts"]) <= seen
 
 
 # ------------------------------------------------------------------ PRV-09: no content in logs

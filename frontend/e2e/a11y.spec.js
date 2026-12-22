@@ -364,7 +364,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
     });
 
-    test(`admin: reports, a refused period, and no branch${where}`, async ({ page }) => {
+    test(`admin: reports, a refused period, no branch, and a failure${where}`, async ({ page }) => {
       if (viewport) await page.setViewportSize(viewport);
       const api = await stubAdmin(page);
       await signInAdmin(page, "reports");
@@ -380,9 +380,17 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("button", { name: T.reports.show }).click();
       await expect(page.getByText(T.reports.noBranches)).toBeVisible();
       await scan(page);
+      await page.route(/\/admin\/reports/, (route) => route.abort());
+      await page.getByRole("button", { name: T.reports.show }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.reports.failed);
+      await scan(page);
+      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.reports, exact: true }).click();
+      await expect(page.getByText(T.common.loadFailed)).toBeVisible();
+      await scan(page);
     });
 
-    test(`admin: monitoring, and nothing counted yet${where}`, async ({ page }) => {
+    test(`admin: monitoring, nothing counted yet, and a failure${where}`, async ({ page }) => {
       if (viewport) await page.setViewportSize(viewport);
       const api = await stubAdmin(page);
       await signInAdmin(page, "monitoring");
@@ -392,6 +400,11 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("link", { name: T.nav.users, exact: true }).click();
       await page.getByRole("link", { name: T.nav.monitoring, exact: true }).click();
       await expect(page.getByText(T.monitoring.noAlerts)).toBeVisible();
+      await scan(page);
+      await page.route(/\/admin\/monitoring/, (route) => route.abort());
+      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.monitoring, exact: true }).click();
+      await expect(page.getByText(T.monitoring.failed)).toBeVisible();
       await scan(page);
     });
 
@@ -409,9 +422,13 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("button", { name: T.audit.show }).click();
       await expect(page.getByRole("alert")).toHaveText(T.audit.failedAgain);
       await scan(page);
+      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.audit, exact: true }).click();
+      await expect(page.getByText(T.audit.failed, { exact: true })).toBeVisible();
+      await scan(page);
     });
 
-    test(`admin: a doctor's shift change, and one refused${where}`, async ({ page }) => {
+    test(`admin: a doctor's shift change, none chosen, and one refused${where}`, async ({ page }) => {
       if (viewport) await page.setViewportSize(viewport);
       const api = await stubAdmin(page);
       await signInAdmin(page, "doctors");
@@ -419,6 +436,11 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("button", { name: fill(T.doctors.changeShift, { name: "Dr. Test Rao" }) }).click();
       const form = page.getByRole("form", { name: fill(T.doctors.shiftTitle, { name: "Dr. Test Rao" }) });
       await expect(form).toBeVisible();
+      await scan(page);
+      await form.getByLabel(T.doctors.fieldShift).selectOption("");
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.doctors.shiftFirst);
+      await expect(form.getByLabel(T.doctors.fieldShift)).toHaveAttribute("aria-invalid", "true");
       await scan(page);
       api.shiftConflicts = [{}];
       await form.getByLabel(T.doctors.fieldShift).selectOption("2");

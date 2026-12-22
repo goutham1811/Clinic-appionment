@@ -472,13 +472,6 @@ def test_monitoring_carries_the_contract_fields_and_counts(client, admin):
     alert = snapshot["recent_alerts"][-1]
     assert set(CONTRACT["recentAlertFields"]) <= set(alert)
     assert alert["code"] == "handoff_spike"
-    app_code = "".join(
-        path.read_text() for path in (Path(__file__).parents[1] / "app").rglob("*.py")
-    )
-    for name in CONTRACT["monitoringCounts"]:  # each count shown is one the backend raises
-        assert re.search(rf'\.inc\(\s*"{name}"', app_code), name
-    for family in ('"handoffs_by_reason_{', '"tool_errors_{'):
-        assert f".inc(f{family}" in app_code, family
 
 
 def test_a_created_service_and_doctor_carry_the_contract_fields_and_start_active(

@@ -338,6 +338,16 @@ test.describe("audit log (STF-20)", () => {
     expect(queries(api, "/admin/audit")).toEqual([{ action: "staff" }, { action: "time_off" }]);
   });
 
+  test("Show reads the accounts again, so an entry by an account added since names them", async ({ page }) => {
+    const api = await start(page, "audit");
+    await expect(entries(page)).toHaveCount(5);
+    api.users.push({ id: 5, role: "admin", branch_id: null, name: "Second Admin", email: "second.admin@example.test", last_login_at: null, locked: false });
+    api.audit.unshift({ id: 900, at: "2026-03-02T05:30:00+00:00", actor: "user:5", action: "admin.service.update", entity: "service", entity_id: "1", before: { active: true }, after: { active: false } });
+    await button(page, A.show).click();
+    await expect(entries(page)).toHaveCount(6);
+    await expect(entries(page).first()).toContainText(fill(A.who, { who: fill(A.whoUser, { name: "Second Admin", id: 5 }) }));
+  });
+
   test("older entries are added below with the filter that is shown, and focus goes to the first of them", async ({ page }) => {
     const api = await start(page, "branches");
     api.audit = manyLogins(60);
@@ -558,8 +568,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await tab(page, T.common.cancel);
     await page.keyboard.press("Enter");
     await expect(button(page, fill(D.changeShift, { name: RAO }))).toBeFocused();
-    await page.keyboard.press("Tab");
-    expect(await focusName(page)).not.toBe("");
+    await tab(page, fill(D.setPrice, { name: "Follow-up visit" }));
   });
 });
 
@@ -711,24 +720,44 @@ test("every word on the new screens is in the wording file or the API's data, an
   expect(await strangers(page, api)).toEqual(["Hard-coded"]);
 });
 
-test("the wording covers what the contract can send, and the stub's answers are the contract's shapes", async ({ page }) => {
-  for (const reason of CONTRACT.handoffReasons) expect(typeof R.reasons[reason], reason).toBe("string");
-  for (const code of CONTRACT.alertCodes) expect(typeof M.alerts[code], code).toBe("string");
-  for (const name of CONTRACT.monitoringCounts) expect(typeof M.counts[name], name).toBe("string");
-  const bodies = {};
-  page.on("response", async (r) => {
-    const path = new URL(r.url()).pathname;
-    if (/^\/admin\/(reports|monitoring|audit)$/.test(path)) bodies[path] = await r.json();
-  });
-  await start(page, "reports");
+// What each code and reason must read as, written here and not taken from the wording file.
+const ALERT_WORDS = {
+  otp_volume_spike: "Unusually many sign-in codes were requested",
+  otp_ip_cap_hits: "The sign-in code limit for one network was reached many times",
+  otp_phone_cap_hits: "The sign-in code limit for one phone was reached many times",
+  staff_lockout: "A staff account was locked",
+  urgent_classifier_outage: "The urgent-message check was not answering",
+  allowlist_violation: "An assistant agent tried to use a tool it may not use",
+  delegation_timeout_spike: "Assistant agents took too long many times",
+  handoff_spike: "Unusually many chats were handed to staff",
+  error_rate_high: "The assistant failed too often",
+  rollout_state_unreadable: "The assistant's release settings could not be read",
+};
+const REASON_WORDS = {
+  not_in_data: "The answer was not in the clinic's information",
+  patient_request: "The patient asked for a person",
+  complaint: "A complaint",
+  repeated_failure: "The assistant failed more than once",
+  urgent: "An urgent message",
+  distress: "The patient was distressed",
+  agent_error: "An assistant error",
+};
+
+test("every alert code and handoff reason the API can send reads as its own plain words", async ({ page }) => {
+  const api = await start(page, "branches");
+  api.monitoring.recent_alerts = CONTRACT.alertCodes.map((code) => ({ code, at: "2026-03-01T10:00:00+00:00" }));
+  api.monitoring.counts = Object.fromEntries(CONTRACT.handoffReasons.map((reason, i) => [`handoffs_by_reason_${reason}`, i + 21]));
+  api.reports.branches[0].handoffs.by_reason = Object.fromEntries(CONTRACT.handoffReasons.map((reason, i) => [reason, i + 41]));
   await goTo(page, "monitoring");
-  await goTo(page, "audit");
-  await expect(entries(page)).toHaveCount(5);
-  await expect.poll(() => Object.keys(bodies).length).toBe(3);
-  expect(Object.keys(bodies["/admin/reports"])).toEqual(CONTRACT.reportFields);
-  expect(Object.keys(bodies["/admin/reports"].branches[0])).toEqual([...CONTRACT.reportBranchKeys, ...CONTRACT.reportBlockFields]);
-  expect(Object.keys(bodies["/admin/monitoring"])).toEqual(CONTRACT.monitoringFields);
-  expect(Object.keys(bodies["/admin/audit"].entries[0])).toEqual(CONTRACT.auditFields);
+  const alerts = page.getByRole("list", { name: M.alertsLabel }).getByRole("listitem");
+  await expect(alerts).toHaveCount(CONTRACT.alertCodes.length);
+  for (const code of CONTRACT.alertCodes) {
+    const row = alerts.filter({ has: page.getByText(fill(M.code, { code }), { exact: true }) });
+    await expect(row.getByRole("heading"), code).toHaveText(ALERT_WORDS[code] ?? `no words expected for ${code}`);
+  }
+  for (const [i, reason] of CONTRACT.handoffReasons.entries()) await expect(page.getByText(`${REASON_WORDS[reason]}: ${i + 21}`, { exact: true }), reason).toBeVisible();
+  await goTo(page, "reports");
+  for (const [i, reason] of CONTRACT.handoffReasons.entries()) await expect(card(page, "Clinic North").getByText(`${REASON_WORDS[reason]}: ${i + 41}`, { exact: true }), reason).toBeVisible();
 });
 
 test.describe("mobile width", () => {
