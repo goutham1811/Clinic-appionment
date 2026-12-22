@@ -61,7 +61,7 @@ lockout emails and does not count as another admin who could unlock the last one
 
 ## Break-glass: the last admin is locked
 
-Use this only when every admin account is locked (or there is one admin and it is locked) and
+Use this only when every active admin account is locked (or there is one and it is locked) and
 waiting 15 minutes is not acceptable. If another admin can sign in, they unlock the account
 from the portal instead.
 
