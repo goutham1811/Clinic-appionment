@@ -339,6 +339,46 @@ def test_a_value_on_a_text_policy_is_refused_in_the_contract_form(client, admin)
     assert body["message"] == CONTRACT["policyMessages"]["textOnly"].format(key=key)
 
 
+# ---- retention periods (#175) ----
+
+
+def test_retention_payloads_carry_exactly_the_contract_fields(client, admin):
+    listed = ok(call(client, admin, "GET", "/admin/retention"))["retention"]
+    assert all(set(row) == set(CONTRACT["retentionFields"]) for row in listed)
+    path = "/admin/retention/chat_transcript"
+    for days, shortened in ((120, False), (30, True)):
+        changed = ok(call(client, admin, "PUT", path, {"keep_days": days}))
+        assert set(changed) == set(CONTRACT["retentionChangeFields"])
+        assert changed["shortened"] is shortened
+
+
+def test_an_unknown_data_class_is_not_found(client, admin):
+    refused = call(client, admin, "PUT", "/admin/retention/no_such_class", {"keep_days": 30})
+    detail(refused, "not_found")
+
+
+def test_a_period_for_memory_facts_is_kept_until_deleted(client, admin):
+    refused = call(client, admin, "PUT", "/admin/retention/memory_fact", {"keep_days": 30})
+    detail(refused, "kept_until_deleted")
+
+
+def test_a_period_for_a_class_with_no_purger_is_retention_not_enforced(client, db, admin):
+    with db.begin() as conn:
+        conn.execute(
+            text("INSERT INTO retention (data_class, keep_days) VALUES ('future_class', 9)")
+        )
+    refused = call(client, admin, "PUT", "/admin/retention/future_class", {"keep_days": 30})
+    detail(refused, "retention_not_enforced")
+
+
+@pytest.mark.parametrize(("keep_days", "bound"), [(0, "ge"), (3651, "le")])
+def test_a_period_out_of_range_names_the_contract_limits(client, admin, keep_days, bound):
+    body = {"keep_days": keep_days}
+    refused = call(client, admin, "PUT", "/admin/retention/chat_transcript", body)
+    entry = refused_field(refused, "keep_days")
+    assert limit_in(entry) == CONTRACT["limits"]["keep_days"][bound]
+
+
 # ---- adding a service or a doctor (#171; specialties listed by issue #180, merged in #183) ----
 
 

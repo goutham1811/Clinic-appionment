@@ -1,5 +1,6 @@
-"""Admin routes: branches, shifts, doctors, services, prices, policies and staff accounts
-(plan sections 6 and 9.8). Admin only; every change is audited by ``app.admin_config``.
+"""Admin routes: branches, shifts, doctors, services, prices, policies, retention periods
+and staff accounts (plan sections 6, 9.8 and 12). Admin only; every change is audited by
+``app.admin_config``.
 
 The admin role is a configuration role: nothing here returns patient data.
 """
@@ -244,6 +245,10 @@ class PolicyChange(Body):
         return self
 
 
+class RetentionChange(Body):
+    keep_days: Annotated[int, Field(strict=True, ge=1, le=config.MAX_KEEP_DAYS)]
+
+
 class UserCreate(Body):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     role: Literal["staff", "admin"]  # no doctor login; the privacy officer is set up apart
@@ -429,6 +434,22 @@ def put_policy(key: str, body: PolicyChange, admin: Admin, request: Request) -> 
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     with transaction(request) as conn:
         return config.put_policy(conn, admin.user_id, _now(request), key, changes)
+
+
+# ---- retention ----
+
+
+@router.get("/retention")
+def list_retention(_admin: Admin, request: Request) -> dict:
+    with read_only(request) as conn:
+        return {"retention": config.list_retention(conn)}
+
+
+@router.put("/retention/{data_class}")
+def set_retention(data_class: str, body: RetentionChange, admin: Admin, request: Request) -> dict:
+    """Deletes nothing: the next retention run follows the new period."""
+    with transaction(request) as conn:
+        return config.set_retention(conn, admin.user_id, _now(request), data_class, body.keep_days)
 
 
 # ---- accounts ----

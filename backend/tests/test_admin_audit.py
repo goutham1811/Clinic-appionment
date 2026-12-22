@@ -59,6 +59,7 @@ SERVED = {
     "admin.doctor.update",
     "admin.policy.create",
     "admin.policy.update",
+    "admin.retention.update",
     "admin.user.create",
     "doctor.shift_changed",
     "working_hours.changed",

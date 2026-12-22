@@ -15,6 +15,9 @@
   "overrideFields": ["doctor_id", "service_id", "price_override"],
   "unassignFields": ["doctor_id", "service_id", "assigned"],
   "policyFields": ["key", "title", "body", "value", "version", "updated_by"],
+  "_retention": "GET /admin/retention: how many days each data class is kept; keep_days is null for a class that is never deleted by age. The answer to a change also says whether the period was shortened, with a message when it was and null when it was not.",
+  "retentionFields": ["data_class", "keep_days"],
+  "retentionChangeFields": ["data_class", "keep_days", "shortened", "message"],
   "specialtyFields": ["id", "name"],
   "_users": "A user row names a staff account, never a patient. The answer to a create is the only one that carries the TOTP secret; an alert carries ids only.",
   "userFields": ["id", "role", "branch_id", "name", "email", "last_login_at", "locked"],
@@ -33,10 +36,10 @@
     "admin.branch.deactivate", "admin.shift.create", "admin.shift.update", "admin.service.create",
     "admin.service.update", "admin.doctor_service.set", "admin.doctor_service.unassign",
     "admin.doctor.create", "admin.doctor.update", "admin.policy.create", "admin.policy.update",
-    "admin.user.create", "doctor.shift_changed", "working_hours.changed", "time_off.created",
-    "time_off.removed", "rollout.canary", "rollout.promote", "rollout.rollback", "rollout.disable",
-    "rollout.enable", "staff.login", "staff.logout", "staff.account_locked", "staff.unlock",
-    "staff.break_glass_unlock"
+    "admin.retention.update", "admin.user.create", "doctor.shift_changed", "working_hours.changed",
+    "time_off.created", "time_off.removed", "rollout.canary", "rollout.promote", "rollout.rollback",
+    "rollout.disable", "rollout.enable", "staff.login", "staff.logout", "staff.account_locked",
+    "staff.unlock", "staff.break_glass_unlock"
   ],
   "_reports": "GET /admin/reports: one block of counts and rates for each branch and one overall. A rate is a number from 0 to 1, or null when there is nothing to divide by. end is the day after the last one counted, and the period is at most reportMaxDays.",
   "reportFields": ["start", "end", "branches", "overall"],
@@ -68,7 +71,7 @@
   "conflictFields": ["appointment_id", "doctor_id", "doctor_name", "service_id", "service_name", "start_at", "end_at", "label", "status", "created_via"],
   "_created": "A service or doctor the API creates starts active.",
   "createdActive": true,
-  "_limits": "The limits a create refusal names in its ctx, by field: min_length and max_length for text and the working days, gt, ge and le for minutes. The pages read them from the refusal; this file pins what the backend sends.",
+  "_limits": "The limits a create refusal names in its ctx, by field: min_length and max_length for text and the working days, gt, ge and le for minutes, ge and le for the days a data class is kept. The pages read them from the refusal; this file pins what the backend sends.",
   "limits": {
     "name": { "min_length": 1, "max_length": 200 },
     "appointment_type": { "min_length": 1, "max_length": 50 },
@@ -78,6 +81,7 @@
     "duration_min": { "gt": 0, "le": 1440 },
     "buffer_min": { "ge": 0, "le": 1440 },
     "weekdays": { "min_length": 1 },
+    "keep_days": { "ge": 1, "le": 3650 },
     "email": { "max_length": 254 },
     "password": { "min_length": 12, "max_length": 1024 }
   },
@@ -104,6 +108,8 @@
     "invalid_service": { "status": 422 },
     "service_inactive": { "status": 409 },
     "invalid_policy": { "status": 422 },
+    "kept_until_deleted": { "status": 409 },
+    "retention_not_enforced": { "status": 409 },
     "cannot_unlock_self": { "status": 403 },
     "invalid_credentials": { "status": 401 },
     "session_expired": { "status": 401 }

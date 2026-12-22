@@ -1,5 +1,5 @@
-"""Admin configuration: branches, shifts, doctors, services, prices, policies and accounts
-(plan sections 6, 9.8 and 12).
+"""Admin configuration: branches, shifts, doctors, services, prices, policies, retention periods
+and accounts (plan sections 6, 9.8 and 12).
 
 Every function takes the caller's open transaction, so a change and its audit entry commit
 together or not at all. Nothing here reads patient data: the admin role is a configuration
@@ -17,6 +17,8 @@ role. Business rules stay in this backend:
   would be stranded (D9), by the same rule the staff portal applies.
 - A doctor changes specialty only once they have no upcoming confirmed appointments for, and no
   longer offer, services of the old one, so they never silently offer a service outside it.
+- A retention period is changed only for a class the retention job deletes by age. The change
+  deletes nothing itself: the next run follows the new value (PRV-04).
 """
 
 import json
@@ -32,6 +34,7 @@ from app.audit import write_audit
 from app.auth.staff import CreatedStaffUser, create_staff_user
 from app.catalog import money
 from app.config import Settings
+from app.jobs import retention
 from app.staff_schedule import Conflicts, NotFound, move_to_shift, put_on_shift, shift_times
 
 MAX_POLICY_INT = 10_000
@@ -911,6 +914,73 @@ def put_policy(
         after=_audited_policy(updated),
     )
     return _public_policy(updated)
+
+
+# ---- retention ----
+
+MAX_KEEP_DAYS = 3650
+# Kept until the patient deletes them or closes the account (plan section 12), never by age. The
+# job has a purger for them, so having one is not enough to accept a period.
+KEPT_UNTIL_DELETED = frozenset({"memory_fact"})
+
+
+def list_retention(conn: Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(text("SELECT data_class, keep_days FROM retention ORDER BY id"))
+    return [dict(r) for r in rows.mappings()]
+
+
+def set_retention(
+    conn: Connection, actor: int, now: datetime, data_class: str, keep_days: int
+) -> dict[str, Any]:
+    """Change how long a data class is kept, and say so when that is shorter than before."""
+    row = conn.execute(
+        text("SELECT keep_days FROM retention WHERE data_class = :c FOR UPDATE"),
+        {"c": data_class},
+    ).one_or_none()
+    if row is None:
+        raise _not_found("data class", data_class)
+    if data_class in KEPT_UNTIL_DELETED:
+        raise AdminError(
+            409,
+            "kept_until_deleted",
+            f"{data_class} is kept until the patient deletes it, so it takes no period.",
+        )
+    if data_class not in retention.PURGERS:
+        raise AdminError(
+            409,
+            "retention_not_enforced",
+            f"The retention job does not delete {data_class}, so it takes no period.",
+        )
+    before = row.keep_days
+    if keep_days != before:
+        conn.execute(
+            text("UPDATE retention SET keep_days = :k WHERE data_class = :c"),
+            {"k": keep_days, "c": data_class},
+        )
+        _audit(
+            conn,
+            actor,
+            now,
+            "retention.update",
+            "retention",
+            data_class,
+            before={"keep_days": before},
+            after={"keep_days": keep_days},
+        )
+    shortened = before is None or keep_days < before  # NULL is "no limit"
+    message = None
+    if shortened:
+        old = "no limit" if before is None else str(before)
+        message = (
+            f"The period was shortened from {old} to {keep_days} days. Nothing was deleted now; "
+            "the next retention run deletes what is past the new period."
+        )
+    return {
+        "data_class": data_class,
+        "keep_days": keep_days,
+        "shortened": shortened,
+        "message": message,
+    }
 
 
 # ---- accounts ----
