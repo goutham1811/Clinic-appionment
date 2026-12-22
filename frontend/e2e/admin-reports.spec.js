@@ -673,6 +673,23 @@ test.describe("session end and late answers", () => {
     await expect(status(page)).toHaveText("");
     await expect(heading(page, M.title)).toBeFocused();
   });
+
+  test("a notice already shown, saved or error, is gone on the next page and does not come back", async ({ page }) => {
+    await start(page, "reports");
+    await expect(card(page, "Clinic North")).toBeVisible();
+    await button(page, R.show).click();
+    await expect(status(page)).toHaveText(R.shown);
+    await goTo(page, "monitoring");
+    await expect(status(page)).toHaveText("");
+    await goTo(page, "reports");
+    await expect(card(page, "Clinic North")).toBeVisible();
+    await expect(status(page)).toHaveText("");
+    await reportForm(page).getByLabel(R.fieldFrom).fill("");
+    await button(page, R.show).click();
+    await expect(alert(page)).toHaveText(R.datesFirst);
+    await goTo(page, "audit");
+    await expect(alert(page)).toHaveText("");
+  });
 });
 
 test("no patient field an API might add is shown on the new screens, only admin routes are asked, and nothing secret is logged (STF-08, STF-16)", async ({ page }) => {
@@ -702,6 +719,7 @@ test("no patient field an API might add is shown on the new screens, only admin 
   await form.getByLabel(D.fieldShift).selectOption(OVERNIGHT);
   await button(form, T.common.save).click();
   await expect(alert(page)).toHaveText(fill(T.errors.appointment_conflicts, { count: 1 }));
+  await expect(alert(page)).not.toContainText("1 upcoming appointments"); // the words fit a count of one too
   await clean();
   const allowed = /^\/(staff\/auth\/login|admin\/(reports|monitoring|audit|users|branches|shifts|services|specialties|doctors(\/\d+)?))$/;
   expect(requested.length).toBeGreaterThan(7);

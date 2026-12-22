@@ -62,9 +62,11 @@ export default function Admin() {
   }, []);
 
   // On arrival and on a route change, focus the page heading so a keyboard or screen-reader user
-  // starts at the top of the new content.
+  // starts at the top of the new content. A notice is about the page it was raised on, so it goes.
   useEffect(() => {
     shown.current = page.id;
+    setSaved("");
+    setError("");
     if (session) heading.current?.focus();
   }, [page.id, session]);
 
