@@ -78,6 +78,7 @@ class RealBackend:
         self._sms, self._metrics = sms, metrics
         self._offered: OrderedDict[tuple[str, str], tuple[OpenSlot, int, int]] = OrderedDict()
         self._turn_branch: dict[str, str] = {}
+        self._turn_urgent_counted: set[str] = set()
 
     def set_turn_branch(self, session: Any, branch_id: int) -> None:
         """The branch the patient picked in the chat; a handoff the model opens defaults to it."""
@@ -85,6 +86,7 @@ class RealBackend:
 
     def end_turn(self, session: Any) -> None:
         self._turn_branch.pop(str(session.session_id), None)
+        self._turn_urgent_counted.discard(str(session.session_id))
 
     def now(self) -> datetime:
         return self._clock.now()
@@ -414,7 +416,9 @@ class RealBackend:
             branches = handoffs.anonymous_branches(self._engine, bid)
             phones = ", ".join(b["phone"] for b in branches)
             if urgent:  # the urgent card never offers OTP (D53)
-                self.count_anonymous_urgent(branch_id, "model")
+                if str(session.session_id) not in self._turn_urgent_counted:
+                    self._turn_urgent_counted.add(str(session.session_id))
+                    self.count_anonymous_urgent(branch_id, "model")
                 return {"status": "anonymous", "branch_phone": phones}
             return {"status": "anonymous", "branch_phone": phones, "offer": "verify_by_otp"}
         if reason_code not in handoffs.REASON_CODES:

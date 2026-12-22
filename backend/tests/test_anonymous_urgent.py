@@ -21,7 +21,8 @@ from app.jobs.retention import run_retention
 from tests.conftest import BACKEND_DIR
 from tests.factories import make_branch
 from tests.staff_helpers import bearer, login, make_staff
-from tests.test_assistant_turn import clinic, rig_for  # noqa: F401  (fixtures)
+from tests.test_assistant_turn import clinic, rig_for, text_of  # noqa: F401  (fixtures)
+from tests.test_messy_turn import anon_say
 
 KEYWORD_MESSAGE = "I have crushing chest pain, call Zaphod on +910000009999"
 PRIVATE = ("crushing", "Zaphod", "0000009999", "203.0.113.7")
@@ -102,6 +103,36 @@ def test_saf05_each_stage_is_stored_for_the_branch_and_day(rig_for, clinic, db):
     ]
     metrics = rig.app.state.monitor.snapshot()["counts"]
     assert metrics["assistant_anonymous_urgent"] == 4  # the in-memory metric is kept
+
+
+URGENT = ("create_handoff", {"reason_code": "urgent", "summary": "Urgent."})
+ASK_FAQ = ("delegate", {"agent": "faq", "intent": "question", "entities": {}})
+FAQ_DONE = calls(("submit_result", {"status": "done", "facts": ["Urgent."]}))
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param(
+            [calls(ASK_FAQ), calls(URGENT), calls(URGENT), FAQ_DONE], id="faq-raises-it-twice"
+        ),
+        pytest.param(
+            [calls(ASK_FAQ, URGENT), calls(URGENT), FAQ_DONE], id="faq-and-orchestrator-raise-it"
+        ),
+    ],
+)
+def test_a_message_the_models_flag_twice_is_counted_once(rig_for, clinic, db, script):  # noqa: F811
+    rig = rig_for(script * 2)
+    message = "something is not right with me"
+    events, token = anon_say(rig, message)
+    assert "112" in text_of(events)
+    assert rows(db) == [(TODAY, clinic.branch, "model", 1)]
+
+    events, _ = anon_say(rig, message, token)
+    assert "112" in text_of(events)
+    assert rows(db) == [(TODAY, clinic.branch, "model", 2)]  # a new message in the same session
+    assert rig.app.state.monitor.snapshot()["counts"]["assistant_anonymous_urgent"] == 2
+    assert rig.model.remaining == 0
 
 
 def test_the_counts_survive_a_restart(rig_for, clinic, db, client, admin):  # noqa: F811
