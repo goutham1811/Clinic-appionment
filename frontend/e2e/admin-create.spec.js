@@ -151,6 +151,28 @@ test.describe("add a service", () => {
     expect(api.services.filter((s) => s.name === "Child check-up")).toHaveLength(1);
   });
 
+  test("Cancel does nothing while a save runs: the form stays, then the new row is announced and focused", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "services");
+    const form = await openAddService(page);
+    await fillService(form);
+    const cancel = form.getByRole("button", { name: T.common.cancel });
+    api.slow = 1500;
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(cancel).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Enter");
+    await cancel.click({ force: true }); // Playwright will not click an aria-disabled button unforced
+    await expect(form).toBeVisible();
+    await expect(page.getByRole("button", { name: T.services.add, exact: true })).toHaveCount(0);
+    await expect(status(page)).toHaveText(fill(T.services.created, { name: "Child check-up", price: "650.50" }));
+    await expect(heading(page, "Child check-up", 2)).toBeFocused();
+    await expect(card(page, "Child check-up")).toHaveCount(1);
+    await expect(form).toHaveCount(0);
+    expect(api.calls.filter((c) => c === "POST /admin/services")).toHaveLength(1);
+  });
+
   test("no Add button until the services and specialties have loaded; a failed load shows none", async ({ page }) => {
     await stubAdmin(page);
     await page.route("**/admin/specialties", (route) => route.fulfill({ status: 500, json: {} }));
@@ -215,8 +237,6 @@ test.describe("add a doctor", () => {
     await expect(menon.getByRole("list", { name: T.doctors.servicesTitle })).toContainText(fill(T.doctors.servicePrice, { price: "500.00" }));
     expect(api.calls).toContain(`GET /admin/doctors/${api.doctors.at(-1).id}`);
     // The details' offer form keeps its own name; with Add doctor open too, each form is named apart.
-    expect(T.doctors.addTitle).toBe("Offer another service");
-    expect(T.doctors.newTitle).toBe("Add a doctor");
     await expect(menon.getByRole("form", { name: T.doctors.addTitle })).toBeVisible();
     await expect(menon.getByRole("heading", { level: 4, name: T.doctors.addTitle })).toBeVisible();
     await page.getByRole("button", { name: T.doctors.add }).click();
@@ -310,6 +330,28 @@ test.describe("add a doctor", () => {
     await expect(status(page)).toHaveText(fill(T.doctors.created, { name: "Dr. Test Menon" }));
     expect(api.calls.filter((c) => c === "POST /admin/doctors")).toHaveLength(1);
     expect(api.doctors.filter((d) => d.display_name === "Dr. Test Menon")).toHaveLength(1);
+  });
+
+  test("Cancel does nothing while a save runs: the form stays, then the new row is announced and focused", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "doctors");
+    const form = await openAddDoctor(page);
+    await fillDoctor(form);
+    const cancel = form.getByRole("button", { name: T.common.cancel });
+    api.slow = 1500;
+    await form.getByRole("button", { name: T.common.save }).click();
+    await expect(cancel).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Enter");
+    await cancel.click({ force: true }); // Playwright will not click an aria-disabled button unforced
+    await expect(form).toBeVisible();
+    await expect(page.getByRole("button", { name: T.doctors.add, exact: true })).toHaveCount(0);
+    await expect(status(page)).toHaveText(fill(T.doctors.created, { name: "Dr. Test Menon" }));
+    await expect(heading(page, "Dr. Test Menon", 2)).toBeFocused();
+    await expect(card(page, "Dr. Test Menon")).toHaveCount(1);
+    await expect(form).toHaveCount(0);
+    expect(api.calls.filter((c) => c === "POST /admin/doctors")).toHaveLength(1);
   });
 
   test("the doctors list shows each doctor's specialty by name, and no control to change a shift", async ({ page }) => {

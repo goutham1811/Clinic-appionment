@@ -86,7 +86,7 @@ function AddDoctorForm({ branches, specialties, shifts, services, onSave, onCanc
         <button ref={own.register("save")} type="submit" aria-disabled={pending} className={primary}>
           {text.common.save}
         </button>
-        <button type="button" onClick={onCancel} className={secondary}>
+        <button type="button" onClick={() => pending || onCancel()} aria-disabled={pending} className={secondary}>
           {text.common.cancel}
         </button>
       </div>
