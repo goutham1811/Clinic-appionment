@@ -15,6 +15,8 @@ role. Business rules stay in this backend:
 - A shift that doctors work cannot be edited here: their working hours come from it. Moving a
   doctor to another shift regenerates their hours and is refused while confirmed appointments
   would be stranded (D9), by the same rule the staff portal applies.
+- A doctor changes specialty only once they have no upcoming confirmed appointments for, and no
+  longer offer, services of the old one, so they never silently offer a service outside it.
 """
 
 import json
@@ -666,6 +668,58 @@ def create_doctor(conn: Connection, actor: int, now: datetime, data: dict[str, A
     return doctor
 
 
+def _check_leaves_specialty(
+    conn: Connection, now: datetime, doctor_id: int, specialty_id: int
+) -> None:
+    """Refuse while the doctor is still booked for, or still offers, services of a specialty.
+
+    Appointments come first: a service cannot be unassigned until they are cleared. The caller
+    holds the doctor's row lock, which booking and assigning a service also take.
+    """
+    ids = {"d": doctor_id, "sp": specialty_id}
+    count = conn.execute(
+        text(
+            "SELECT count(*) FROM appointments a JOIN services s ON s.id = a.service_id "
+            "WHERE a.doctor_id = :d AND s.specialty_id = :sp "
+            "AND a.status = 'confirmed' AND a.end_at > :now"
+        ),
+        {**ids, "now": now},
+    ).scalar_one()
+    if count:
+        raise AdminError(
+            409,
+            "has_upcoming_appointments",
+            "Move or cancel this doctor's upcoming appointments for their current specialty first.",
+            {"upcoming_appointments": count},
+        )
+    services = conn.execute(
+        text(
+            "SELECT s.id, s.name, ds.price_override FROM doctor_services ds "
+            "JOIN services s ON s.id = ds.service_id "
+            "WHERE ds.doctor_id = :d AND s.specialty_id = :sp ORDER BY s.name, s.id"
+        ),
+        ids,
+    ).all()
+    if services:
+        raise AdminError(
+            409,
+            "specialty_services_assigned",
+            "Unassign this doctor's services of their current specialty first.",
+            {
+                "services": [
+                    {
+                        "service_id": row.id,
+                        "name": row.name,
+                        "price_override": None
+                        if row.price_override is None
+                        else money(row.price_override),
+                    }
+                    for row in services
+                ]
+            },
+        )
+
+
 def update_doctor(
     conn: Connection, actor: int, now: datetime, doctor_id: int, changes: dict[str, Any]
 ) -> dict:
@@ -673,7 +727,7 @@ def update_doctor(
     changed = {
         k: v
         for k, v in changes.items()
-        if k in ("display_name", "bio", "active", "shift_id") and v != current[k]
+        if k in ("display_name", "bio", "active", "shift_id", "specialty_id") and v != current[k]
     }
     if not changed:
         return current
@@ -686,6 +740,13 @@ def update_doctor(
                 "Move or cancel this doctor's upcoming appointments first.",
                 {"upcoming_appointments": count},
             )
+    if "specialty_id" in changed:
+        known = conn.execute(
+            text("SELECT 1 FROM specialties WHERE id = :id"), {"id": changed["specialty_id"]}
+        ).first()
+        if known is None:
+            raise _not_found("specialty", changed["specialty_id"])
+        _check_leaves_specialty(conn, now, doctor_id, current["specialty_id"])
     if "shift_id" in changed:
         try:  # the staff portal's D9 rule (STF-04): refuse while appointments would be stranded
             move_to_shift(conn, current["branch_id"], doctor_id, changed["shift_id"], now)

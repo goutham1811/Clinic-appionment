@@ -50,6 +50,7 @@
     "not_found": "That item no longer exists. Reload the page.",
     "has_upcoming_appointments": "This branch has {count} upcoming confirmed appointments. Move or cancel them first.",
     "shift_in_use": "Doctors work this shift, so it cannot be edited. Create a new shift, or change the doctors' hours.",
+    "specialty_services_assigned": "This doctor still offers services of their current specialty. Unassign them first.",
     "invalid_shift": "A shift cannot start and end at the same time.",
     "branch_not_ready": "This branch cannot go live yet. Add {missing} first.",
     "invalid_service": "The length and the free time after it together cannot be more than one day.",
