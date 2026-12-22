@@ -16,7 +16,7 @@ own midnight. Definitions:
   count of anonymous FAQ answers, not sessions: one visitor asking three questions counts three,
   whether or not they keep the same anonymous session token between messages.
 - anonymous urgent = urgent messages sent without signing in, by what flagged them (the keyword
-  pre-screen, the classifier or the orchestrator model). Messages, not people. An event with no
+  pre-screen, the classifier or an agent model). Messages, not people. An event with no
   known branch is in ``anonymous_urgent_no_branch`` and in the overall count, dated in the clinic's
   timezone; both leave it out when one branch is asked for. There is no rate: nothing stores how
   many anonymous messages each branch received in a day.

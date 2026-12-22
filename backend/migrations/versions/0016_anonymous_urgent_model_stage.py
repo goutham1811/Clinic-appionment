@@ -3,7 +3,7 @@
 Revision ID: 0016
 Revises: 0015
 
-The pre-screen flags an anonymous urgent message by keyword or by classifier, and the orchestrator
+The pre-screen flags an anonymous urgent message by keyword or by classifier, and an agent
 model can still flag one that both let through. That third case had no stage to be stored under.
 The table stays counts only. The old CHECK has no place for ``model``, so the downgrade adds those
 counts to ``classifier`` for the same day and branch: the totals stay right, the split does not.

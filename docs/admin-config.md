@@ -89,7 +89,7 @@ Counting starts with the release that added this; earlier events are not in the 
 `GET /admin/reports` serves the counts in two places:
 
 - `anonymous_urgent` on each branch and on `overall`: `total`, and `by_stage` with `keyword` and
-  `classifier` (the pre-screen) and `model` (the orchestrator, when the pre-screen let it through).
+  `classifier` (the pre-screen) and `model` (an agent, when the pre-screen let it through).
   Every stage is present, zero when nothing was counted. For a single day, ask for a one-day range.
 - `anonymous_urgent_no_branch`: the same shape, for events whose branch was missing or unknown. They
   are dated in India time and are part of `overall`. When `branch_id` is given this is `null` and

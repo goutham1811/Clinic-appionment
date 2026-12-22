@@ -2,7 +2,7 @@
 
 An urgent message from someone who has not signed in opens no ticket, so this count is its only
 lasting trace. One row per day, branch and stage (what flagged it: the keyword pre-screen, the
-urgency classifier, or the orchestrator model). Counts only: no message text, address, phone or
+urgency classifier, or an agent model). Counts only: no message text, address, phone or
 session is taken here, so none can be stored.
 """
 
