@@ -9,8 +9,8 @@ import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "
 // patient data on any screen), NFR-17 (keyboard walks here; the axe scan is in a11y.spec.js). STF-20
 // (audit before and after) is the backend's test_stf20_* in backend/tests/test_admin_config.py.
 // Adding a service or a doctor is in admin-create.spec.js. Not built: a screen to change a doctor's
-// shift (API only, #181); for want of a route, changing a doctor's specialty (#185) and removing a
-// typed policy's text once set (the API refuses an empty or null text).
+// shift (issue #181; its route was merged in #184); for want of a route, changing a doctor's specialty
+// (issue #185) and removing a typed policy's text once set (the API refuses an empty or null text).
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
 const status = (page) => page.getByRole("status");
@@ -901,10 +901,10 @@ test.describe("the stub's answers are the contract's shapes", () => {
   const sorted = (list) => [...list].sort();
   test("every service, doctor, details, override, unassign and policy answer has exactly the contract's fields", async ({ page }) => {
     await stubAdmin(page);
-    const answers = [];
-    page.on("response", async (r) => {
+    const reads = []; // every body is read before the checks below, however late it arrives
+    page.on("response", (r) => {
       const path = new URL(r.url()).pathname;
-      if (/^\/admin\/(services|doctors|policies)/.test(path) && r.ok()) answers.push({ method: r.request().method(), path, json: await r.json() });
+      if (/^\/admin\/(services|doctors|policies)/.test(path) && r.ok()) reads.push(r.json().then((json) => ({ method: r.request().method(), path, json })));
     });
     await signIn(page, "services");
     await card(page, "Follow-up visit").getByRole("button", { name: fill(T.services.editButton, { name: "Follow-up visit" }) }).click();
@@ -926,6 +926,7 @@ test.describe("the stub's answers are the contract's shapes", () => {
     await page.getByRole("button", { name: T.common.save }).click();
     await expect(status(page)).toContainText("2");
 
+    const answers = await Promise.all(reads);
     const find = (method, re) => answers.filter((a) => a.method === method && re.test(a.path)).map((a) => a.json);
     const shape = (rows, name) => {
       expect(rows.length).toBeGreaterThan(0);

@@ -47,7 +47,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
       { id: 2, name: "Overnight", start_time: "22:00", end_time: "06:00", crosses_midnight: true },
     ],
     // Services, doctors and policies (#171, PR B), and the specialties a new service or doctor is
-    // given (GET /admin/specialties, #180).
+    // given (GET /admin/specialties, issue #180, merged in #183).
     specialties: [
       { id: 1, name: "General medicine" },
       { id: 2, name: "Night care" },
@@ -197,10 +197,13 @@ function details(state, doctor) {
   return { ...doctor, working_hours: state.hours[doctor.id] ?? [], services };
 }
 
-// A 422 entry with the limit the contract gives for the field, under the ctx key its type uses.
+// A 422 entry with the limit the contract gives for the field, under the ctx key its type uses. A
+// limit the contract does not give is a mistake in the stub, not a default.
 const limitError = (field, type) => {
   const key = CONTRACT.validationTypes[type];
-  return { status: 422, json: { detail: [{ type, loc: ["body", field], msg: "Input is out of range", input: "x", ctx: { [key]: CONTRACT.limits[field]?.[key] ?? 1 } }] } };
+  const limit = CONTRACT.limits[field]?.[key];
+  if (limit === undefined) throw new Error(`the contract gives no ${key} for ${field}`);
+  return { status: 422, json: { detail: [{ type, loc: ["body", field], msg: "Input is out of range", input: "x", ctx: { [key]: limit } }] } };
 };
 // A text field as the backend's create models read it: stripped, required or optional, at most its limit.
 function textRefusal(body, field, required) {
@@ -283,7 +286,7 @@ function createDoctor(state, body) {
   };
   state.doctors.push(doctor);
   state.links[doctor.id] = serviceIds.map((service_id) => ({ service_id, price_override: null }));
-  state.hours[doctor.id] = [...weekdays].sort().map((weekday) => ({ weekday, start_time: shift.start_time, end_time: shift.end_time }));
+  state.hours[doctor.id] = [...weekdays].sort((a, b) => a - b).map((weekday) => ({ weekday, start_time: shift.start_time, end_time: shift.end_time }));
   return { status: 201, json: doctor };
 }
 

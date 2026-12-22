@@ -2,11 +2,12 @@ import { expect, test } from "@playwright/test";
 import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
 
 // Issue #171, after PR B: Add service (Services and prices) and Add doctor (Doctors), now that
-// GET /admin/specialties lists the specialties (#180). The backend is stubbed with synthetic data built
+// GET /admin/specialties lists the specialties (issue #180, merged in #183). The backend is stubbed with synthetic data built
 // from the contract (fixtures/admin-contract.json, checked against the real backend by
 // backend/tests/test_admin_contract.py). NFR-17: real key presses; the axe scan of every new state is
-// in a11y.spec.js. STF-08 and STF-16: no patient data on any screen. Not built here: changing a
-// doctor's shift (#181).
+// in a11y.spec.js. STF-08 and STF-16: no patient data on any screen. Not built here: a screen to change
+// a doctor's shift (issue #181; its route was merged in #184), changing a doctor's specialty (issue
+// #185), the audit view (issue #174) and retention (issue #175).
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
 const status = (page) => page.getByRole("status");
@@ -693,6 +694,30 @@ test.describe("notices and session end", () => {
     await expect(card(page, "Child check-up")).toHaveCount(1);
     await expect(heading(page, T.services.title)).toBeFocused(); // a late answer does not pull focus
   });
+
+  for (const [route, open, fillIn, path, next] of [
+    ["services", openAddService, fillService, "/admin/services", "doctors"],
+    ["doctors", openAddDoctor, fillDoctor, "/admin/doctors", "services"],
+  ]) {
+    test(`an add on ${route} answered after the admin went to ${next} announces nothing on ${next}`, async ({ page }) => {
+      const api = await stubAdmin(page);
+      await signIn(page, route);
+      const form = await open(page);
+      await fillIn(form);
+      api.slow = 600;
+      const answered = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === path);
+      await form.getByRole("button", { name: T.common.save }).click();
+      await page.getByRole("link", { name: T.nav[next] }).click();
+      await expect(heading(page, T[next].title)).toBeFocused();
+      api.slow = 0;
+      await answered;
+      // Let the page take the answer in: the next frame and a turn of its event loop.
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
+      await expect(status(page)).toHaveText("");
+      await expect(alert(page)).toHaveText("");
+      await expect(heading(page, T[next].title)).toBeFocused();
+    });
+  }
 });
 
 test.describe("mobile width", () => {

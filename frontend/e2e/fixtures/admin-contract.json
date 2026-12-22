@@ -16,15 +16,16 @@
   "specialtyFields": ["id", "name"],
   "_created": "A service or doctor the API creates starts active.",
   "createdActive": true,
-  "_limits": "The limits a create refusal names in its ctx, by field: max_length for text, gt, ge and le for minutes. The pages read them from the refusal; this file pins what the backend sends.",
+  "_limits": "The limits a create refusal names in its ctx, by field: min_length and max_length for text and the working days, gt, ge and le for minutes. The pages read them from the refusal; this file pins what the backend sends.",
   "limits": {
-    "name": { "max_length": 200 },
-    "appointment_type": { "max_length": 50 },
+    "name": { "min_length": 1, "max_length": 200 },
+    "appointment_type": { "min_length": 1, "max_length": 50 },
     "prep_instructions": { "max_length": 2000 },
-    "display_name": { "max_length": 200 },
+    "display_name": { "min_length": 1, "max_length": 200 },
     "bio": { "max_length": 2000 },
     "duration_min": { "gt": 0, "le": 1440 },
-    "buffer_min": { "ge": 0, "le": 1440 }
+    "buffer_min": { "ge": 0, "le": 1440 },
+    "weekdays": { "min_length": 1 }
   },
   "_validationTypes": "The type of a 422 detail entry the pages tell apart, with the ctx key that carries its limit.",
   "validationTypes": {

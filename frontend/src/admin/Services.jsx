@@ -115,12 +115,17 @@ export default function Services() {
   const focus = useFocusTargets();
 
   useEffect(() => {
+    let gone = false; // the page was left before the lists came back: nothing is set
     Promise.all([call("/admin/services"), call("/admin/specialties")])
       .then(([data, s]) => {
+        if (gone) return;
         setSpecialties(s.specialties);
         setServices(data.services);
       })
-      .catch(() => setLoadFailed(true));
+      .catch(() => gone || setLoadFailed(true));
+    return () => {
+      gone = true;
+    };
   }, [call]);
   const specialtyNames = new Map((specialties ?? []).map((s) => [s.id, s.name]));
 

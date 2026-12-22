@@ -137,7 +137,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
   });
 
   // The admin portal (#171): sign-in, Branches and Shifts (PR A), Services, Doctors and Policies (PR B),
-  // Add service and Add doctor (after #180), each also with its forms, confirm steps and a refusal on
+  // Add service and Add doctor (issue #180, merged in #183), each also with its forms, confirm steps and a refusal on
   // screen, and at phone width. Pages added later add their routes here.
   test("admin: sign in", async ({ page }) => {
     await stubAdmin(page);

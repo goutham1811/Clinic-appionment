@@ -303,13 +303,18 @@ export default function Doctors() {
   const focus = useFocusTargets();
 
   useEffect(() => {
+    let gone = false; // the page was left before the lists came back: nothing is set
     Promise.all([call("/admin/doctors"), call("/admin/branches"), call("/admin/shifts"), call("/admin/services"), call("/admin/specialties")])
       .then(([d, b, s, svc, sp]) => {
+        if (gone) return;
         setNames({ branches: new Map(b.branches.map((x) => [x.id, x])), shifts: new Map(s.shifts.map((x) => [x.id, x])), specialties: new Map(sp.specialties.map((x) => [x.id, x])) });
         setServices(svc.services);
         setDoctors(d.doctors);
       })
-      .catch(() => setLoadFailed(true));
+      .catch(() => gone || setLoadFailed(true));
+    return () => {
+      gone = true;
+    };
   }, [call]);
 
   const put = (doctor) => setDoctors((list) => list.map((d) => (d.id === doctor.id ? doctor : d)));

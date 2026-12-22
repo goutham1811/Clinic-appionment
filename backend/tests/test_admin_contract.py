@@ -308,7 +308,7 @@ def test_a_value_on_a_text_policy_is_refused_in_the_contract_form(client, admin)
     assert body["message"] == CONTRACT["policyMessages"]["textOnly"].format(key=key)
 
 
-# ---- adding a service or a doctor (#171, after #180 listed specialties) ----
+# ---- adding a service or a doctor (#171; specialties listed by issue #180, merged in #183) ----
 
 
 def refused_field(response, field):
@@ -404,7 +404,7 @@ def test_an_empty_service_name_is_string_too_short(client, admin, base):
     }
     entry = refused_field(call(client, admin, "POST", "/admin/services", body), "name")
     assert entry["type"] == "string_too_short"
-    assert limit_in(entry) == 1
+    assert limit_in(entry) == CONTRACT["limits"]["name"]["min_length"]
 
 
 def test_a_created_service_too_long_for_a_day_is_invalid_service(client, admin, base):
@@ -465,6 +465,33 @@ def test_a_too_long_doctor_field_names_the_contract_limit(client, admin, base, f
     assert limit_in(entry) == CONTRACT["limits"][field]["max_length"]
 
 
+def test_an_empty_appointment_type_names_the_contract_min_length(client, admin, base):
+    body = {
+        "name": "Sample",
+        "specialty_id": base.specialty,
+        "appointment_type": "   ",
+        "duration_min": 30,
+        "price": "500",
+    }
+    entry = refused_field(call(client, admin, "POST", "/admin/services", body), "appointment_type")
+    assert entry["type"] == "string_too_short"
+    assert limit_in(entry) == CONTRACT["limits"]["appointment_type"]["min_length"]
+
+
+def test_an_empty_doctor_name_names_the_contract_min_length(client, admin, base):
+    branch = create_branch(client, admin)
+    shift = create_shift(client, admin)
+    body = {
+        "branch_id": branch["id"],
+        "specialty_id": base.specialty,
+        "shift_id": shift["id"],
+        "display_name": "   ",
+    }
+    entry = refused_field(call(client, admin, "POST", "/admin/doctors", body), "display_name")
+    assert entry["type"] == "string_too_short"
+    assert limit_in(entry) == CONTRACT["limits"]["display_name"]["min_length"]
+
+
 def test_a_doctor_with_no_working_day_is_too_short_at_weekdays(client, admin, base):
     branch = create_branch(client, admin)
     shift = create_shift(client, admin)
@@ -477,7 +504,7 @@ def test_a_doctor_with_no_working_day_is_too_short_at_weekdays(client, admin, ba
     }
     entry = refused_field(call(client, admin, "POST", "/admin/doctors", body), "weekdays")
     assert entry["type"] == "too_short"
-    assert limit_in(entry) == 1
+    assert limit_in(entry) == CONTRACT["limits"]["weekdays"]["min_length"]
 
 
 def test_a_new_doctor_offering_a_service_off_sale_is_service_inactive(client, admin, base):
