@@ -751,7 +751,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await stubAdmin(page);
     await signIn(page);
     await page.getByRole("link", { name: T.nav.shifts }).focus();
-    for (const id of ["services", "doctors", "policies"]) {
+    for (const id of ["services", "doctors", "policies", "users", "alerts"]) {
       await tab(page, T.nav[id]);
       await page.keyboard.press("Enter");
       await expect(heading(page, T[id].title)).toBeFocused();

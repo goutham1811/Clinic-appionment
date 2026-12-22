@@ -620,7 +620,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await tab(page, T.nav.shifts);
     await page.keyboard.press("Enter");
     await expect(heading(page, T.shifts.title)).toBeFocused();
-    await page.getByRole("link", { name: T.nav.policies }).focus(); // the last page in the navigation
+    await page.getByRole("link", { name: T.nav.alerts }).focus(); // the last page in the navigation
     await tab(page, T.site.signOut);
     await page.keyboard.press("Enter");
     await expect(heading(page, T.login.title)).toBeFocused();

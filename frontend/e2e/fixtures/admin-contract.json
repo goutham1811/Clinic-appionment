@@ -14,6 +14,14 @@
   "unassignFields": ["doctor_id", "service_id", "assigned"],
   "policyFields": ["key", "title", "body", "value", "version", "updated_by"],
   "specialtyFields": ["id", "name"],
+  "_users": "A user row names a staff account, never a patient. The answer to a create is the only one that carries the TOTP secret; an alert carries ids only.",
+  "userFields": ["id", "role", "branch_id", "name", "email", "last_login_at", "locked"],
+  "userRoles": ["staff", "admin", "privacy_officer", "agent_operator"],
+  "createUserRoles": ["staff", "admin"],
+  "createdUserFields": ["user_id", "role", "branch_id", "totp_secret", "provisioning_uri"],
+  "alertFields": ["id", "kind", "user_id", "created_at"],
+  "alertKinds": ["account_locked"],
+  "unlockAnswer": { "status": "unlocked" },
   "_created": "A service or doctor the API creates starts active.",
   "createdActive": true,
   "_limits": "The limits a create refusal names in its ctx, by field: min_length and max_length for text and the working days, gt, ge and le for minutes. The pages read them from the refusal; this file pins what the backend sends.",
@@ -25,7 +33,9 @@
     "bio": { "max_length": 2000 },
     "duration_min": { "gt": 0, "le": 1440 },
     "buffer_min": { "ge": 0, "le": 1440 },
-    "weekdays": { "min_length": 1 }
+    "weekdays": { "min_length": 1 },
+    "email": { "max_length": 254 },
+    "password": { "min_length": 12, "max_length": 1024 }
   },
   "_validationTypes": "The type of a 422 detail entry the pages tell apart, with the ctx key that carries its limit.",
   "validationTypes": {
@@ -48,6 +58,7 @@
     "invalid_service": { "status": 422 },
     "service_inactive": { "status": 409 },
     "invalid_policy": { "status": 422 },
+    "cannot_unlock_self": { "status": 403 },
     "invalid_credentials": { "status": 401 },
     "session_expired": { "status": 401 }
   },
@@ -55,6 +66,8 @@
     "shiftSameTime": "a shift cannot start and end at the same time",
     "hoursSameTime": "staffed hours cannot start and end at the same time"
   },
+  "_emailType": "The 422 type of an email that is not one, located at email.",
+  "emailType": "string_pattern_mismatch",
   "_policyMessages": "The message of an invalid_policy refusal for a value. The page reads the limits from the range form.",
   "policyMessages": {
     "range": "{key} must be a whole number from {min} to {max}.",

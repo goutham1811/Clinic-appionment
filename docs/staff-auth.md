@@ -39,7 +39,7 @@ is locked.
   zero.
 - A lock writes `staff.account_locked` to the audit log, adds a row to `admin_alerts` and emails
   the other admins (no name, address or credential in the message). An admin reads the alerts at
-  `GET /staff/alerts`. The person locked out sees only the generic error.
+  `GET /staff/alerts`, shown on the admin portal's Alerts page. The person locked out sees only the generic error.
 - A lock ends every open session of that account at once, and a session of an account that is
   locked is refused as signed out.
 
@@ -75,6 +75,6 @@ from the portal instead.
 ## Creating accounts
 
 `app.auth.staff.create_staff_user` creates a login and returns the TOTP secret and the
-`otpauth://` link once. It refuses any role other than the three above. The admin portal
-(accounts and TOTP enrolment) calls it; until that ships, accounts are created from a
-Python shell with a database connection.
+`otpauth://` link once. It refuses any role other than the three above. The admin portal's
+Users page calls it through `POST /admin/users` for staff and admin accounts. A privacy-officer
+account, and the first admin, are created from a Python shell with a database connection.
