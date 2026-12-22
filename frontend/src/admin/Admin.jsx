@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, setToken } from "../api.js";
 import Alerts from "./Alerts.jsx";
+import Audit from "./Audit.jsx";
 import Branches from "./Branches.jsx";
 import Doctors from "./Doctors.jsx";
 import Login from "./Login.jsx";
+import Monitoring from "./Monitoring.jsx";
 import Policies from "./Policies.jsx";
+import Reports from "./Reports.jsx";
 import Services from "./Services.jsx";
 import Shifts from "./Shifts.jsx";
 import Users from "./Users.jsx";
@@ -23,6 +26,9 @@ const PAGES = [
   { id: "policies", label: text.nav.policies, View: Policies },
   { id: "users", label: text.nav.users, View: Users },
   { id: "alerts", label: text.nav.alerts, View: Alerts },
+  { id: "reports", label: text.nav.reports, View: Reports },
+  { id: "monitoring", label: text.nav.monitoring, View: Monitoring },
+  { id: "audit", label: text.nav.audit, View: Audit },
 ];
 const routeFromHash = () => PAGES.find((p) => `#/${p.id}` === window.location.hash) ?? PAGES[0];
 

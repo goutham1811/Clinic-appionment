@@ -363,6 +363,69 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(page.getByText(T.alerts.none)).toBeVisible();
       await scan(page);
     });
+
+    test(`admin: reports, a refused period, and no branch${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      await signInAdmin(page, "reports");
+      await expect(page.getByRole("heading", { name: T.reports.overall })).toBeVisible();
+      await scan(page);
+      await page.getByLabel(T.reports.fieldFrom).fill("");
+      await page.getByRole("button", { name: T.reports.show }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.reports.datesFirst);
+      await scan(page);
+      api.reports.branches = [];
+      await page.getByLabel(T.reports.fieldFrom).fill("2026-01-01");
+      await page.getByLabel(T.reports.fieldTo).fill("2026-01-31");
+      await page.getByRole("button", { name: T.reports.show }).click();
+      await expect(page.getByText(T.reports.noBranches)).toBeVisible();
+      await scan(page);
+    });
+
+    test(`admin: monitoring, and nothing counted yet${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      await signInAdmin(page, "monitoring");
+      await expect(page.getByText(T.monitoring.alerts.handoff_spike)).toBeVisible();
+      await scan(page);
+      Object.assign(api.monitoring, { counts: {}, recent_alerts: [] });
+      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.monitoring, exact: true }).click();
+      await expect(page.getByText(T.monitoring.noAlerts)).toBeVisible();
+      await scan(page);
+    });
+
+    test(`admin: audit log, none, and a failure${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "audit");
+      await expect(page.getByRole("heading", { name: T.audit.actions["admin.doctor.update"] })).toBeVisible();
+      await scan(page);
+      await page.getByLabel(T.audit.fieldKind).selectOption({ label: T.audit.kinds.time_off });
+      await page.getByRole("button", { name: T.audit.show }).click();
+      await expect(page.getByText(T.audit.none, { exact: true })).toBeVisible();
+      await scan(page);
+      await page.route(/\/admin\/audit/, (route) => route.abort());
+      await page.getByRole("button", { name: T.audit.show }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.audit.failedAgain);
+      await scan(page);
+    });
+
+    test(`admin: a doctor's shift change, and one refused${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      await signInAdmin(page, "doctors");
+      await page.getByRole("button", { name: fill(T.doctors.showDetails, { name: "Dr. Test Rao" }) }).click();
+      await page.getByRole("button", { name: fill(T.doctors.changeShift, { name: "Dr. Test Rao" }) }).click();
+      const form = page.getByRole("form", { name: fill(T.doctors.shiftTitle, { name: "Dr. Test Rao" }) });
+      await expect(form).toBeVisible();
+      await scan(page);
+      api.shiftConflicts = [{}];
+      await form.getByLabel(T.doctors.fieldShift).selectOption("2");
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("alert")).toHaveText(fill(T.errors.appointment_conflicts, { count: 1 }));
+      await scan(page);
+    });
   }
 
   // The patient privacy pages (#172). privacy.spec.js scans them again at mobile width.

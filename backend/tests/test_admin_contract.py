@@ -10,13 +10,16 @@ longer match the backend. Names and emails are invented.
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
 
+from app.audit import ADMIN_VISIBLE_ACTIONS
+from app.handoffs import REASON_CODES
+from app.monitoring import ALERT_CODES
 from app.staffed_hours import WEEKDAYS
 from tests.factories import make_account, make_appointment, make_specialty
 from tests.staff_helpers import attempt_login, bearer, fail_logins, login, make_staff
@@ -372,6 +375,110 @@ def test_the_audit_log_carries_exactly_the_contract_fields(client, admin):
     last = ok(call(client, admin, "GET", f"/admin/audit?before={page['next_before']}"))
     fields(last, "auditPageFields")
     assert last["next_before"] is None
+
+
+def test_the_audit_actions_are_the_ones_an_admin_may_read():
+    assert CONTRACT["auditActions"] == list(ADMIN_VISIBLE_ACTIONS)
+
+
+def test_a_shift_change_is_audited_with_the_shift_before_and_after(client, admin, base):
+    clinic = new_clinic(client, admin, base)
+    night = create_shift(client, admin, "Overnight", "22:00", "06:00")
+    url = f"/admin/doctors/{clinic.doctor['id']}"
+    changed = ok(call(client, admin, "PATCH", url, {"shift_id": night["id"]}))
+    fields(changed, "doctorFields")  # no hours: the page reads the details again for them
+    hours = ok(call(client, admin, "GET", url))["working_hours"]
+    assert {(h["start_time"], h["end_time"]) for h in hours} == {("22:00", "06:00")}
+    page = ok(call(client, admin, "GET", "/admin/audit?action=admin.doctor.update"))
+    (entry,) = page["entries"]
+    assert entry["entity"] == "doctor"
+    assert entry["before"] == {"shift_id": clinic.shift["id"]}
+    assert entry["after"] == {"shift_id": night["id"]}
+
+
+def test_a_shift_change_with_an_appointment_outside_it_lists_the_conflicts(client, admin, base, db):
+    clinic = new_clinic(client, admin, base)
+    night = create_shift(client, admin, "Overnight", "22:00", "06:00")
+    with db.begin() as conn:
+        account_id, profile_id = make_account(conn)
+        make_appointment(
+            conn,
+            account_id=account_id,
+            profile_id=profile_id,
+            doctor_id=clinic.doctor["id"],
+            service_id=clinic.service["id"],
+            branch_id=clinic.branch["id"],
+            start_at=datetime(2026, 3, 9, 10, 0, tzinfo=IST),
+        )
+    refused = call(
+        client,
+        admin,
+        "PATCH",
+        f"/admin/doctors/{clinic.doctor['id']}",
+        {"shift_id": night["id"]},
+    )
+    (conflict,) = detail(refused, "appointment_conflicts")["conflicts"]
+    fields(conflict, "conflictFields")
+
+
+def test_a_shift_change_to_an_unknown_shift_is_not_found(client, admin, base):
+    clinic = new_clinic(client, admin, base)
+    url = f"/admin/doctors/{clinic.doctor['id']}"
+    detail(call(client, admin, "PATCH", url, {"shift_id": 999999}), "not_found")
+
+
+def test_the_reports_carry_exactly_the_contract_fields(client, admin, base):
+    branch = new_clinic(client, admin, base).branch
+    report = ok(call(client, admin, "GET", "/admin/reports?start=2026-03-01&end=2026-03-31"))
+    fields(report, "reportFields")
+    (row,) = report["branches"]
+    assert sorted(row) == sorted(CONTRACT["reportBranchKeys"] + CONTRACT["reportBlockFields"])
+    assert row["branch_id"] == branch["id"]
+    fields(report["overall"], "reportBlockFields")
+    for block in (row, report["overall"]):
+        for part, names in CONTRACT["reportPartFields"].items():
+            assert sorted(block[part]) == sorted(names), part
+    assert row["no_show_rate"] is None  # nothing booked, so nothing to divide by
+    one = ok(
+        call(
+            client,
+            admin,
+            "GET",
+            f"/admin/reports?start=2026-03-01&end=2026-03-31&branch_id={branch['id']}",
+        )
+    )
+    assert [b["branch_id"] for b in one["branches"]] == [branch["id"]]
+
+
+def test_the_longest_report_period_is_the_contracts(client, admin):
+    start = datetime(2025, 1, 1).date()
+    last = start + timedelta(days=CONTRACT["reportMaxDays"])
+    ok(call(client, admin, "GET", f"/admin/reports?start={start}&end={last}"))
+    for end in (last + timedelta(days=1), start):
+        refused = call(client, admin, "GET", f"/admin/reports?start={start}&end={end}")
+        assert refused.status_code == 422
+
+
+def test_the_handoff_reasons_and_alert_codes_are_the_backends():
+    assert CONTRACT["handoffReasons"] == list(REASON_CODES)
+    assert sorted(CONTRACT["alertCodes"]) == sorted(ALERT_CODES)
+
+
+def test_monitoring_carries_the_contract_fields_and_counts(client, admin):
+    monitor = client.app.state.monitor
+    monitor.alert("handoff_spike", count=3)
+    snapshot = ok(call(client, admin, "GET", "/admin/monitoring"))
+    fields(snapshot, "monitoringFields")
+    alert = snapshot["recent_alerts"][-1]
+    assert set(CONTRACT["recentAlertFields"]) <= set(alert)
+    assert alert["code"] == "handoff_spike"
+    app_code = "".join(
+        path.read_text() for path in (Path(__file__).parents[1] / "app").rglob("*.py")
+    )
+    for name in CONTRACT["monitoringCounts"]:  # each count shown is one the backend raises
+        assert re.search(rf'\.inc\(\s*"{name}"', app_code), name
+    for family in ('"handoffs_by_reason_{', '"tool_errors_{'):
+        assert f".inc(f{family}" in app_code, family
 
 
 def test_a_created_service_and_doctor_carry_the_contract_fields_and_start_active(

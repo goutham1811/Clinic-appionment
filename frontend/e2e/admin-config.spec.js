@@ -634,6 +634,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await expect(heading(page, T.doctors.servicesTitle, 3)).toBeVisible();
     await focusIs(page, rao.hide); // the same button, now to hide them
     await tab(page, rao.off);
+    await tab(page, fill(T.doctors.changeShift, { name: RAO }));
     const general = { set: fill(T.doctors.setPrice, { name: "General consultation" }), unassign: fill(T.doctors.unassign, { name: "General consultation" }) };
     // The services are in name order: Follow-up visit (with its own price) comes first.
     for (const label of [T.doctors.setPrice, T.doctors.clearPrice, T.doctors.unassign]) await tab(page, fill(label, { name: "Follow-up visit" }));
@@ -751,7 +752,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await stubAdmin(page);
     await signIn(page);
     await page.getByRole("link", { name: T.nav.shifts }).focus();
-    for (const id of ["services", "doctors", "policies", "users", "alerts"]) {
+    for (const id of ["services", "doctors", "policies", "users", "alerts", "reports", "monitoring", "audit"]) {
       await tab(page, T.nav[id]);
       await page.keyboard.press("Enter");
       await expect(heading(page, T[id].title)).toBeFocused();

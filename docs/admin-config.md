@@ -21,7 +21,9 @@ plain words) and Shifts have screens, and so do:
   working days, which start as all seven, the services on sale to offer, and a bio), edit the name
   and bio, activate and deactivate (with a confirm step), and a details view
   from `GET /admin/doctors/{id}` with the working days and the services offered. There the per-doctor
-  price is set or cleared, a service is offered (`PUT`) or stopped (`DELETE`, with a confirm step).
+  price is set or cleared, a service is offered (`PUT`) or stopped (`DELETE`, with a confirm step),
+  and the doctor is moved to another shift by name (`shift_id` on `PATCH`). When appointments are in
+  the way, the page says how many and nothing else about them.
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
 - Users: the accounts with role, branch, last sign-in and whether each is locked; add a staff or
@@ -32,15 +34,22 @@ plain words) and Shifts have screens, and so do:
   No route changes a role or turns an account off yet (#187), so the page offers neither.
 - Alerts: the lockout alerts from `GET /staff/alerts`, with the staff account, the time and whether
   it is still locked.
+- Reports: counts and rates for the days chosen (the last 30 to begin with), for one branch or for
+  each branch and all together, from `GET /admin/reports`. Its anonymous figure is FAQ answers given
+  without signing in, not urgent messages.
+- Monitoring: the counts since the server started and the recent alert codes with their times, from
+  `GET /admin/monitoring`. Urgent messages sent without signing in are a count here, for all branches
+  together; no route serves them as a rate, by branch or by date.
+- Audit log: `GET /admin/audit`, read only, with the actions, fields and people in plain words, a
+  choice of the kind of change, and older entries on request. A field the wording file has no words
+  for is said to have changed, without its name or value.
 
 A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
 the field it is about. `GET /admin/specialties` lists the specialties (#183) for the Add doctor and
-Add service screens. Changing a doctor's shift is available through the API (`shift_id` on
-`PATCH /admin/doctors/{id}`, #184), and so is changing their specialty (`specialty_id` on the same
-route, #185); neither has a screen yet. `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
+Add service screens. Changing a doctor's specialty is available through the API (`specialty_id` on
+`PATCH /admin/doctors/{id}`, #185) with no screen yet. `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
 optional text of a typed policy can be changed but not removed once set.
-Reports, monitoring and the audit log (`GET /admin/audit`, #174) are still API-only until their
-pages land, and retention has no route or screen yet (#175). All the wording on the pages is in
+Retention has no route or screen yet (#175). All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
 
 | What | Route | Notes |

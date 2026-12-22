@@ -108,7 +108,7 @@ If the backend is not on port 8000, start the portal with `BACKEND_URL=http://lo
 | Page | Address | Sign in with |
 |---|---|---|
 | Staff portal (Schedule, Inbox) | http://localhost:5173/ | staff login above plus its authenticator code |
-| Admin portal (Branches, Shifts, Services and prices, Doctors, Policies, Users, Alerts) | http://localhost:5173/admin.html | the admin login above plus its authenticator code |
+| Admin portal (Branches, Shifts, Services and prices, Doctors, Policies, Users, Alerts, Reports, Monitoring, Audit log) | http://localhost:5173/admin.html | the admin login above plus its authenticator code |
 | Patient chat | http://localhost:5173/chat.html | a demo patient phone, then the SMS code (below) |
 | Privacy: what the assistant remembers | http://localhost:5173/privacy.html#/memory | a demo patient phone, then the SMS code |
 | Privacy: delete my data | http://localhost:5173/privacy.html#/delete | a demo patient phone, then the SMS code |
@@ -121,8 +121,8 @@ as. Re-run `python -m seed.dev_users` to bring the demo patients back.
 The admin login now works in the portal at `/admin.html`, on the same `/staff/auth/login` as the staff
 portal, and it accepts only an admin (the staff portal still refuses an admin). Branches, Shifts,
 Services and prices (with Add service), Doctors (with Add doctor), Policies, Users (with Add account
-and Unlock) and Alerts have screens. What is still API-only or has no route yet is listed in
-[Admin configuration](admin-config.md).
+and Unlock), Alerts, Reports, Monitoring and Audit log have screens. What is still
+API-only or has no route yet is listed in [Admin configuration](admin-config.md).
 
 ## 6. Patient sign-in code and the local chat
 
