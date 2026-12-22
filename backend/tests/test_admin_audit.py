@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from app.audit import write_audit
+from app.audit import ADMIN_VISIBLE_ACTIONS, write_audit
 from tests.auth_helpers import bearer as patient_bearer
 from tests.auth_helpers import login as patient_login
 from tests.auth_helpers import phone
@@ -42,8 +42,8 @@ PATH = "/admin/audit"
 ENTRY_KEYS = {"id", "at", "actor", "action", "entity", "entity_id", "before", "after"}
 START = datetime(2026, 3, 2, 3, 30, tzinfo=UTC)  # the test clock's first instant
 
-# Pinned here on purpose, not imported from the app: serving one more action has to change this
-# list too, after someone has checked that its rows cannot hold patient data.
+# Spelled out here on purpose and compared with the app's list: serving one more action has to
+# change this list too, after someone has checked that its rows cannot hold patient data.
 SERVED = {
     "admin.branch.create",
     "admin.branch.update",
@@ -89,8 +89,9 @@ NOT_SERVED = [
     "appointment.rescheduled",
     "booking.confirmed",
     "booking.created_by_staff",
-    "booking.discarded",
     "hold.discarded",
+    "reschedule.discarded",
+    "cancel.discarded",
     "waitlist.joined",
     "handoff.create",
     "handoff.staff_reply",
@@ -166,7 +167,7 @@ def test_the_route_refuses_unauthenticated_and_other_roles(client, db, settings,
     patient = patient_bearer(patient_login(client, sms, phone(174)))
     signed_out = [status(client, headers) for headers in (None, made_up, patient)]
     assert signed_out == [401, 401, 401]
-    for role in ("staff", "privacy_officer"):
+    for role in ("staff", "privacy_officer", "agent_operator"):
         user = make_staff(db, settings, role=role)
         refused = client.get(PATH, headers=bearer(login(client, clock, user)))
         assert refused.status_code == 403
@@ -197,10 +198,34 @@ def test_every_login_attempt_shows_the_account_and_the_outcome(client, db, setti
 
     unknown, good, bad = entries(client, admin, action="staff.login")[:3]
     assert (bad["actor"], bad["entity_id"]) == (f"user:{user.id}", str(user.id))
-    assert bad["after"]["result"] == "failed"
-    assert good["actor"] == f"user:{user.id}" and good["after"]["result"] == "success"
-    assert unknown["actor"].startswith("unknown:") and unknown["entity_id"] is None
-    assert unknown["after"]["reason"] == "unknown_account"  # a fixed code, not typed text
+    assert bad["after"] == {"result": "failed", "reason": "bad_password"}
+    assert (good["actor"], good["entity_id"]) == (f"user:{user.id}", str(user.id))
+    assert good["after"] == {"result": "success"}
+    assert (unknown["actor"], unknown["entity_id"]) == ("unknown", None)
+    assert unknown["after"] == {"result": "failed", "reason": "unknown_account"}
+
+
+def test_login_entries_hold_no_hash_of_an_address_or_an_email(client, db, settings, clock, admin):
+    user = make_staff(db, settings)
+    attempt_login(client, clock, user, email="nobody@example.invalid")
+    attempt_login(client, clock, user, email="somebody@example.invalid")
+    login(client, clock, user)
+
+    stored = audit_rows(db, "staff.login")
+    hashed_actors = [row.actor for row in stored if row.actor.startswith("unknown:")]
+    assert len(set(hashed_actors)) == 2  # both hashes stay in the log itself
+    assert all(row.after["ip_hash"] for row in stored)
+
+    response = client.get(PATH, params={"limit": 100}, headers=admin.headers)
+    assert response.status_code == 200
+    hashes = {f"email hash {n}": a.removeprefix("unknown:") for n, a in enumerate(hashed_actors)}
+    hashes |= {f"IP hash {n}": row.after["ip_hash"] for n, row in enumerate(stored)}
+    assert present(response.text, {**hashes, "IP hash field": "ip_hash"}) == []
+
+    # The filter takes the label that is served, and does not confirm a hash.
+    by_label = entries(client, admin, actor="unknown")
+    assert [e["after"]["reason"] for e in by_label] == ["unknown_account"] * 2
+    assert len(entries(client, admin, actor=hashed_actors[0])) == 0
 
 
 def test_no_entry_holds_a_credential(client, db, settings, clock, admin):
@@ -236,6 +261,10 @@ def test_no_entry_holds_a_credential(client, db, settings, clock, admin):
 
 
 # ---- what is never served ----
+
+
+def test_the_served_actions_are_exactly_the_reviewed_list():
+    assert set(ADMIN_VISIBLE_ACTIONS) == SERVED
 
 
 def test_a_row_type_outside_the_reviewed_list_never_appears(client, db, admin):
@@ -478,6 +507,7 @@ def test_a_page_is_capped(client, db, admin):
         {"actor": "user:\x00"},
         {"actor": "x" * 101},
         {"action": "x" * 101},
+        {"action": "admin.\x00"},
     ],
 )
 def test_bad_filters_are_refused(client, admin, params):

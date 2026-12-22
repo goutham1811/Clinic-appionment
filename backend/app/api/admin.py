@@ -514,7 +514,7 @@ def audit(
     start: Annotated[AwareDatetime | None, Query()] = None,
     end: Annotated[AwareDatetime | None, Query()] = None,
     actor: Annotated[str | None, Query(max_length=100, pattern=r"^[^\x00]+$")] = None,
-    action: Annotated[str, Query(max_length=100)] = "",
+    action: Annotated[str, Query(max_length=100, pattern=r"^[^\x00]*$")] = "",
     before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = DEFAULT_PAGE,
 ) -> dict[str, Any]:

@@ -60,7 +60,8 @@ author. The audit log records who changed what.
 
 - `start` and `end`: instants with a timezone (`2026-03-02T00:00:00+05:30`), start included, end
   excluded. A bare date is refused (`422`), because the log covers every branch's timezone.
-- `actor`: the exact actor, such as `user:12`.
+- `actor`: the exact actor as served, such as `user:12`, or `unknown` for logins with an email that
+  matches no account.
 - `action`: a prefix, such as `admin.doctor` or `staff.login`.
 - `limit`: 50 by default, 100 at most (`422` above that).
 - `before`: the previous page's `next_before`, which is `null` on the last page.
@@ -73,8 +74,15 @@ staff logins, logouts, locks and unlocks. A new action stays hidden until it is 
 check that its rows cannot hold patient data. The reason typed for a break-glass unlock is left out
 of the response, since it is free text. The reason typed for time off is never in the audit log.
 
+A login entry shows the account and the outcome only (`result`, with a fixed `reason` code on a
+failure). Hashed IP addresses are not served, and a login with an unknown email has the actor
+`unknown` in place of the hash of that email. Both hashes stay in `audit_log`, so the route can be
+widened later if admins need to correlate suspicious logins.
+An unlock run from the command line has the actor `operations:<operator>`, the name that the operator
+gave (see [staff-auth.md](staff-auth.md)).
+
 Not served because the rows carry account, profile, appointment or ticket ids, phone digits or
 typed reasons: `account.*`, `walk_in.*`, `privacy.*`, `appointment.*`, `booking.*`, `hold.*`,
-`waitlist.*`, `handoff.*`, `consent.*` and the other patient-request actions.
+`reschedule.discarded`, `cancel.discarded`, `waitlist.*`, `handoff.*` and `consent.*`.
 Also not served: `rollout.state_unreadable`, because it is a system fault, not a configuration
 change, and its reason comes from an exception.

@@ -19,7 +19,8 @@ from app.auth.sessions import utc_iso
 # The only actions an admin may read, by exact name, so a new action stays hidden until someone
 # has checked that its rows cannot hold patient data and added it here. Left out because they
 # carry account, profile, appointment or ticket ids, phone digits or typed reasons: account.*,
-# walk_in.*, privacy.*, appointment.*, booking.*, hold.*, waitlist.*, handoff.*, consent.*.
+# walk_in.*, privacy.*, appointment.*, booking.*, hold.*, reschedule.discarded, cancel.discarded,
+# waitlist.*, handoff.*, consent.*.
 # rollout.state_unreadable is left out too: it is a system fault, not a configuration change, and
 # its reason comes from an exception.
 ADMIN_VISIBLE_ACTIONS = (
@@ -53,6 +54,12 @@ ADMIN_VISIBLE_ACTIONS = (
     "staff.unlock",
     "staff.break_glass_unlock",
 )
+# What an admin does not see in these rows' ``after``. The unlock reason is typed by a person, so it
+# could name a patient (a login's reason is a code); the login's hashed IP stays in the log only.
+HIDDEN_AFTER_KEYS = {"staff.break_glass_unlock": {"reason"}, "staff.login": {"ip_hash"}}
+# A login with an unknown email is logged as ``unknown:<hash of the email>``. The filter compares
+# this same value, so it cannot be used to confirm a hash.
+SERVED_ACTOR = "CASE WHEN starts_with(actor, 'unknown:') THEN 'unknown' ELSE actor END"
 DEFAULT_PAGE = 50
 MAX_PAGE = 100
 
@@ -109,7 +116,7 @@ def read_admin_audit(
     for clause, name, value in (
         ("at >= :start", "start", start),
         ("at < :end", "end", end),
-        ("actor = :actor", "actor", actor),
+        (f"{SERVED_ACTOR} = :actor", "actor", actor),
         ("(at, id) < (SELECT at, id FROM audit_log WHERE id = :before)", "before", before),
     ):
         if value is not None:
@@ -117,8 +124,8 @@ def read_admin_audit(
             params[name] = value
     rows = conn.execute(
         text(
-            "SELECT id, at, actor, action, entity, entity_id, before, after FROM audit_log "
-            f"WHERE {' AND '.join(filters)} ORDER BY at DESC, id DESC LIMIT :limit"
+            f"SELECT id, at, {SERVED_ACTOR} AS actor, action, entity, entity_id, before, after "
+            f"FROM audit_log WHERE {' AND '.join(filters)} ORDER BY at DESC, id DESC LIMIT :limit"
         ),
         params,
     ).all()
@@ -131,9 +138,9 @@ def read_admin_audit(
 
 def _admin_entry(row) -> dict[str, Any]:
     after = row.after
-    if row.action == "staff.break_glass_unlock" and after is not None:
-        # The reason is typed by a person, so it could name a patient. (A login's is a code.)
-        after = {key: value for key, value in after.items() if key != "reason"}
+    hidden = HIDDEN_AFTER_KEYS.get(row.action)
+    if hidden and after is not None:
+        after = {key: value for key, value in after.items() if key not in hidden}
     return {
         "id": row.id,
         "at": utc_iso(row.at),
