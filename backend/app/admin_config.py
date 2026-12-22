@@ -18,10 +18,12 @@ role. Business rules stay in this backend:
 - A doctor changes specialty only once they have no upcoming confirmed appointments for, and no
   longer offer, services of the old one, so they never silently offer a service outside it.
 - A retention period is changed only for a class the retention job deletes by age. The change
-  deletes nothing itself: the next run follows the new value (PRV-04).
+  deletes nothing itself: the next run follows the new value (PRV-04). Handoff text is deleted
+  with its ticket, so it is never given a longer period than the ticket metadata.
 """
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, time
@@ -922,6 +924,7 @@ MAX_KEEP_DAYS = 3650
 # Kept until the patient deletes them or closes the account (plan section 12), never by age. The
 # job has a purger for them, so having one is not enough to accept a period.
 KEPT_UNTIL_DELETED = frozenset({"memory_fact"})
+HANDOFF_CLASSES = ("handoff_text", "handoff_metadata")
 
 
 def list_retention(conn: Connection) -> list[dict[str, Any]]:
@@ -933,11 +936,16 @@ def set_retention(
     conn: Connection, actor: int, now: datetime, data_class: str, keep_days: int
 ) -> dict[str, Any]:
     """Change how long a data class is kept, and say so when that is shorter than before."""
-    row = conn.execute(
-        text("SELECT keep_days FROM retention WHERE data_class = :c FOR UPDATE"),
-        {"c": data_class},
-    ).one_or_none()
-    if row is None:
+    locked = HANDOFF_CLASSES if data_class in HANDOFF_CLASSES else (data_class,)
+    rows = conn.execute(
+        text(
+            "SELECT data_class, keep_days FROM retention WHERE data_class = ANY(:c) "
+            "ORDER BY id FOR UPDATE"
+        ),
+        {"c": list(locked)},
+    )
+    periods = {row.data_class: row.keep_days for row in rows}
+    if data_class not in periods:
         raise _not_found("data class", data_class)
     if data_class in KEPT_UNTIL_DELETED:
         raise AdminError(
@@ -951,7 +959,16 @@ def set_retention(
             "retention_not_enforced",
             f"The retention job does not delete {data_class}, so it takes no period.",
         )
-    before = row.keep_days
+    before = periods[data_class]
+    periods[data_class] = keep_days
+    limits = {c: math.inf if days is None else days for c, days in periods.items()}
+    if limits.get("handoff_text", 0) > limits.get("handoff_metadata", math.inf):
+        raise AdminError(
+            409,
+            "handoff_text_outlives_metadata",
+            "Handoff text is deleted with its ticket, so handoff_text cannot be kept longer than "
+            "handoff_metadata.",
+        )
     if keep_days != before:
         conn.execute(
             text("UPDATE retention SET keep_days = :k WHERE data_class = :c"),

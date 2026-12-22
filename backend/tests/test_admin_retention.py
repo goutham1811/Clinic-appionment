@@ -4,6 +4,8 @@ An admin reads how long each class of data is kept and changes a period. The cha
 deletes nothing itself, and is followed by the next retention run (PRV-04). Synthetic data only.
 """
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -181,6 +183,69 @@ def test_a_class_the_job_has_no_purger_for_cannot_be_given_a_period(client, db, 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "retention_not_enforced"
     assert_nothing_changed(client, db, admin)
+
+
+# ---- handoff text goes with its ticket, so it cannot be kept longer than the ticket ----
+
+
+@pytest.mark.parametrize(
+    ("data_class", "keep_days"), [("handoff_text", 1500), ("handoff_metadata", 30)]
+)
+def test_handoff_text_cannot_be_kept_longer_than_its_ticket(
+    client, db, admin, data_class, keep_days
+):
+    response = put(client, admin, data_class, {"keep_days": keep_days})
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "handoff_text_outlives_metadata"
+    assert_nothing_changed(client, db, admin)
+
+
+@pytest.mark.parametrize(
+    ("data_class", "keep_days"), [("handoff_text", 1095), ("handoff_metadata", 90)]
+)
+def test_handoff_text_and_its_ticket_can_be_kept_equally_long(client, admin, data_class, keep_days):
+    change(client, admin, data_class, keep_days)
+    assert periods(client, admin) == {**DEFAULTS, data_class: keep_days}
+
+
+def test_handoff_text_kept_without_limit_outlives_any_ticket_period(client, db, admin):
+    set_keep_days(db, "handoff_text", None)
+    response = put(client, admin, "handoff_metadata", {"keep_days": 3650})
+    assert response.status_code == 409, response.text
+    assert_nothing_changed(client, db, admin, {**DEFAULTS, "handoff_text": None})
+
+
+def test_handoff_text_can_take_any_period_while_tickets_are_kept_without_limit(client, db, admin):
+    set_keep_days(db, "handoff_metadata", None)
+    assert change(client, admin, "handoff_text", 3650)["keep_days"] == 3650
+
+
+def test_two_handoff_changes_at_once_cannot_both_pass_the_check(client, db, admin):
+    """Each is fine alone; together they would keep text 500 days in a ticket kept 100."""
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+        "AND wait_event_type = 'Lock'"
+    )
+    with ThreadPoolExecutor(2) as pool:
+        with db.begin() as holder:
+            holder.execute(text("SELECT 1 FROM retention ORDER BY id FOR UPDATE"))
+            changes = [
+                pool.submit(put, client, admin, data_class, {"keep_days": keep_days})
+                for data_class, keep_days in (("handoff_text", 500), ("handoff_metadata", 100))
+            ]
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                with db.connect() as conn:
+                    if conn.execute(text(waiting)).scalar_one() == 2:
+                        break
+                time.sleep(0.01)
+            else:
+                pytest.fail("the two changes never waited for the rows")
+        statuses = sorted(change.result(timeout=10).status_code for change in changes)
+    assert statuses == [200, 409]
+    kept = periods(client, admin)
+    assert kept["handoff_text"] <= kept["handoff_metadata"]
+    assert len(audit_rows(db, "admin.retention.update")) == 1
 
 
 # ---- PRV-04: the job follows the new value ----

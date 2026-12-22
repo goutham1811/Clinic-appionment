@@ -371,6 +371,11 @@ def test_a_period_for_a_class_with_no_purger_is_retention_not_enforced(client, d
     detail(refused, "retention_not_enforced")
 
 
+def test_handoff_text_kept_longer_than_its_ticket_is_refused_with_its_code(client, admin):
+    refused = call(client, admin, "PUT", "/admin/retention/handoff_text", {"keep_days": 1500})
+    detail(refused, "handoff_text_outlives_metadata")
+
+
 @pytest.mark.parametrize(("keep_days", "bound"), [(0, "ge"), (3651, "le")])
 def test_a_period_out_of_range_names_the_contract_limits(client, admin, keep_days, bound):
     body = {"keep_days": keep_days}

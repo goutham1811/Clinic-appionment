@@ -110,6 +110,7 @@
     "invalid_policy": { "status": 422 },
     "kept_until_deleted": { "status": 409 },
     "retention_not_enforced": { "status": 409 },
+    "handoff_text_outlives_metadata": { "status": 409 },
     "cannot_unlock_self": { "status": 403 },
     "invalid_credentials": { "status": 401 },
     "session_expired": { "status": 401 }

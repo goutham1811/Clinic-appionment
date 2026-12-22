@@ -63,6 +63,7 @@
     "invalid_policy": "That policy value is not accepted. Check it and try again.",
     "kept_until_deleted": "This is kept until the patient deletes it, so it cannot be given a period.",
     "retention_not_enforced": "Nothing deletes this kind of data by age yet, so it cannot be given a period.",
+    "handoff_text_outlives_metadata": "The text of a handoff is deleted with the handoff, so it cannot be kept longer than the handoff itself.",
     "cannot_unlock_self": "Another admin must unlock your account.",
     "invalid_credentials": "Email, password or code is wrong."
   },

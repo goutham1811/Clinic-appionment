@@ -92,6 +92,7 @@ before and after.
 | `not_found` | `404` | The data class is not in the table. A class is never added from here. |
 | `kept_until_deleted` | `409` | `memory_fact`: it is kept until the patient deletes it (plan section 12). |
 | `retention_not_enforced` | `409` | The retention job has no purger for the class, so a period would not be honoured. |
+| `handoff_text_outlives_metadata` | `409` | The change would keep `handoff_text` longer than `handoff_metadata`. The text is deleted with its ticket, so its period can be equal or shorter, never longer. No limit (`null`) counts as longer than any number. |
 
 Read [Changing a retention period](runbook.md#changing-a-retention-period) before changing one.
 
