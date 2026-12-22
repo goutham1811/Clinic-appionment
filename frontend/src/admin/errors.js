@@ -62,9 +62,11 @@ export function explainCreate(error, words = {}) {
   const loc = first.loc ?? [];
   const field = loc.length > 1 && typeof loc.at(-1) === "string" ? loc.at(-1) : null;
   if (field === "weekdays") return { field, message: text.doctors.daysFirst };
-  const [kind, key] = LIMITS[first.type] ?? [];
+  if (field === "email" && first.type === "string_pattern_mismatch") return { field, message: text.users.emailFormat };
+  const [named, key] = LIMITS[first.type] ?? [];
   const label = text.create.fields[field];
   const limit = first.ctx?.[key];
+  const kind = named === "empty" && limit > 1 ? "tooShort" : named; // a minimum above one is not about emptiness
   if (kind && label && limit !== undefined) return { field, message: fill(text.create[kind], { field: label, max: limit, min: limit }) };
   return { field, message: explain(error, words) };
 }

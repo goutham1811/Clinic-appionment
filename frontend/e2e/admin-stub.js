@@ -12,6 +12,8 @@ export const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, k) => value
 // because a failing assertion prints both sides.
 export const CREDENTIALS = { email: "admin@example.test", password: "not-a-real-password-1", code: "000000" };
 export const TOKEN = "admin-token-1";
+// What the answer to a create carries once. Compared with === only, as above.
+export const ENROLMENT = { totp_secret: "NOTAREALSECRETNOTAREALSECRET2222", provisioning_uri: "otpauth://totp/Not%20Real?secret=NOTAREALSECRETNOTAREALSECRET2222&issuer=Not%20Real" };
 
 // Fields an admin screen must never show. Added to every payload when `leak` is set.
 export const LEAK = {
@@ -74,6 +76,18 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     doctorBranches: new Set([1]), // branches with an active doctor
     shiftsInUse: new Set([1]),
     upcoming: 0, // confirmed upcoming appointments that block a deactivation
+    // Staff accounts and lockout alerts (#171, PR C). The stub signs in as user 1.
+    users: [
+      { id: 1, role: "admin", branch_id: null, name: "First Admin", email: "first.admin@example.test", last_login_at: "2026-03-01T18:45:00+00:00", locked: false },
+      { id: 2, role: "staff", branch_id: 1, name: "Test Desk", email: "desk@example.test", last_login_at: "2026-02-28T04:30:00+00:00", locked: true },
+      { id: 3, role: "privacy_officer", branch_id: null, name: null, email: "privacy@example.test", last_login_at: null, locked: false },
+      { id: 4, role: "agent_operator", branch_id: null, name: "Test Operator", email: "operator@example.test", last_login_at: null, locked: true },
+    ],
+    alerts: [
+      { id: 2, kind: "account_locked", user_id: 2, created_at: "2026-03-01T19:00:00+00:00" },
+      { id: 1, kind: "account_locked", user_id: 99, created_at: "2026-02-27T06:15:00+00:00" },
+    ],
+    hold: null, // (call) => promise: an answer already worked out waits for it, so a test can deliver it late
     calls: [],
     auth: [],
     loginBodies: [],
@@ -106,7 +120,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     return route.fulfill({ status: 204 });
   });
 
-  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|specialties)/, async (route) => {
+  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|specialties|users)|\/staff\/(users|alerts)|\/privacy\//, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const method = req.method();
@@ -166,7 +180,11 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
       return route.fulfill({ json: wrap(shift) });
     }
     const other = configRoute(state, method, path, body);
-    if (other) return route.fulfill(other.status >= 400 ? other : { status: other.status ?? 200, json: leak ? leakInto(other.json) : other.json });
+    if (other) {
+      const answer = JSON.stringify(other.status >= 400 || !leak ? other.json : leakInto(other.json)); // as it is now, before any hold
+      await state.hold?.(`${method} ${path}`);
+      return route.fulfill({ status: other.status ?? 200, contentType: "application/json", body: answer });
+    }
     return route.fulfill({ status: 404, json: {} });
   });
   return state;
@@ -186,7 +204,7 @@ const leakInto = (value) =>
   Array.isArray(value)
     ? value.map(leakInto)
     : value && typeof value === "object"
-      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "service_id"].some((k) => k in value) ? LEAK : {}) }
+      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "service_id", "user_id"].some((k) => k in value) ? LEAK : {}) }
       : value;
 
 function details(state, doctor) {
@@ -290,7 +308,41 @@ function createDoctor(state, body) {
   return { status: 201, json: doctor };
 }
 
+// POST /admin/users: the model's checks, then the branch, then the email. The enrolment is in this
+// answer only.
+function createUser(state, body) {
+  const email = String(body.email ?? "").trim();
+  const password = String(body.password ?? "").trim();
+  if (!CONTRACT.createUserRoles.includes(body.role)) return fieldError("role");
+  if (email.length > CONTRACT.limits.email.max_length) return limitError("email", "string_too_long");
+  if (!/^[^@\s]+@[^@\s]+$/.test(email)) return { status: 422, json: { detail: [{ type: CONTRACT.emailType, loc: ["body", "email"], msg: "String should match pattern", input: "x" }] } };
+  if (password.length < CONTRACT.limits.password.min_length) return limitError("password", "string_too_short");
+  if (password.length > CONTRACT.limits.password.max_length) return limitError("password", "string_too_long");
+  const refused = textRefusal(body, "name", false);
+  if (refused) return refused;
+  const branch_id = body.branch_id ?? null;
+  if ((body.role === "staff") !== (branch_id !== null)) return validation("the role and the branch do not agree");
+  if (branch_id !== null && !state.branches.some((b) => b.id === branch_id)) return refusal("not_found", `No such branch: ${branch_id}.`);
+  if (state.users.some((u) => u.email === email)) return refusal("already_exists", "That name or email is already in use.");
+  const user = { id: state.nextId++, role: body.role, branch_id, name: body.name?.trim() ?? null, email, last_login_at: null, locked: false };
+  state.users.push(user);
+  return { status: 201, json: { user_id: user.id, role: user.role, branch_id, ...ENROLMENT } };
+}
+
 function configRoute(state, method, path, body) {
+  if (method === "POST" && CONTRACT.breakGlass.routes.includes(path.replace(/\/\d+/, "/{id}")))
+    return { status: CONTRACT.breakGlass.status, json: { detail: { code: CONTRACT.breakGlass.code, message: "Your role cannot do this." } } };
+  if (path === "/admin/users" && method === "GET") return { json: { users: state.users } };
+  if (path === "/admin/users" && method === "POST") return createUser(state, body);
+  if (path === "/staff/alerts" && method === "GET") return { json: { alerts: state.alerts } };
+  const unlock = /^\/staff\/users\/(\d+)\/unlock$/.exec(path);
+  if (unlock && method === "POST") {
+    if (Number(unlock[1]) === 1) return refusal("cannot_unlock_self", "Another admin must unlock your account.");
+    const user = state.users.find((u) => u.id === Number(unlock[1]));
+    if (!user) return refusal("not_found", "No such user.");
+    user.locked = false;
+    return { json: CONTRACT.unlockAnswer };
+  }
   if (path === "/admin/specialties" && method === "GET") return { json: { specialties: [...state.specialties].sort(byName) } };
   if (path === "/admin/services" && method === "GET") return { json: { services: [...state.services].sort(byName) } };
   if (path === "/admin/services" && method === "POST") return createService(state, body);

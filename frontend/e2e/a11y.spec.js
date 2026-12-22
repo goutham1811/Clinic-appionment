@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { T, fill, signIn as signInAdmin, stubAdmin } from "./admin-stub.js";
+import { ENROLMENT, T, fill, signIn as signInAdmin, stubAdmin } from "./admin-stub.js";
 
 // NFR-17 (slice B6 of #56): an automated accessibility scan of every route plus a keyboard-only walk
 // of booking and Confirm/Discard. The backend is stubbed with synthetic data. A human screen-reader
@@ -309,6 +309,58 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("button", { name: T.common.cancel, exact: true }).click();
       await page.getByRole("button", { name: fill(T.policies.editButton, { name: "Cancellation terms" }) }).click();
       await expect(page.getByRole("form", { name: fill(T.policies.editTitle, { name: "Cancellation terms" }) })).toBeVisible();
+      await scan(page);
+    });
+
+    test(`admin: users: add form with a refusal, the enrolment hidden, shown, closing and at sign-out, unlock with a refusal${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      api.users[0].locked = true; // the signed-in admin's own account
+      await signInAdmin(page, "users");
+      await expect(page.getByRole("heading", { level: 2, name: "Test Desk" })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: T.users.add, exact: true }).click();
+      const form = page.getByRole("form", { name: T.users.addTitle });
+      await form.getByLabel(T.users.fieldRole).selectOption({ label: T.users.roles.staff });
+      await scan(page);
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(form.getByLabel(T.users.fieldBranch)).toHaveAttribute("aria-invalid", "true");
+      await scan(page);
+      await form.getByLabel(T.users.fieldEmail).fill("new.desk@example.test");
+      await form.getByLabel(T.users.fieldPassword).fill("synthetic-pass-phrase");
+      await form.getByLabel(T.users.fieldBranch).selectOption({ label: "Clinic South" });
+      await form.getByRole("button", { name: T.common.save }).click();
+      const enrolment = page.getByRole("region", { name: fill(T.users.enrolTitle, { email: "new.desk@example.test" }) });
+      await expect(enrolment).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: T.users.enrolShow }).click();
+      expect((await enrolment.innerText()).includes(ENROLMENT.totp_secret)).toBe(true); // a boolean, never the secret
+      await scan(page);
+      await page.getByRole("button", { name: T.users.enrolClose, exact: true }).click();
+      await expect(page.getByRole("button", { name: T.users.enrolCloseKeep })).toBeFocused();
+      await scan(page);
+      await page.getByRole("button", { name: T.site.signOut, exact: true }).click();
+      await expect(page.getByRole("button", { name: T.users.signOutKeep })).toBeFocused();
+      await scan(page);
+      await page.getByRole("button", { name: T.users.enrolCloseYes }).click();
+      await page.getByRole("button", { name: fill(T.users.unlock, { email: "first.admin@example.test" }) }).click();
+      await expect(page.getByRole("button", { name: T.users.confirmKeep })).toBeFocused();
+      await scan(page);
+      await page.getByRole("button", { name: T.users.confirmYes }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.errors.cannot_unlock_self);
+      await scan(page);
+    });
+
+    test(`admin: alerts, and none${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      await signInAdmin(page, "alerts");
+      await expect(page.getByText(T.alerts.stillLocked)).toBeVisible();
+      await scan(page);
+      api.alerts = [];
+      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
+      await expect(page.getByText(T.alerts.none)).toBeVisible();
       await scan(page);
     });
   }

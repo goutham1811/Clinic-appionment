@@ -24,14 +24,22 @@ plain words) and Shifts have screens, and so do:
   price is set or cleared, a service is offered (`PUT`) or stopped (`DELETE`, with a confirm step).
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
+- Users: the accounts with role, branch, last sign-in and whether each is locked; add a staff or
+  admin account; unlock a locked account (with a confirm step; the API refuses your own). The TOTP
+  secret and setup link of a new account are hidden until asked for and kept in the
+  portal's memory only: moving between pages keeps them. They are gone once closed (with a confirm
+  step), on signing out (which asks first while they are open), when the session ends or on reload.
+  No route changes a role or turns an account off yet (#187), so the page offers neither.
+- Alerts: the lockout alerts from `GET /staff/alerts`, with the staff account, the time and whether
+  it is still locked.
 
 A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
 the field it is about. `GET /admin/specialties` lists the specialties (#183) for the Add doctor and
 Add service screens. Changing a doctor's shift is available through the API (`shift_id` on
 `PATCH /admin/doctors/{id}`, #184) with no screen yet; changing a doctor's specialty has no route
 yet (#185). `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
-optional text of a typed policy can be changed but not removed once set. Users,
-reports, monitoring and the audit log (`GET /admin/audit`, #174) are still API-only until their
+optional text of a typed policy can be changed but not removed once set.
+Reports, monitoring and the audit log (`GET /admin/audit`, #174) are still API-only until their
 pages land, and retention has no route or screen yet (#175). All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
 

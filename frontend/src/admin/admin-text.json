@@ -10,7 +10,9 @@
     "shifts": "Shifts",
     "services": "Services and prices",
     "doctors": "Doctors",
-    "policies": "Policies"
+    "policies": "Policies",
+    "users": "Users",
+    "alerts": "Alerts"
   },
   "login": {
     "title": "Admin sign in",
@@ -53,6 +55,7 @@
     "invalid_service": "The length and the free time after it together cannot be more than one day.",
     "service_inactive": "That service is off sale. Put it on sale on the Services and prices page first.",
     "invalid_policy": "That policy value is not accepted. Check it and try again.",
+    "cannot_unlock_self": "Another admin must unlock your account.",
     "invalid_credentials": "Email, password or code is wrong."
   },
   "missing": {
@@ -255,6 +258,7 @@
   "create": {
     "_note": "Refusals of a new service or doctor. {max} and {min} are the limits the API's refusal names.",
     "tooLong": "{field} can be at most {max} characters.",
+    "tooShort": "{field} must be at least {min} characters.",
     "empty": "{field} cannot be empty.",
     "atMost": "{field} can be at most {max}.",
     "moreThan": "{field} must be more than {min}.",
@@ -267,7 +271,79 @@
       "duration_min": "The length in minutes",
       "buffer_min": "The minutes kept free",
       "display_name": "The name",
-      "bio": "The bio"
+      "bio": "The bio",
+      "email": "The email",
+      "password": "The password"
     }
+  },
+  "users": {
+    "title": "Users",
+    "intro": "Staff and admin accounts. A new account needs an authenticator app: its secret is shown once, when the account is created.",
+    "listLabel": "Accounts",
+    "add": "Add account",
+    "addTitle": "Add an account",
+    "fieldName": "Name (optional)",
+    "fieldEmail": "Email",
+    "fieldPassword": "Password",
+    "passwordHelp": "At least 12 characters. Spaces at the start or end are not kept.",
+    "fieldRole": "Role",
+    "chooseRole": "Choose a role",
+    "fieldBranch": "Branch",
+    "chooseBranch": "Choose a branch",
+    "roleFirst": "Choose a role.",
+    "branchFirst": "Choose the branch this staff account belongs to.",
+    "emailFormat": "Enter an email address, for example name@example.com.",
+    "emailInUse": "That email is already in use.",
+    "created": "The account for {email} was created. Set up its authenticator now.",
+    "listStale": "The list could not be refreshed and may be out of date.",
+    "roles": {
+      "staff": "Staff",
+      "admin": "Admin",
+      "privacy_officer": "Privacy officer",
+      "agent_operator": "Agent operator",
+      "other": "Other"
+    },
+    "noName": "No name ({email})",
+    "email": "Email: {email}",
+    "role": "Role: {role}",
+    "branch": "Branch: {name}",
+    "lastLogin": "Last signed in: {when}",
+    "neverLogin": "Has not signed in yet",
+    "statusOpen": "Not locked",
+    "statusLocked": "Locked after too many wrong sign-ins",
+    "unlock": "Unlock {email}",
+    "confirmTitle": "Unlock {email}?",
+    "confirmBody": "First check with the person that the wrong sign-ins were theirs. The unlock is recorded in the audit log.",
+    "confirmKeep": "No, keep it locked",
+    "confirmYes": "Yes, unlock",
+    "unlocked": "{email} is unlocked and can sign in again.",
+    "enrolTitle": "Set up the authenticator for {email}",
+    "enrolIntro": "Add this secret, or the link, to the person's authenticator app now. It stays here while you use the other admin pages. Closing it, signing out, a session that ends or reloading the page removes it, and it cannot be shown again.",
+    "enrolShow": "Show the secret and link",
+    "enrolHide": "Hide the secret and link",
+    "enrolSecret": "Secret",
+    "enrolLink": "Setup link",
+    "enrolClose": "Close",
+    "enrolCloseTitle": "Close and remove the secret?",
+    "enrolCloseBody": "It cannot be shown again. Without it the person cannot sign in.",
+    "enrolCloseKeep": "No, keep it open",
+    "enrolCloseYes": "Yes, the authenticator is set up",
+    "signOutTitle": "Sign out and remove the secret?",
+    "signOutKeep": "No, stay signed in",
+    "signOutYes": "Yes, sign out"
+  },
+  "alerts": {
+    "title": "Alerts",
+    "intro": "Accounts that were locked after too many wrong sign-ins, newest first.",
+    "listLabel": "Alerts",
+    "none": "No alerts.",
+    "kinds": {
+      "account_locked": "Account locked",
+      "other": "Other alert"
+    },
+    "account": "Account: {name}",
+    "accountUnknown": "Account: no longer listed",
+    "when": "When: {when}",
+    "stillLocked": "This account is locked now. An admin can unlock it on the Users page."
   }
 }

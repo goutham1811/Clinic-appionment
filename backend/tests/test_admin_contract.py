@@ -18,7 +18,7 @@ import pytest
 
 from app.staffed_hours import WEEKDAYS
 from tests.factories import make_account, make_appointment, make_specialty
-from tests.staff_helpers import attempt_login, bearer, login, make_staff
+from tests.staff_helpers import attempt_login, bearer, fail_logins, login, make_staff
 from tests.test_admin_config import (
     IST,
     NEW_BRANCH,
@@ -539,3 +539,144 @@ def test_a_new_doctor_offering_a_service_off_sale_is_service_inactive(client, ad
         },
     )
     detail(refused, "service_inactive")
+
+
+# ---- users, unlock and alerts (#171, PR C) ----
+#
+# A created user's answer holds a TOTP secret, and a refused create echoes what was sent. Nothing
+# below prints a response body: assertions compare the status, key names, types and booleans only.
+
+NEW_USER_PASSWORD = "a long synthetic passphrase"
+
+
+def new_user(client, admin, **changes):
+    body = {"role": "admin", "email": "new.user@example.invalid", "password": NEW_USER_PASSWORD}
+    return call(client, admin, "POST", "/admin/users", {**body, **changes})
+
+
+def refused_user(response, field):
+    """The type and limit of a refused create, without the value the refusal echoes."""
+    status = response.status_code
+    assert status == 422
+    entry = response.json()["detail"][0]
+    where = entry["loc"][-1]
+    assert where == field
+    return SimpleNamespace(type=entry["type"], ctx=entry.get("ctx", {}))
+
+
+def refused_code(response, name):
+    """``detail`` without printing the body of an answer that was not refused."""
+    status = response.status_code
+    assert status == REFUSALS[name]["status"]
+    code = response.json()["detail"]["code"]
+    assert code == name
+
+
+def test_a_user_row_carries_exactly_the_contract_fields(client, admin):
+    listed = ok(call(client, admin, "GET", "/admin/users"))["users"]
+    assert [sorted(row) for row in listed] == [sorted(CONTRACT["userFields"])]
+
+
+def test_every_contract_role_is_listed_and_can_be_unlocked(client, db, settings, admin):
+    for role in CONTRACT["userRoles"]:
+        user = make_staff(db, settings, role=role)
+        answer = call(client, admin, "POST", f"/staff/users/{user.id}/unlock")
+        assert ok(answer) == CONTRACT["unlockAnswer"]
+    listed = ok(call(client, admin, "GET", "/admin/users"))["users"]
+    assert {row["role"] for row in listed} == set(CONTRACT["userRoles"])
+
+
+def test_a_created_user_carries_exactly_the_contract_fields_and_the_list_has_no_secret(
+    client, admin
+):
+    branch = create_branch(client, admin)
+    for role in CONTRACT["createUserRoles"]:
+        branch_id = branch["id"] if role == "staff" else None
+        response = new_user(
+            client, admin, role=role, email=f"{role}@example.invalid", branch_id=branch_id
+        )
+        status, names = response.status_code, sorted(response.json())
+        assert status == 201
+        assert names == sorted(CONTRACT["createdUserFields"])
+    listed = ok(call(client, admin, "GET", "/admin/users"))["users"]
+    assert all(set(row) == set(CONTRACT["userFields"]) for row in listed)
+
+
+def test_only_the_contract_roles_can_be_created(client, admin):
+    for role in set(CONTRACT["userRoles"]) - set(CONTRACT["createUserRoles"]):
+        assert refused_user(new_user(client, admin, role=role), "role").type == "literal_error"
+
+
+@pytest.mark.parametrize("field", ["email", "password", "name"])
+def test_a_too_long_user_field_names_the_contract_limit(client, admin, field):
+    limit = CONTRACT["limits"][field]["max_length"]
+    value = "x" * (limit + 1) if field != "email" else "x" * limit + "@example.invalid"
+    refusal = refused_user(new_user(client, admin, **{field: value}), field)
+    assert refusal.type == "string_too_long"
+    assert refusal.ctx["max_length"] == limit
+
+
+def test_a_short_password_names_the_contract_limit(client, admin):
+    limit = CONTRACT["limits"]["password"]["min_length"]
+    refusal = refused_user(new_user(client, admin, password="x" * (limit - 1)), "password")
+    assert refusal.type == "string_too_short"
+    assert refusal.ctx["min_length"] == limit
+
+
+def test_an_email_that_is_not_one_is_the_contract_type(client, admin):
+    refusal = refused_user(new_user(client, admin, email="not-an-email"), "email")
+    assert refusal.type == CONTRACT["emailType"]
+
+
+def test_a_duplicate_email_and_an_unknown_branch_carry_their_codes(client, admin):
+    status = new_user(client, admin).status_code
+    assert status == 201
+    refused_code(new_user(client, admin), "already_exists")
+    unknown = new_user(
+        client, admin, role="staff", email="second.user@example.invalid", branch_id=999_999
+    )
+    refused_code(unknown, "not_found")
+
+
+def test_unlocking_your_own_account_is_cannot_unlock_self(client, admin):
+    detail(
+        call(client, admin, "POST", f"/staff/users/{admin.user.id}/unlock"), "cannot_unlock_self"
+    )
+
+
+def test_stf12_every_break_glass_route_is_in_the_contract_and_refuses_an_admin(client, admin):
+    expected = CONTRACT["breakGlass"]
+    published = [path for path in client.app.openapi()["paths"] if "break-glass" in path]
+    assert sorted(re.sub(r"\{\w+\}", "{id}", path) for path in published) == expected["routes"]
+    for route in expected["routes"]:
+        response = client.post(
+            route.replace("{id}", str(admin.user.id)),
+            json={"reason": "Checking that an admin is refused here."},
+            headers=admin.headers,
+        )
+        assert response.status_code == expected["status"]
+        assert response.json()["detail"]["code"] == expected["code"]
+
+
+def test_unlocking_an_unknown_account_is_not_found(client, admin):
+    detail(call(client, admin, "POST", "/staff/users/999999/unlock"), "not_found")
+
+
+def test_a_lockout_shows_as_locked_and_alerts_with_exactly_the_contract_fields(
+    client, clock, db, settings, admin
+):
+    """AUTH-25, AUTH-23; no patient identity: an alert is an id, kind, account id and time."""
+    locked = make_staff(db, settings)
+    fail_logins(client, clock, locked, 5)
+    rows = ok(call(client, admin, "GET", "/admin/users"))["users"]
+    assert {row["id"]: row["locked"] for row in rows} == {admin.user.id: False, locked.id: True}
+
+    alerts = ok(call(client, admin, "GET", "/staff/alerts"))["alerts"]
+    assert [sorted(alert) for alert in alerts] == [sorted(CONTRACT["alertFields"])]
+    assert [alert["kind"] for alert in alerts] == CONTRACT["alertKinds"]
+    assert alerts[0]["user_id"] == locked.id
+    assert datetime.fromisoformat(alerts[0]["created_at"]).utcoffset().total_seconds() == 0
+
+    ok(call(client, admin, "POST", f"/staff/users/{locked.id}/unlock"))
+    rows = ok(call(client, admin, "GET", "/admin/users"))["users"]
+    assert not any(row["locked"] for row in rows)
