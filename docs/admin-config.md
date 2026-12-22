@@ -7,7 +7,7 @@ officer, `401` with no session). The rules live in `backend/app/admin_config.py`
 
 Every change runs in one transaction with its audit entry (`admin.<thing>.<verb>`, actor
 `user:<id>`, `before` and `after`). A refused change leaves nothing behind. Audit entries never
-hold passwords, TOTP secrets, names or email addresses.
+hold passwords, TOTP secrets, or an account's name or email address.
 
 Screens (issue #171): the admin portal is `frontend/admin.html` (`/admin.html` in the dev server). It
 signs in through `POST /staff/auth/login` with the authenticator code and takes only the `admin`
@@ -31,8 +31,8 @@ Add service screens. Changing a doctor's shift is available through the API (`sh
 `PATCH /admin/doctors/{id}`, #184) with no screen yet; changing a doctor's specialty has no route
 yet (#185). `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
 optional text of a typed policy can be changed but not removed once set. Users,
-reports and monitoring are still API-only until their pages land, no route reads the audit log
-yet, so there is no audit view (#174), and retention has no route or screen yet (#175). All the wording on the pages is in
+reports, monitoring and the audit log (`GET /admin/audit`, #174) are still API-only until their
+pages land, and retention has no route or screen yet (#175). All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
 
 | What | Route | Notes |
@@ -44,11 +44,45 @@ yet, so there is no audit view (#174), and retention has no route or screen yet 
 | Services and prices | `GET/POST /admin/services`, `PATCH /admin/services/{id}` | The price is the "from" price the catalog quotes. A new service starts on sale. |
 | Specialties | `GET /admin/specialties` | Each specialty's `id` and `name`, in name order, for choosing one when adding a doctor or a service. Read-only. |
 | Per-doctor price | `PUT /admin/doctors/{doctor_id}/services/{service_id}` | `{"price_override": "900.00"}` sets it, `null` clears it. Also offers the service from that doctor. |
-| Unassign a service | `DELETE /admin/doctors/{doctor_id}/services/{service_id}` | Stops offering it from that doctor and clears their override. `404` if they do not offer it; refused (`409`, a count only) while that doctor has confirmed appointments for the service that have not ended. Audited as `doctor_service.unassign`. |
+| Unassign a service | `DELETE /admin/doctors/{doctor_id}/services/{service_id}` | Stops offering it from that doctor and clears their override. `404` if they do not offer it; refused (`409`, a count only) while that doctor has confirmed appointments for the service that have not ended. Audited as `admin.doctor_service.unassign`. |
 | Policies | `GET /admin/policies`, `PUT /admin/policies/{key}` | Typed values for the keys the backend reads (`POLICY_RULES`), text for any other key. Gates read the table on every request, so a new value applies at once. Saving the current value changes nothing. |
 | Accounts | `GET/POST /admin/users` | Staff (one branch) or admin. The response carries the TOTP secret and `otpauth://` link once; nothing returns them again. A second branch means a second account. |
+| Audit log | `GET /admin/audit` | Configuration changes and staff-account events, newest first, with `before` and `after`. See below. Read-only. |
 
 Prices and policy text are versioned. `price_versions` has one numbered history per service
 price and one per doctor override (a null price is a cleared override); `policy_versions` has
 one per policy. Something that existed before its first admin change becomes version 1 with no
 author. The audit log records who changed what.
+
+## Reading the audit log
+
+`GET /admin/audit` takes these optional filters:
+
+- `start` and `end`: instants with a timezone (`2026-03-02T00:00:00+05:30`), start included, end
+  excluded. A bare date is refused (`422`), because the log covers every branch's timezone.
+- `actor`: the exact actor as served, such as `user:12`, or `unknown` for logins with an email that
+  matches no account.
+- `action`: a prefix, such as `admin.doctor` or `staff.login`.
+- `limit`: 50 by default, 100 at most (`422` above that).
+- `before`: the previous page's `next_before`, which is `null` on the last page.
+
+It serves only the exact action names in `ADMIN_VISIBLE_ACTIONS` (`backend/app/audit.py`): the
+`admin.*` changes on this page, schedule changes made by staff (`doctor.shift_changed`,
+`working_hours.changed`, `time_off.created`, `time_off.removed`), agent rollout changes
+(`rollout.canary`, `rollout.promote`, `rollout.rollback`, `rollout.disable`, `rollout.enable`), and
+staff logins, logouts, locks and unlocks. A new action stays hidden until it is added there, after a
+check that its rows cannot hold patient data. The reason typed for a break-glass unlock is left out
+of the response, since it is free text. The reason typed for time off is never in the audit log.
+
+A login entry shows the account and the outcome only (`result`, with a fixed `reason` code on a
+failure). Hashed IP addresses are not served, and a login with an unknown email has the actor
+`unknown` in place of the hash of that email. Both hashes stay in `audit_log`, so the route can be
+widened later if admins need to correlate suspicious logins.
+An unlock run from the command line has the actor `operations:<operator>`, the name that the operator
+gave (see [staff-auth.md](staff-auth.md)).
+
+Not served because the rows carry account, profile, appointment or ticket ids, phone digits or
+typed reasons: `account.*`, `walk_in.*`, `privacy.*`, `appointment.*`, `booking.*`, `hold.*`,
+`reschedule.discarded`, `cancel.discarded`, `waitlist.*`, `handoff.*` and `consent.*`.
+Also not served: `rollout.state_unreadable`, because it is a system fault, not a configuration
+change, and its reason comes from an exception.
