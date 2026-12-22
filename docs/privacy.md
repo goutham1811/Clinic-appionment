@@ -7,12 +7,12 @@ Plan sections 8.7 and 12 (D35, D54). Rules live in `backend/app/privacy.py` and
 - **Retention:** every class in the `retention` table has a purger. An admin changes
   `keep_days` with `PUT /admin/retention/{data_class}` (see [admin-config.md](admin-config.md)) and the
   next run follows it; no code change. `memory_fact` is NULL (kept until the patient deletes it), and
-  the route refuses to give it a period.
-- **Waitlist:** an entry is kept 30 days after its window ends, then removed (class
+  the route refuses to give it a period. The default periods are in plan section 12.
+- **Waitlist:** an entry is removed once its period after the window's end is over (class
   `expired_waitlist_entry`). Entries inside their window are never touched. Existing databases need
   the defaults re-installed to get the row; see plan D58.
-- **Chats:** `chat_messages` holds the transcript (90 days). `outage_records` and
-  `anonymous_urgent_counts` are content-free operational records (3 years).
+- **Chats:** `chat_messages` holds the transcript (class `chat_transcript`). `outage_records` and
+  `anonymous_urgent_counts` are content-free operational records (class `operational_record`).
 - **Memory:** `GET /account/memory`, `DELETE /account/memory/{id}`, `DELETE /account/memory`.
   Another account's fact answers `404`.
 - **Deletion:** `POST /account/deletion-request` deletes chats, memory, ticket text, waitlist rows,

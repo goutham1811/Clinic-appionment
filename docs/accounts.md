@@ -33,4 +33,4 @@ Plan sections 6, 9.7 and 12 (D3, D10, D15, D23, D30). Rules live in `backend/app
   signs out the account's sessions and writes `account.phone_changed` to the audit log with only the
   last four digits of each number.
 - Read-back codes are stored as keyed hashes in `phone_read_backs` and deleted with the OTP request
-  log (30 days).
+  log (class `otp_request_log`).
