@@ -39,6 +39,7 @@ ADMIN_VISIBLE_ACTIONS = (
     "admin.policy.create",
     "admin.policy.update",
     "admin.user.create",
+    "admin.user.update",
     "doctor.shift_changed",
     "working_hours.changed",
     "time_off.created",

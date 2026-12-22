@@ -261,6 +261,18 @@ class UserCreate(Body):
         return self
 
 
+class UserUpdate(Patch):
+    role: Literal["staff", "admin"] | None = None
+    active: bool | None = None
+    branch_id: int | None = None  # the branch of an admin who becomes staff
+
+    @model_validator(mode="after")
+    def branch_goes_with_the_staff_role(self) -> "UserUpdate":
+        if self.branch_id is not None and self.role != "staff":
+            raise ValueError("a branch is sent only with the staff role")
+        return self
+
+
 # ---- branches ----
 
 
@@ -463,6 +475,12 @@ def create_user(body: UserCreate, admin: Admin, request: Request) -> dict:
         "totp_secret": created.totp_secret,
         "provisioning_uri": created.provisioning_uri,
     }
+
+
+@router.patch("/users/{user_id}")
+def update_user(user_id: int, body: UserUpdate, admin: Admin, request: Request) -> dict:
+    with transaction(request) as conn:
+        return config.update_user(conn, admin.user_id, _now(request), user_id, body.changes())
 
 
 def rollout_agents():

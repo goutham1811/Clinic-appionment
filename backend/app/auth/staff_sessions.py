@@ -52,13 +52,13 @@ def resolve_staff_session(engine: Engine, token: str, now: datetime) -> StaffSes
     with engine.begin() as conn:
         row = conn.execute(
             text(
-                "SELECT s.id, s.last_seen_at, u.id AS user_id, u.role, u.branch_id, u.locked_until "
-                "FROM staff_sessions s JOIN users u ON u.id = s.user_id "
+                "SELECT s.id, s.last_seen_at, u.id AS user_id, u.role, u.branch_id, "
+                "u.locked_until, u.active FROM staff_sessions s JOIN users u ON u.id = s.user_id "
                 "WHERE s.token_hash = :t FOR UPDATE OF s"
             ),
             {"t": hash_token(token)},
         ).one_or_none()
-        if row is None:
+        if row is None or not row.active:
             raise Unauthenticated
         if row.locked_until is not None and row.locked_until > now:
             raise Unauthenticated

@@ -115,6 +115,7 @@ ADMIN_ROUTES = [
     ("GET", "/admin/services"),
     ("GET", "/admin/users"),
     ("POST", "/admin/users"),
+    ("PATCH", "/admin/users/1"),
 ]
 
 
