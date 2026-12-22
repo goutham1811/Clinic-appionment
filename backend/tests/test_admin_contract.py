@@ -652,7 +652,7 @@ def test_unlocking_an_unknown_account_is_not_found(client, admin):
 def test_a_lockout_shows_as_locked_and_alerts_with_exactly_the_contract_fields(
     client, clock, db, settings, admin
 ):
-    """AUTH-25, AUTH-23, and no patient identity: an alert is an id, a kind, an account id and a time."""
+    """AUTH-25, AUTH-23; no patient identity: an alert is an id, kind, account id and time."""
     locked = make_staff(db, settings)
     fail_logins(client, clock, locked, 5)
     rows = ok(call(client, admin, "GET", "/admin/users"))["users"]

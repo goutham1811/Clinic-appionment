@@ -3,8 +3,8 @@
 Plan section 12 (D21, D39, D47). This page is how staff, admin and privacy-officer logins
 work, and the break-glass step for a locked last admin. The rules live in
 `backend/app/auth/staff.py` and are tested in `backend/tests/test_staff_auth.py` and
-`test_staff_lockout.py`. There is no doctor login in v1 (D22): only `staff`, `admin` and
-`privacy_officer` accounts can hold a password and an authenticator secret.
+`test_staff_lockout.py`. There is no doctor login in v1 (D22): only `staff`, `admin`,
+`privacy_officer` and `agent_operator` accounts can hold a password and an authenticator secret.
 
 ## Sign-in
 
@@ -47,7 +47,7 @@ is locked.
 
 | Who | How | Rules |
 |---|---|---|
-| An admin | `POST /staff/users/{id}/unlock` | Works on staff, admin and privacy-officer accounts. An admin can unlock another admin, never their own account (`403`). Audited as `staff.unlock`. |
+| An admin | `POST /staff/users/{id}/unlock` | Works on staff, admin, privacy-officer and agent-operator accounts. An admin can unlock another admin, never their own account (`403`). Audited as `staff.unlock`. |
 | The privacy officer | `POST /staff/users/{id}/break-glass-unlock` with a `reason` | Only for an admin account that is the last one able to sign in. Refused with `409` when another admin is not locked. A reason under 20 characters is refused. Audited as `staff.break_glass_unlock` with the reason. |
 | Operations | `python -m app.auth.break_glass` (below) | Same rules and audit as the privacy officer, for when no officer can sign in. |
 
@@ -75,6 +75,6 @@ from the portal instead.
 ## Creating accounts
 
 `app.auth.staff.create_staff_user` creates a login and returns the TOTP secret and the
-`otpauth://` link once. It refuses any role other than the three above. The admin portal's
-Users page calls it through `POST /admin/users` for staff and admin accounts. A privacy-officer
-account, and the first admin, are created from a Python shell with a database connection.
+`otpauth://` link once. It refuses any role other than the four above. The admin portal's
+Users page calls it through `POST /admin/users` for staff and admin accounts. Privacy-officer
+and agent-operator accounts, and the first admin, are created from a Python shell with a database connection.
