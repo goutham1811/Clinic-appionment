@@ -338,6 +338,27 @@ test.describe("audit log (STF-20)", () => {
     expect(queries(api, "/admin/audit")).toEqual([{ action: "staff" }, { action: "time_off" }]);
   });
 
+  test("the kind that names an admin's shift changes shows one, and the staff portal kinds say whose changes they hold", async ({ page }) => {
+    const api = await start(page, "branches");
+    const row = { at: "2026-03-01T10:00:00+00:00", entity: "doctor", entity_id: "1" };
+    api.audit = [
+      { ...row, id: 9, actor: "user:1", action: "admin.doctor.update", before: { shift_id: 1 }, after: { shift_id: 2 } },
+      { ...row, id: 8, actor: "user:2", action: "doctor.shift_changed", before: { shift_id: 2 }, after: { shift_id: 3 } },
+      { ...row, id: 7, actor: "user:2", action: "working_hours.changed", before: { 0: "06:00-14:00" }, after: { 0: "14:00-22:00" } },
+    ];
+    await goTo(page, "audit");
+    for (const [label, change] of [
+      ["Doctors, the services they offer, and shift changes made by an admin", "Shift number: from 1 to 2"],
+      ["Doctors' shift changes made by staff in the staff portal", "Shift number: from 2 to 3"],
+      ["Doctors' working hours changed by staff in the staff portal", "from 06:00-14:00 to 14:00-22:00"],
+    ]) {
+      await auditForm(page).getByLabel(A.fieldKind).selectOption({ label });
+      await button(page, A.show).click();
+      await expect(entries(page)).toHaveCount(1);
+      await expect(entries(page)).toContainText(change);
+    }
+  });
+
   test("Show reads the accounts again, so an entry by an account added since names them", async ({ page }) => {
     const api = await start(page, "audit");
     await expect(entries(page)).toHaveCount(5);
