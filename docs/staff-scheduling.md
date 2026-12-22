@@ -33,4 +33,5 @@ outside the new availability. Cancelling or moving an appointment expires any st
 reschedule or cancel on it, so a later Confirm cannot overwrite the staff change.
 
 Edits write the rows the availability engine reads, so the next lookup shows them (STF-21).
-Each change is audited with ids only.
+Each change is audited with ids, times and statuses, never names or typed reasons. Admins can read the
+schedule changes, not the appointment ones (see [admin-config.md](admin-config.md#reading-the-audit-log)).

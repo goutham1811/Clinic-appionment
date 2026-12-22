@@ -7,7 +7,7 @@ officer, `401` with no session). The rules live in `backend/app/admin_config.py`
 
 Every change runs in one transaction with its audit entry (`admin.<thing>.<verb>`, actor
 `user:<id>`, `before` and `after`). A refused change leaves nothing behind. Audit entries never
-hold passwords, TOTP secrets, names or email addresses.
+hold passwords, TOTP secrets, or an account's name or email address.
 
 Screens (issue #171): the admin portal is `frontend/admin.html` (`/admin.html` in the dev server). It
 signs in through `POST /staff/auth/login` with the authenticator code and takes only the `admin`
