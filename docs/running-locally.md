@@ -169,7 +169,8 @@ The image check CI runs, locally: from the repository root,
 
 ## What is still missing or limited
 
-- Admin screens: Branches, Shifts, Services and prices (with Add service), Doctors (with Add doctor) and Policies exist. Users, reports and monitoring are API-only until their pages land (issue #171). An audit view of configuration changes has no read route yet (#174), and retention has no route yet (#175). Changing a doctor's shift is available through the API (`shift_id` on `PATCH /admin/doctors/{id}`, #184) with no screen yet; changing a doctor's specialty has no route yet (#185); see [Admin configuration](admin-config.md).
+- Admin portal: some settings are API-only and some have no route yet. The current list is in
+  [Admin configuration](admin-config.md).
 - The Celery worker has its own in-memory fake SMS provider. A message the worker sends (such as a
   reminder) cannot be read with `/__dev/last-sms`, which reads the backend process only. Login
   codes are sent by the backend, so those work.
