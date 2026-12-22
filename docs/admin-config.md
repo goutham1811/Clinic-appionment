@@ -66,12 +66,15 @@ author. The audit log records who changed what.
 - `before`: the previous page's `next_before`, which is `null` on the last page.
 
 It serves only the exact action names in `ADMIN_VISIBLE_ACTIONS` (`backend/app/audit.py`): the
-`admin.*` changes on this page, and staff logins, logouts, locks and unlocks. A new action stays
-hidden until it is added there, after a check that its rows cannot hold patient data. The reason
-typed for a break-glass unlock is left out of the response, since it is free text.
+`admin.*` changes on this page, schedule changes made by staff (`doctor.shift_changed`,
+`working_hours.changed`, `time_off.created`, `time_off.removed`), agent rollout changes
+(`rollout.canary`, `rollout.promote`, `rollout.rollback`, `rollout.disable`, `rollout.enable`), and
+staff logins, logouts, locks and unlocks. A new action stays hidden until it is added there, after a
+check that its rows cannot hold patient data. The reason typed for a break-glass unlock is left out
+of the response, since it is free text. The reason typed for time off is never in the audit log.
 
 Not served because the rows carry account, profile, appointment or ticket ids, phone digits or
 typed reasons: `account.*`, `walk_in.*`, `privacy.*`, `appointment.*`, `booking.*`, `hold.*`,
 `waitlist.*`, `handoff.*`, `consent.*` and the other patient-request actions.
-Also not served, because they are neither admin configuration nor staff-account events:
-`rollout.*`, `time_off.*`, `working_hours.changed` and `doctor.shift_changed`.
+Also not served: `rollout.state_unreadable`, because it is a system fault, not a configuration
+change, and its reason comes from an exception.

@@ -3,8 +3,9 @@ so a change and its audit entry commit together or not at all.
 
 Keep entries free of passwords, codes, phone numbers, email addresses and message text.
 
-``read_admin_audit`` is the admin's view of the log: configuration changes and staff-account
-events only, never a row that can point at a patient.
+``read_admin_audit`` is the admin's view of the log: configuration changes (by admins, by staff to
+doctors' schedules, and by operators to the agent rollout) and staff-account events only, never a
+row that can point at a patient.
 """
 
 import json
@@ -19,6 +20,8 @@ from app.auth.sessions import utc_iso
 # has checked that its rows cannot hold patient data and added it here. Left out because they
 # carry account, profile, appointment or ticket ids, phone digits or typed reasons: account.*,
 # walk_in.*, privacy.*, appointment.*, booking.*, hold.*, waitlist.*, handoff.*, consent.*.
+# rollout.state_unreadable is left out too: it is a system fault, not a configuration change, and
+# its reason comes from an exception.
 ADMIN_VISIBLE_ACTIONS = (
     "admin.branch.create",
     "admin.branch.update",
@@ -35,6 +38,15 @@ ADMIN_VISIBLE_ACTIONS = (
     "admin.policy.create",
     "admin.policy.update",
     "admin.user.create",
+    "doctor.shift_changed",
+    "working_hours.changed",
+    "time_off.created",
+    "time_off.removed",
+    "rollout.canary",
+    "rollout.promote",
+    "rollout.rollback",
+    "rollout.disable",
+    "rollout.enable",
     "staff.login",
     "staff.logout",
     "staff.account_locked",

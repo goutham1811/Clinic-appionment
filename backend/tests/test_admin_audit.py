@@ -1,6 +1,7 @@
 """Issue 174: GET /admin/audit, the audit log an admin may read (stories 60 and 142).
 
-The route serves configuration changes and staff-account events only, by exact action name.
+The route serves configuration changes (admin, staff schedule and agent rollout changes) and
+staff-account events only, by exact action name.
 Every other row family can point at a patient (account, profile and appointment ids, phone
 digits, a typed reason), so it is never served, and neither is a name nobody has reviewed yet
 (STF-08, STF-16). Names, phones and texts here are invented. Assertions on secrets and patient
@@ -59,6 +60,15 @@ SERVED = {
     "admin.policy.create",
     "admin.policy.update",
     "admin.user.create",
+    "doctor.shift_changed",
+    "working_hours.changed",
+    "time_off.created",
+    "time_off.removed",
+    "rollout.canary",
+    "rollout.promote",
+    "rollout.rollback",
+    "rollout.disable",
+    "rollout.enable",
     "staff.login",
     "staff.logout",
     "staff.account_locked",
@@ -86,10 +96,11 @@ NOT_SERVED = [
     "handoff.staff_reply",
     "handoff.staff_view",
     "consent.sms_given",
-    "time_off.created",
-    "working_hours.changed",
-    "doctor.shift_changed",
     "rollout.state_unreadable",
+    "rollout.something_new",
+    "time_off.something_new",
+    "working_hours.something_new",
+    "doctor.something_new",
     "admin.patient.export",
     "admin.branch.create_from_patient",
     "staff.login_for_patient",
@@ -246,6 +257,7 @@ def test_real_patient_and_staff_actions_expose_no_patient_data(
     """Rows the app itself writes, not rows this test invents."""
     patient_phone, new_phone = phone(611), phone(622)
     typed = "Complaint from the patient about a cancelled visit"
+    time_off_reason = "Covering for Test Patient at home"
     new_clinic(client, admin, base)
     with db.begin() as conn:
         account, profile = make_account(conn, patient_phone)
@@ -258,6 +270,7 @@ def test_real_patient_and_staff_actions_expose_no_patient_data(
             shift_id=make_shift(conn, "Day", time(6, 0), time(14, 0)),
             service_ids=[service],
         )
+        evening = make_shift(conn, "Evening", time(14, 0), time(22, 0))
         # Ids far from any staff or configuration id, so finding one can only be a leak.
         conn.execute(text("ALTER SEQUENCE appointments_id_seq RESTART WITH 7654321"))
         appointment = make_appointment(
@@ -269,12 +282,28 @@ def test_real_patient_and_staff_actions_expose_no_patient_data(
             branch_id=branch,
             start_at=datetime(2026, 3, 4, 4, 30, tzinfo=UTC),
         )
-    desk = bearer(login(client, clock, make_staff(db, settings, branch_id=branch)))
+    desk_user = make_staff(db, settings, branch_id=branch)
+    desk = bearer(login(client, clock, desk_user))
     ok(client.post(f"/staff/appointments/{appointment}/cancel", headers=desk))
     changed = {"phone": new_phone, "in_person_check": True}
     ok(client.post(f"/staff/accounts/{account}/phone", json=changed, headers=desk))
     walk_in = {"name": "Walk In Person", "date_of_birth": "1990-01-01"}
     ok(client.post("/staff/walk-ins", json=walk_in, headers=desk), 201)
+    schedule = f"/staff/doctors/{doctor}"
+    away = {
+        "start_at": "2026-03-05T04:30:00Z",
+        "end_at": "2026-03-05T06:30:00Z",
+        "reason": time_off_reason,
+    }
+    time_off = ok(client.post(f"{schedule}/time-off", json=away, headers=desk), 201)["id"]
+    removed = client.delete(f"{schedule}/time-off/{time_off}", headers=desk)
+    assert removed.status_code == 204
+    hours = {"hours": [{"weekday": 2, "start_time": "07:00", "end_time": "12:00"}]}
+    ok(client.put(f"{schedule}/working-hours", json=hours, headers=desk))
+    ok(client.put(f"{schedule}/shift", json={"shift_id": evening}, headers=desk))
+    operator_user = make_staff(db, settings, role="agent_operator")
+    operator = bearer(login(client, clock, operator_user))
+    ok(client.post("/admin/agent-rollout/faq/disable", headers=operator))
     officer = bearer(login(client, clock, make_staff(db, settings, role="privacy_officer")))
     url = f"/privacy/break-glass/profiles/{profile}"
     ok(client.post(url, json={"reason": typed}, headers=officer))
@@ -292,12 +321,30 @@ def test_real_patient_and_staff_actions_expose_no_patient_data(
     got = ok(response)["entries"]
     assert {e["action"] for e in got} <= SERVED
     assert {"admin.doctor.create", "staff.login"} <= {e["action"] for e in got}
+    by_action = {e["action"]: e for e in got}
+    desk_actor, operator_actor = f"user:{desk_user.id}", f"user:{operator_user.id}"
+    expected = {
+        "time_off.created": (desk_actor, "time_off", str(time_off)),
+        "time_off.removed": (desk_actor, "time_off", str(time_off)),
+        "working_hours.changed": (desk_actor, "doctor", str(doctor)),
+        "doctor.shift_changed": (desk_actor, "doctor", str(doctor)),
+        "rollout.disable": (operator_actor, "agent_rollout", "faq"),
+    }
+    assert expected.keys() <= by_action.keys()
+    for action, who_and_what in expected.items():
+        entry = by_action[action]
+        assert (entry["actor"], entry["entity"], entry["entity_id"]) == who_and_what
+    assert by_action["working_hours.changed"]["after"] == {"2": "07:00-12:00"}
+    assert by_action["doctor.shift_changed"]["after"] == {"shift_id": evening}
+    assert by_action["rollout.disable"]["before"]["disabled"] is False
+    assert by_action["rollout.disable"]["after"]["disabled"] is True
     values = {
         "patient name": "Test Patient",
         "walk-in name": "Walk In Person",
         "old phone": patient_phone,
         "new phone": new_phone,
         "typed reason": typed,
+        "time-off reason": time_off_reason,
         "appointment id": str(appointment),
     }
     assert present(response.text, values) == []
@@ -314,6 +361,8 @@ def test_real_patient_and_staff_actions_expose_no_patient_data(
             "doctor_service",
             "policy",
             "user",
+            "time_off",
+            "agent_rollout",
         }
 
 
