@@ -219,6 +219,7 @@ class DoctorUpdate(Patch):
     display_name: Name | None = None
     bio: Annotated[str, Field(max_length=2000)] | None = None
     active: bool | None = None
+    shift_id: int | None = None
 
 
 class PriceOverride(Body):

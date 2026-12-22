@@ -26,8 +26,9 @@ plain words) and Shifts have screens, and so do:
   API names; the saved notice gives the new version number. No route reads earlier versions.
 
 A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
-the field it is about. Changing a doctor's shift is available on the API only (`shift_id` on
-`PATCH /admin/doctors/{id}`, #181), with no screen yet; changing a doctor's specialty has no route
+the field it is about. `GET /admin/specialties` lists the specialties (#183) for the Add doctor and
+Add service screens. Changing a doctor's shift is available through the API (`shift_id` on
+`PATCH /admin/doctors/{id}`, #184) with no screen yet; changing a doctor's specialty has no route
 yet (#185). `PUT /admin/policies/{key}` refuses an empty or `null` text, so the
 optional text of a typed policy can be changed but not removed once set. Users,
 reports and monitoring are still API-only until their pages land, no route reads the audit log
@@ -39,7 +40,7 @@ yet, so there is no audit view (#174), and retention has no route or screen yet 
 | Branches | `GET/POST /admin/branches`, `PATCH /admin/branches/{id}` | A new branch is **inactive**. Staffed hours are `{"days": "daily" or ["mon".."sun"], "from": "HH:MM", "to": "HH:MM" or "24:00"}`, the form the handoff desk reads (`app/staffed_hours.py`). |
 | Go live | `POST /admin/branches/{id}/activate`, `.../deactivate` | Activation needs staffed hours and an active doctor (`422`, with `missing`). From then on `/branches`, `/doctors` and `/availability` offer it: no deploy. Deactivation is refused while confirmed appointments are upcoming (`409`, a count only). |
 | Shifts | `GET/POST /admin/shifts`, `PATCH /admin/shifts/{id}` | Start and end must differ (`422`, also on a patch). A shift that doctors work cannot be edited (`409 shift_in_use`): changing a doctor's hours with appointments booked is the staff conflict check (D9). |
-| Doctors | `GET/POST /admin/doctors`, `GET/PATCH /admin/doctors/{id}` | `GET /admin/doctors/{id}` adds `working_hours` (branch-local `weekday`, `start_time`, `end_time`) and the assigned `services` with price and `price_override`; configuration only, `404` if unknown. Creating one generates `working_hours` from the shift for the chosen weekdays (default all seven). Deactivation is refused with upcoming appointments. |
+| Doctors | `GET/POST /admin/doctors`, `GET/PATCH /admin/doctors/{id}` | `GET /admin/doctors/{id}` adds `working_hours` (branch-local `weekday`, `start_time`, `end_time`) and the assigned `services` with price and `price_override`; configuration only, `404` if unknown. Creating one generates `working_hours` from the shift for the chosen weekdays (default all seven). Deactivation is refused with upcoming appointments. A `shift_id` patch regenerates `working_hours` from the new shift on the weekdays the doctor works now and is refused with the staff conflict list (`409 appointment_conflicts`, D9) while confirmed appointments would be stranded; `404` for an unknown shift. It is audited as `admin.doctor.update` with the shift before and after. |
 | Services and prices | `GET/POST /admin/services`, `PATCH /admin/services/{id}` | The price is the "from" price the catalog quotes. A new service starts on sale. |
 | Specialties | `GET /admin/specialties` | Each specialty's `id` and `name`, in name order, for choosing one when adding a doctor or a service. Read-only. |
 | Per-doctor price | `PUT /admin/doctors/{doctor_id}/services/{service_id}` | `{"price_override": "900.00"}` sets it, `null` clears it. Also offers the service from that doctor. |
