@@ -8,9 +8,9 @@ import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "
 // STF-19 (a policy value change, with the API's typed refusals in plain words), STF-08 and STF-16 (no
 // patient data on any screen), NFR-17 (keyboard walks here; the axe scan is in a11y.spec.js). STF-20
 // (audit before and after) is the backend's test_stf20_* in backend/tests/test_admin_config.py.
-// Adding a service or a doctor is in admin-create.spec.js. Not built: a screen to change a doctor's
-// shift or specialty (the API takes both, see docs/admin-config.md); for want of a route, removing a
-// typed policy's text once set (the API refuses an empty or null text).
+// Adding a service or a doctor is in admin-create.spec.js. A doctor's shift change is
+// in admin-reports.spec.js and their specialty change in admin-specialty.spec.js. Not built, for want of
+// a route: removing a typed policy's text once set (the API refuses an empty or null text).
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
 const status = (page) => page.getByRole("status");
@@ -635,6 +635,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await focusIs(page, rao.hide); // the same button, now to hide them
     await tab(page, rao.off);
     await tab(page, fill(T.doctors.changeShift, { name: RAO }));
+    await tab(page, fill(T.doctors.changeSpecialty, { name: RAO }));
     const general = { set: fill(T.doctors.setPrice, { name: "General consultation" }), unassign: fill(T.doctors.unassign, { name: "General consultation" }) };
     // The services are in name order: Follow-up visit (with its own price) comes first.
     for (const label of [T.doctors.setPrice, T.doctors.clearPrice, T.doctors.unassign]) await tab(page, fill(label, { name: "Follow-up visit" }));

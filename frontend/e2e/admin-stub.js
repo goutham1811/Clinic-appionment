@@ -116,6 +116,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     ],
     policyMinimum: { booking_window_days: 1, min_notice_hours: 0 }, // the backend's POLICY_RULES for these keys
     doctorUpcoming: 0, // confirmed upcoming appointments that block a doctor's deactivation or an unassign
+    specialtyUpcoming: 0, // confirmed upcoming appointments for the old specialty's services that block a move to another
     doctorBranches: new Set([1]), // branches with an active doctor
     shiftsInUse: new Set([1]),
     upcoming: 0, // confirmed upcoming appointments that block a deactivation
@@ -475,6 +476,13 @@ function configRoute(state, method, path, body, query) {
       if (body.display_name !== undefined && !String(body.display_name).trim()) return fieldError("display_name");
       if (body.active === false && doctor.active && state.doctorUpcoming)
         return refusal("has_upcoming_appointments", "Move or cancel this doctor's upcoming appointments first.", { upcoming_appointments: state.doctorUpcoming });
+      if (body.specialty_id !== undefined && body.specialty_id !== doctor.specialty_id) {
+        if (!state.specialties.some((s) => s.id === body.specialty_id)) return refusal("not_found", `No such specialty: ${body.specialty_id}.`);
+        if (state.specialtyUpcoming)
+          return refusal("has_upcoming_appointments", "Move or cancel this doctor's upcoming appointments for the current specialty's services first.", { upcoming_appointments: state.specialtyUpcoming });
+        const assigned = details(state, doctor).services.filter((l) => state.services.find((s) => s.id === l.service_id).specialty_id === doctor.specialty_id);
+        if (assigned.length) return refusal("specialty_services_assigned", "Unassign this doctor's services of the current specialty first.", { services: assigned.map((l) => pick(CONTRACT.specialtyServiceFields, l)) });
+      }
       if (body.shift_id !== undefined) {
         const shift = state.shifts.find((s) => s.id === body.shift_id);
         if (!shift) return refusal("not_found", `No such shift: ${body.shift_id}.`);

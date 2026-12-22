@@ -230,11 +230,91 @@ function ShiftForm({ doctor, shifts, onSave, onCancel }) {
   );
 }
 
-// The working days, the shift (which can be changed) and the services a doctor offers, from
+// Another specialty for a doctor, behind a confirm step. The specialty they have now is chosen to begin
+// with. The question stands in place of the buttons, so a double click on Save cannot answer it, and
+// another choice takes it back. `onSave` answers false when the API refused: the choice stays.
+function SpecialtyForm({ doctor, specialties, onSave, onCancel }) {
+  const [specialtyId, setSpecialtyId] = useState(String(doctor.specialty_id));
+  const [invalid, setInvalid] = useState(null);
+  const [asking, setAsking] = useState(false);
+  const { notify, pending } = useAdmin();
+  const own = useFocusTargets("specialty_id");
+  const title = fill(text.doctors.specialtyTitle, { name: doctor.display_name });
+  const nameOf = (id) => specialties.find((s) => s.id === Number(id))?.name;
+  const choose = (value) => {
+    if (pending) return;
+    setSpecialtyId(value);
+    setAsking(false);
+  };
+  const submit = (event) => {
+    event.preventDefault();
+    if (pending) return;
+    setInvalid(specialtyId === "" ? "specialty_id" : null);
+    if (specialtyId === "") {
+      own.focusAfterRender("specialty_id");
+      return notify("error", text.doctors.specialtyFirst);
+    }
+    if (Number(specialtyId) === doctor.specialty_id) return onSave(doctor.specialty_id);
+    setAsking(true);
+    own.focusAfterRender("keep"); // never the confirm action
+  };
+  const keep = () => {
+    setAsking(false);
+    own.focusAfterRender("save");
+  };
+  const confirm = async () => {
+    if ((await onSave(Number(specialtyId))) !== false) return;
+    setAsking(false);
+    own.focusAfterRender("specialty_id");
+  };
+  return (
+    <div className="space-y-3 rounded border border-slate-300 bg-slate-50 p-3 break-words">
+      <form aria-label={title} onSubmit={submit} className="space-y-3">
+        <p className="font-semibold">{title}</p>
+        <p>{text.doctors.specialtyHelp}</p>
+        <Select
+          id={`specialty-${doctor.id}`}
+          label={text.doctors.fieldSpecialty}
+          empty={text.doctors.chooseSpecialty}
+          options={specialties.map((s) => ({ id: s.id, label: s.name }))}
+          value={specialtyId}
+          onChange={choose}
+          inputRef={own.register("specialty_id")}
+          aria-disabled={pending}
+          {...marks(invalid, "specialty_id")}
+        />
+        {!asking && (
+          <div className="flex flex-wrap gap-2">
+            <button ref={own.register("save")} aria-disabled={pending} className={primary}>
+              {text.common.save}
+            </button>
+            <button type="button" onClick={() => pending || onCancel()} aria-disabled={pending} className={secondary}>
+              {text.common.cancel}
+            </button>
+          </div>
+        )}
+      </form>
+      {asking && (
+        <Confirm
+          title={fill(text.doctors.specialtyConfirmTitle, { name: doctor.display_name, specialty: nameOf(specialtyId) })}
+          body={fill(text.doctors.specialtyConfirmBody, { from: nameOf(doctor.specialty_id) })}
+          keep={text.doctors.specialtyKeep}
+          yes={text.doctors.specialtyYes}
+          onKeep={keep}
+          onYes={confirm}
+          keepRef={own.register("keep")}
+          pending={pending}
+        />
+      )}
+    </div>
+  );
+}
+
+// The working days, the shift and specialty (which can be changed) and the services a doctor offers, from
 // GET /admin/doctors/{id}, with the per-doctor price (set or cleared), unassigning behind a confirm step, and offering another service.
 // Which row has its price form or its unassign confirm open is the page's state, so the page's focus
 // targets move focus after every change to it.
-function DoctorDetails({ doctor, details, shifts, services, focus, actions, pending, rowMode, setRowMode }) {
+function DoctorDetails({ doctor, details, shifts, specialties, services, focus, actions, pending, rowMode, setRowMode }) {
   const mine = (type) => (rowMode?.type === type && rowMode.doctorId === doctor.id ? rowMode.serviceId : null);
   const priceFor = mine("price"); // the service whose price form is open
   const confirming = mine("unassign"); // the service whose unassign is being confirmed
@@ -267,6 +347,11 @@ function DoctorDetails({ doctor, details, shifts, services, focus, actions, pend
     setRowMode(null);
     focus.focusAfterRender(`shift:${doctor.id}`);
   };
+  const changingSpecialty = rowMode?.type === "specialty" && rowMode.doctorId === doctor.id;
+  const closeSpecialty = () => {
+    setRowMode(null);
+    focus.focusAfterRender(`specialty:${doctor.id}`);
+  };
 
   return (
     <div role="region" aria-label={fill(text.doctors.detailsLabel, { name: doctor.display_name })} className="space-y-3 border-t border-slate-200 pt-3">
@@ -287,6 +372,13 @@ function DoctorDetails({ doctor, details, shifts, services, focus, actions, pend
       ) : (
         <button ref={focus.register(`shift:${doctor.id}`)} onClick={() => setRowMode({ type: "shift", doctorId: doctor.id })} className={secondary}>
           {fill(text.doctors.changeShift, { name: doctor.display_name })}
+        </button>
+      )}
+      {changingSpecialty ? (
+        <SpecialtyForm doctor={doctor} specialties={specialties} onSave={actions.setSpecialty} onCancel={closeSpecialty} />
+      ) : (
+        <button ref={focus.register(`specialty:${doctor.id}`)} onClick={() => setRowMode({ type: "specialty", doctorId: doctor.id })} className={secondary}>
+          {fill(text.doctors.changeSpecialty, { name: doctor.display_name })}
         </button>
       )}
       <h3 ref={focus.register(`services:${doctor.id}`)} tabIndex={-1} className="font-semibold focus:outline-none">
@@ -353,7 +445,7 @@ export default function Doctors() {
   const [editing, setEditing] = useState(null); // the id of the doctor whose form is open
   const [confirming, setConfirming] = useState(null); // the id of the doctor being deactivated
   const [details, setDetails] = useState({}); // doctor id -> "loading", "failed" or the API's details
-  const [rowMode, setRowMode] = useState(null); // { type: "price" or "unassign", doctorId, serviceId }
+  const [rowMode, setRowMode] = useState(null); // { type: "price", "unassign", "shift" or "specialty", doctorId, and the serviceId for the first two }
   const opened = useRef(new Map()); // doctor id -> the number of the details request still wanted; a late or older answer is dropped
   const asked = useRef(0);
   const focus = useFocusTargets();
@@ -509,6 +601,35 @@ export default function Doctors() {
         focus.focusAfterRender(`days:${doctor.id}`); // the form is gone; the days stay while the new hours load
         if ((await readHours(doctor.id)) === "failed") focus.focusAfterRender(`h:${doctor.id}`);
       }),
+    setSpecialty: (specialtyId) =>
+      run(async () => {
+        const closeForm = () => {
+          setRowMode((mode) => (mode?.type === "specialty" && mode.doctorId === doctor.id ? null : mode));
+          focus.focusAfterRender(`specialty:${doctor.id}`);
+        };
+        if (specialtyId === doctor.specialty_id) {
+          closeForm();
+          notify("saved", text.common.nothingChanged);
+          return true;
+        }
+        try {
+          const updated = await call(`/admin/doctors/${doctor.id}`, { method: "PATCH", body: { specialty_id: specialtyId } });
+          put(updated);
+          closeForm();
+          notify("saved", fill(text.doctors.specialtyChanged, { doctor: updated.display_name, specialty: names.specialties.get(updated.specialty_id)?.name }));
+          return true;
+        } catch (error) {
+          notify(
+            "error",
+            explain(error, {
+              not_found: text.doctors.specialtyGone,
+              has_upcoming_appointments: text.doctors.specialtyUpcoming,
+              specialty_services_assigned: text.doctors.specialtyServices,
+            }),
+          );
+          return false;
+        }
+      }),
     setPrice: (link, price, focusKey) =>
       run(async () => {
         try {
@@ -612,7 +733,7 @@ export default function Doctors() {
               </h2>
               <p className={doctor.active ? "font-medium text-green-900" : "font-medium text-amber-900"}>{doctor.active ? text.doctors.statusActive : text.doctors.statusInactive}</p>
               {branch && <p>{fill(text.doctors.branch, { name: branch.name })}</p>}
-              {specialty && <p>{fill(text.doctors.specialty, { name: specialty.name })}</p>}
+              {specialty && <p className="break-words">{fill(text.doctors.specialty, { name: specialty.name })}</p>}
               {shift && <p>{fill(text.doctors.shift, { name: shift.name, start: shift.start_time, end: shift.end_time })}</p>}
               {doctor.bio && <p className="break-words">{fill(text.doctors.bio, { bio: doctor.bio })}</p>}
               {editing === doctor.id ? (
@@ -649,7 +770,7 @@ export default function Doctors() {
                   pending={pending}
                 />
               )}
-              {shown && <DoctorDetails doctor={doctor} details={details[doctor.id]} shifts={[...names.shifts.values()]} services={services} focus={focus} actions={detailActions(doctor)} pending={pending} rowMode={rowMode} setRowMode={setRowMode} />}
+              {shown && <DoctorDetails doctor={doctor} details={details[doctor.id]} shifts={[...names.shifts.values()]} specialties={[...names.specialties.values()]} services={services} focus={focus} actions={detailActions(doctor)} pending={pending} rowMode={rowMode} setRowMode={setRowMode} />}
             </li>
           );
         })}
