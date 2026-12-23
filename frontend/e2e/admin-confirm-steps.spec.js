@@ -436,8 +436,99 @@ test.describe("a shift another admin changed meanwhile", () => {
     await openShift(page);
     moveRao(api);
     await button(shiftForm(page), T.common.save).dblclick();
+    await expect(alert(page)).toHaveText(fill(D.shiftMoved, { doctor: RAO, shift: "Overnight" }));
     await expect(card(page, RAO)).toContainText(fill(D.shift, { name: "Overnight", start: "22:00", end: "06:00" }));
     expect(calls(api, PATCH_RAO)).toBe(0);
+    expect(api.doctors[0].shift_id).toBe(2);
+  });
+
+  test("the second press of a slow double click, after the new shift came, does not take the message away", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openShift(page);
+    moveRao(api);
+    const save = button(shiftForm(page), T.common.save);
+    const field = shiftForm(page).getByLabel(D.fieldShift);
+    await save.click();
+    await expect(alert(page)).toHaveText(fill(D.shiftMoved, { doctor: RAO, shift: "Overnight" }));
+    await expect(save).toHaveAttribute("aria-disabled", "false");
+    const reads = calls(api, "GET /admin/doctors/1");
+    await secondPressOn(page, T.common.save);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 200))); // time for a wrong answer to show
+    await expect(alert(page)).toHaveText(fill(D.shiftMoved, { doctor: RAO, shift: "Overnight" }));
+    await expect(status(page)).toHaveText("");
+    await expect(field).toHaveValue("2");
+    expect(await shiftForm(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    expect(calls(api, "GET /admin/doctors/1")).toBe(reads);
+    expect(calls(api, PATCH_RAO)).toBe(0);
+    await save.focus();
+    await page.keyboard.press("Enter"); // a key press is never a second press
+    await expect(status(page)).toHaveText(T.common.nothingChanged);
+    await expect(shiftForm(page)).toHaveCount(0);
+    expect(calls(api, PATCH_RAO)).toBe(0);
+  });
+
+  const AFTERNOON = { name: "Afternoon", start: "14:00", end: "22:00" };
+  const moveRaoToNewShift = (api) => {
+    api.shifts.push({ id: 7, name: AFTERNOON.name, start_time: AFTERNOON.start, end_time: AFTERNOON.end, crosses_midnight: false });
+    api.doctors[0].shift_id = 7;
+    api.hours[1] = api.hours[1].map((h) => ({ ...h, start_time: AFTERNOON.start, end_time: AFTERNOON.end }));
+  };
+
+  test("a shift added after this page loaded is named in the message, on the card and in the form", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openShift(page);
+    const field = shiftForm(page).getByLabel(D.fieldShift);
+    moveRaoToNewShift(api);
+    await button(shiftForm(page), T.common.save).click();
+    await expect(alert(page)).toHaveText(fill(D.shiftMoved, { doctor: RAO, shift: AFTERNOON.name }));
+    await expect(card(page, RAO)).toContainText(fill(D.shift, AFTERNOON));
+    await expect(card(page, RAO)).toContainText(dayLine("mon", AFTERNOON.start, AFTERNOON.end));
+    await expect(field).toHaveValue("7");
+    await expect(field.locator("option:checked")).toHaveText(fill(D.shiftOption, AFTERNOON));
+    await expect(field).toBeFocused();
+    expect(calls(api, PATCH_RAO)).toBe(0);
+    expect(await strangers(page, api)).toEqual([]);
+  });
+
+  test("a new shift that cannot be loaded is said in words, with no blank name, and Save tries again", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openShift(page);
+    const field = shiftForm(page).getByLabel(D.fieldShift);
+    moveRaoToNewShift(api);
+    const held = await holdBack(page, "GET /admin/shifts", true);
+    held.release();
+    await button(shiftForm(page), T.common.save).click();
+    await expect(alert(page)).toHaveText(fill(D.shiftMovedUnread, { doctor: RAO }));
+    await expect(status(page)).toHaveText("");
+    await expect(field.locator("option:checked")).toHaveText(fill(D.shiftOption, { name: "Morning", start: "06:00", end: "14:00" }));
+    await expect(field).toBeFocused();
+    await expect(card(page, RAO)).toContainText(fill(D.shift, { name: "Morning", start: "06:00", end: "14:00" }));
+    expect(calls(api, PATCH_RAO)).toBe(0);
+    expect(await strangers(page, api)).toEqual([]);
+    await page.unroute("**/admin/shifts");
+    await button(shiftForm(page), T.common.save).click();
+    await expect(alert(page)).toHaveText(fill(D.shiftMoved, { doctor: RAO, shift: AFTERNOON.name }));
+    await expect(field).toHaveValue("7");
+    expect(calls(api, PATCH_RAO)).toBe(0);
+  });
+
+  test("a shift chosen after the doctor went to a new one is still saved, and a refusal leaves the new one on the card", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openShift(page);
+    moveRaoToNewShift(api);
+    await shiftForm(page).getByLabel(D.fieldShift).selectOption({ label: OVERNIGHT });
+    const refused = await holdBack(page, PATCH_RAO, true);
+    refused.release();
+    await button(shiftForm(page), T.common.save).click();
+    await expect(alert(page)).toHaveText(T.common.genericError);
+    await expect(card(page, RAO)).toContainText(fill(D.shift, AFTERNOON));
+    await page.unroute("**/admin/doctors/1");
+    await button(shiftForm(page), T.common.save).click();
+    await expect(status(page)).toHaveText(fill(D.shiftChanged, { doctor: RAO, shift: "Overnight" }));
     expect(api.doctors[0].shift_id).toBe(2);
   });
 

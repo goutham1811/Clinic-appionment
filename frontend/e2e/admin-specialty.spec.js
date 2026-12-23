@@ -190,6 +190,33 @@ test.describe("a doctor's specialty", () => {
       expect(calls(api, PATCH_IYER)).toBe(1);
     });
 
+    test("the second press of a slow double click, after the new specialty came, does not take the message away", async ({ page }) => {
+      const api = await start(page);
+      await openForm(page);
+      movedTo(api, 3);
+      const save = button(form(page), T.common.save);
+      await save.click();
+      await expect(alert(page)).toHaveText(fill(D.specialtyMoved, { doctor: IYER, specialty: "Paediatrics" }));
+      await expect(save).toHaveAttribute("aria-disabled", "false");
+      const reads = calls(api, "GET /admin/doctors/2");
+      const box = await save.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 200))); // time for a wrong answer to show
+      await expect(alert(page)).toHaveText(fill(D.specialtyMoved, { doctor: IYER, specialty: "Paediatrics" }));
+      await expect(status(page)).toHaveText("");
+      await expect(choice(page)).toHaveValue("3");
+      expect(await form(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      expect(calls(api, "GET /admin/doctors/2")).toBe(reads);
+      expect(calls(api, PATCH_IYER)).toBe(0);
+      await save.focus();
+      await page.keyboard.press("Enter"); // a key press is never a second press
+      await expect(status(page)).toHaveText(T.common.nothingChanged);
+      await expect(form(page)).toHaveCount(0);
+      expect(calls(api, PATCH_IYER)).toBe(0);
+    });
+
     test("the question names the specialty the doctor has now", async ({ page }) => {
       const api = await start(page);
       await openForm(page);

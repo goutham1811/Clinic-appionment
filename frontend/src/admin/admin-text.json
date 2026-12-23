@@ -259,6 +259,7 @@
     "shiftHelp": "The working days stay the same. The hours on each day become the new shift's hours. A doctor with no working days gets every day.",
     "shiftChanged": "{doctor} now works the shift {shift}.",
     "shiftMoved": "This form showed an old shift, so this attempt saved nothing. {doctor} works the shift {shift} now. To change it, choose another shift.",
+    "shiftMovedUnread": "This form showed an old shift, so this attempt saved nothing. {doctor} works another shift now, but we could not load it. Try again.",
     "shiftGone": "That doctor or shift no longer exists. Reload the page.",
     "changeSpecialty": "Change specialty for {name}",
     "specialtyTitle": "Change specialty for {name}",

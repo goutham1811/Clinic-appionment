@@ -88,6 +88,14 @@ export function useFocusTargets(initial = null) {
   };
 }
 
+// For `onClickCapture`: the second press of a mouse double click does nothing, so it never answers
+// what the first one brought. A key press has detail 0.
+export const ignoreSecondPress = (event) => {
+  if (event.detail <= 1) return;
+  event.preventDefault();
+  event.stopPropagation();
+};
+
 // The confirm step a destructive action opens. The safe choice comes first and is the one a page
 // focuses; Escape is the same as choosing it. Neither does anything while the action runs. Opening it
 // clears the last notice, so an old error never stands beside a new question. `onYes` gets the check
@@ -108,8 +116,7 @@ export function Confirm({ title, body, keep, yes, onKeep, onYes, keepRef, pendin
   }, []);
   const stay = () => pending || onKeep();
   // The page moves when the question opens, so that second press can also land on an answer. It was
-  // aimed at the button that asked, so it answers nothing. A key press has detail 0.
-  const ignoreSecondPress = (event) => event.detail > 1 && event.stopPropagation();
+  // aimed at the button that asked, so it answers nothing.
   return (
     <div ref={box} role="group" aria-label={title} onClickCapture={ignoreSecondPress} onKeyDown={(e) => e.key === "Escape" && stay()} className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm">
       <p className="font-semibold">{title}</p>

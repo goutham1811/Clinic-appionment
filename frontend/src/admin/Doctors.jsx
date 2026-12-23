@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { explain, explainCreate } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Confirm, Field, Select, TextArea, danger, holdsFocus, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, Select, TextArea, danger, holdsFocus, ignoreSecondPress, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
 
 // A working_hours weekday is a number, 0 for the first of the backend's weekdays (mon).
 const DAYS = Object.keys(text.weekdays);
@@ -239,7 +239,7 @@ function ShiftForm({ doctor, shifts, onSave, onCancel }) {
         {...marks(invalid, "shift_id")}
       />
       <div className="flex flex-wrap gap-2">
-        <button aria-disabled={pending} className={primary}>
+        <button onClickCapture={ignoreSecondPress} aria-disabled={pending} className={primary}>
           {text.common.save}
         </button>
         <button type="button" onClick={() => pending || onCancel()} aria-disabled={pending} className={secondary}>
@@ -318,7 +318,7 @@ function SpecialtyForm({ doctor, specialties, onCheck, onSave, onCancel }) {
         />
         {!asking && (
           <div className="flex flex-wrap gap-2">
-            <button ref={own.register("save")} aria-disabled={pending} className={primary}>
+            <button ref={own.register("save")} onClickCapture={ignoreSecondPress} aria-disabled={pending} className={primary}>
               {text.common.save}
             </button>
             <button type="button" onClick={() => pending || onCancel()} aria-disabled={pending} className={secondary}>
@@ -638,6 +638,15 @@ export default function Doctors() {
       }
     });
 
+  const findShift = async (id) => {
+    if (names.shifts.has(id)) return names.shifts.get(id);
+    const answer = await call("/admin/shifts").catch(() => null);
+    if (answer === null) return undefined;
+    const shifts = new Map(answer.shifts.map((x) => [x.id, x]));
+    setNames((all) => ({ ...all, shifts }));
+    return shifts.get(id);
+  };
+
   // Closes a doctor's shift or specialty form if it is still the one open, and moves focus to `focusKey`
   // if it is still there. `hasFocus` is the form's own check.
   const closeRowForm = (type, doctorId, hasFocus, focusKey = `${type}:${doctorId}`) => {
@@ -654,7 +663,8 @@ export default function Doctors() {
       run(async () => {
         try {
           const now = await call(`/admin/doctors/${doctor.id}`);
-          if (now.shift_id !== doctor.shift_id) {
+          const shift = await findShift(now.shift_id);
+          if (shift && now.shift_id !== doctor.shift_id) {
             put({ ...doctor, shift_id: now.shift_id });
             showDetails(doctor.id, now);
           }
@@ -663,7 +673,8 @@ export default function Doctors() {
             return notify("saved", text.common.nothingChanged);
           }
           if (shiftId === doctor.shift_id) {
-            notify("error", fill(text.doctors.shiftMoved, { doctor: doctor.display_name, shift: names.shifts.get(now.shift_id)?.name }));
+            const about = { doctor: doctor.display_name, shift: shift?.name };
+            notify("error", fill(shift ? text.doctors.shiftMoved : text.doctors.shiftMovedUnread, about));
             return "moved";
           }
           const updated = await call(`/admin/doctors/${doctor.id}`, { method: "PATCH", body: { shift_id: shiftId } });
