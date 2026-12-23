@@ -108,7 +108,7 @@ If the backend is not on port 8000, start the portal with `BACKEND_URL=http://lo
 | Page | Address | Sign in with |
 |---|---|---|
 | Staff portal (Schedule, Inbox) | http://localhost:5173/ | staff login above plus its authenticator code |
-| Admin portal (Branches, Shifts, Services and prices, Doctors, Policies, Users, Alerts, Reports, Monitoring, Audit log) | http://localhost:5173/admin.html | the admin login above plus its authenticator code |
+| Admin portal (Branches, Shifts, Services and prices, Doctors, Policies, Retention, Users, Alerts, Reports, Monitoring, Audit log) | http://localhost:5173/admin.html | the admin login above plus its authenticator code |
 | Patient chat | http://localhost:5173/chat.html | a demo patient phone, then the SMS code (below) |
 | Privacy: what the assistant remembers | http://localhost:5173/privacy.html#/memory | a demo patient phone, then the SMS code |
 | Privacy: delete my data | http://localhost:5173/privacy.html#/delete | a demo patient phone, then the SMS code |

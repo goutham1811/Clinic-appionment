@@ -442,6 +442,43 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
     });
 
+    test(`admin: retention, its form, a period out of range, the confirm step, one refused, one saved, and a failed load${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const R = T.retention;
+      const { name } = R.classes.handoff_metadata;
+      await stubAdmin(page);
+      await signInAdmin(page, "retention");
+      await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+      await scan(page);
+      await page.getByRole("button", { name: fill(R.editButton, { name }), exact: true }).click();
+      const form = page.getByRole("form", { name: fill(R.editTitle, { name }) });
+      const save = async (days) => {
+        await form.getByLabel(R.field, { exact: true }).fill(days);
+        await form.getByRole("button", { name: T.common.save, exact: true }).click();
+      };
+      await expect(form).toBeVisible();
+      await scan(page);
+      await save("0");
+      await expect(page.getByRole("alert")).toHaveText(R.range);
+      await scan(page);
+      await save("30");
+      await expect(page.getByRole("button", { name: R.confirmKeep, exact: true })).toBeFocused();
+      await scan(page);
+      await page.getByRole("button", { name: R.confirmYes, exact: true }).click();
+      await expect(page.getByRole("alert")).toHaveText(R.recordTooShort);
+      await scan(page);
+      await save("365");
+      await page.getByRole("button", { name: R.confirmYes, exact: true }).click();
+      await expect(page.getByRole("status")).toHaveText(fill(R.savedShorter, { name, period: fill(R.days, { count: 365 }) }));
+      await scan(page);
+      await page.route(/\/admin\/retention$/, (route) => route.abort());
+      await page.getByRole("link", { name: T.nav.policies, exact: true }).click();
+      await page.getByRole("link", { name: T.nav.retention, exact: true }).click();
+      await expect(page.getByRole("alert")).toHaveText(R.failed);
+      await expect(page.getByRole("button", { name: T.common.tryAgain, exact: true })).toBeVisible();
+      await scan(page);
+    });
+
     test(`admin: a doctor's shift change, none chosen, and one refused${where}`, async ({ page }) => {
       if (viewport) await page.setViewportSize(viewport);
       const api = await stubAdmin(page);
