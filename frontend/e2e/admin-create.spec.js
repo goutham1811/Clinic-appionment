@@ -5,9 +5,8 @@ import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "
 // GET /admin/specialties lists the specialties (issue #180, merged in #183). The backend is stubbed with synthetic data built
 // from the contract (fixtures/admin-contract.json, checked against the real backend by
 // backend/tests/test_admin_contract.py). NFR-17: real key presses; the axe scan of every new state is
-// in a11y.spec.js. STF-08 and STF-16: no patient data on any screen. Not built here: a screen to change
-// a doctor's shift (issue #181; its route was merged in #184), changing a doctor's specialty (issue
-// #185), the audit view (issue #174) and retention (issue #175).
+// in a11y.spec.js. STF-08 and STF-16: no patient data on any screen. The screens and
+// what is not built yet are listed in docs/admin-config.md.
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
 const status = (page) => page.getByRole("status");
