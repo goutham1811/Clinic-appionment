@@ -109,6 +109,8 @@ export default function Retention() {
   const [editing, setEditing] = useState(null); // the class whose form is open
   const [fixed, setFixed] = useState([UNTIL_DELETED]); // with the classes the API said cannot be changed
   const gone = useRef(false);
+  const lost = useRef(null); // the last save that got no answer, { id, form }, until the periods are read again
+  const cards = useRef({});
   const focus = useFocusTargets();
 
   useEffect(() => {
@@ -139,16 +141,55 @@ export default function Retention() {
     }
   };
 
+  // The periods as they are now. Once they are read, no earlier save is in doubt.
+  const read = async () => {
+    const list = (await call("/admin/retention")).retention;
+    if (gone.current) return list;
+    lost.current = null;
+    setRows(list);
+    return list;
+  };
+
+  // A refusal names its class when the form it is about is no longer open.
+  const refusal = (id, form, reason) => notify("error", form.isOpen() ? reason : fill(text.retention.aboutClass, { name: wordsOf(id).name, reason }));
   const close = (id) => setEditing((open) => (open === id ? null : open)); // never another class's form
+  // Closes this form only, not one of the same class that was opened again meanwhile.
   const closeTo = (id, form, target) => {
     if (form.hasFocus()) focus.focusAfterRender(target);
-    close(id);
+    if (form.isOpen()) close(id);
   };
+  // For a class that can no longer be edited: a form of it that was opened again goes too.
+  const holdsFocus = (id, form) => form.hasFocus() || cards.current[id]?.contains(document.activeElement);
   const dropRow = (id, form) => {
-    if (form.hasFocus()) headingRef.current?.focus();
+    refusal(id, form, text.retention.gone);
+    if (holdsFocus(id, form)) headingRef.current?.focus();
     close(id);
     setRows((list) => list.filter((r) => r.data_class !== id));
-    notify("error", text.retention.gone);
+  };
+
+  // After a save that got no answer, when its form closes or is closed already: says what the period is.
+  const recheck = async ({ id, form }) => {
+    const { name } = wordsOf(id);
+    let now;
+    try {
+      now = (await read()).find((r) => r.data_class === id);
+    } catch {
+      closeTo(id, form, `edit:${id}`);
+      return notify("error", fill(text.retention.stale, { name }));
+    }
+    if (gone.current) return;
+    if (!now) return dropRow(id, form);
+    closeTo(id, form, `edit:${id}`);
+    notify("saved", fill(text.retention.checked, { name, period: period(now.keep_days) }));
+  };
+  const open = (id) => {
+    setEditing(id);
+    if (lost.current) run(() => recheck(lost.current));
+  };
+  const cancel = (id) => {
+    if (lost.current?.form.isOpen()) return run(() => recheck(lost.current));
+    close(id);
+    focus.focusAfterRender(`edit:${id}`);
   };
 
   const put = async (id, days, form) => {
@@ -161,7 +202,10 @@ export default function Retention() {
       return "saved";
     } catch (error) {
       if (!(error instanceof ApiError) || error.status >= 500) {
-        notify("error", fill(text.retention.unsure, { name })); // it may have been saved
+        if (gone.current) return "closed";
+        lost.current = { id, form }; // it may have been saved
+        if (form.isOpen()) notify("error", fill(text.retention.unsure, { name }));
+        else await recheck(lost.current); // its Save button is not on screen
         return "unsaved";
       }
       const code = error.detail?.code;
@@ -170,13 +214,14 @@ export default function Retention() {
         return "closed";
       }
       if (NEVER_EDITED.includes(code)) {
-        closeTo(id, form, `h:${id}`);
+        refusal(id, form, explain(error));
+        if (holdsFocus(id, form)) focus.focusAfterRender(`h:${id}`);
+        close(id);
         setFixed((list) => [...list, id]);
-        notify("error", explain(error));
         return "closed";
       }
       const handoff = id === "handoff_text" ? text.retention.textTooLong : text.retention.recordTooShort;
-      notify("error", error.status === 422 ? text.retention.range : explain(error, { handoff_text_outlives_metadata: handoff }));
+      refusal(id, form, error.status === 422 ? text.retention.range : explain(error, { handoff_text_outlives_metadata: handoff }));
       return "refused";
     }
   };
@@ -188,13 +233,13 @@ export default function Retention() {
     run(async () => {
       let list;
       try {
-        list = (await call("/admin/retention")).retention;
-      } catch (error) {
-        notify("error", explain(error));
+        list = await read();
+      } catch {
+        // Says nothing about an earlier save that got no answer, except that it is still not known.
+        notify("error", lost.current ? fill(text.retention.stillUnsure, { name: wordsOf(lost.current.id).name }) : text.retention.checkFailed);
         return "unsaved";
       }
       if (gone.current) return "closed";
-      setRows(list);
       if (!form.isOpen()) return "closed";
       const now = list.find((r) => r.data_class === id);
       if (!now) {
@@ -226,7 +271,7 @@ export default function Retention() {
             const untilDeleted = id === UNTIL_DELETED && row.keep_days === null;
             const canEdit = isKnown(id) && !fixed.includes(id);
             return (
-              <li key={id} className="space-y-2 rounded border border-slate-300 bg-white p-3 text-sm">
+              <li key={id} ref={(el) => (cards.current[id] = el)} className="space-y-2 rounded border border-slate-300 bg-white p-3 text-sm">
                 <h2 ref={focus.register(`h:${id}`)} tabIndex={-1} className="text-base font-semibold focus:outline-none">
                   {name}
                 </h2>
@@ -234,7 +279,7 @@ export default function Retention() {
                 <p className="font-medium">{untilDeleted ? text.retention.untilDeleted : fill(text.retention.keptFor, { period: period(row.keep_days) })}</p>
                 {!canEdit && !untilDeleted && <p>{text.retention.fixed}</p>}
                 {canEdit && editing !== id && (
-                  <button ref={focus.register(`edit:${id}`)} onClick={() => setEditing(id)} className={secondary}>
+                  <button ref={focus.register(`edit:${id}`)} onClick={() => open(id)} className={secondary}>
                     {fill(text.retention.editButton, { name })}
                   </button>
                 )}
@@ -243,10 +288,7 @@ export default function Retention() {
                     row={row}
                     onSubmit={(days, form) => submit(id, days, form)}
                     onSave={(days, form) => save(id, days, form)}
-                    onCancel={() => {
-                      close(id);
-                      focus.focusAfterRender(`edit:${id}`);
-                    }}
+                    onCancel={() => cancel(id)}
                   />
                 )}
               </li>

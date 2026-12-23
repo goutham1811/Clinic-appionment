@@ -47,6 +47,17 @@ async function goTo(page, route) {
   await page.getByRole("link", { name: T.nav[route], exact: true }).click();
   await expect(heading(page, T[route].title)).toBeVisible();
 }
+// Every save of this class reaches the server, but the page gets no answer, or a 500.
+const loseSaves = (page, api, id, failure) =>
+  page.route(new RegExp(`/admin/retention/${id}$`), (route) => {
+    elsewhere(api, id, route.request().postDataJSON().keep_days);
+    return failure(route);
+  });
+const FAILURES = { "no answer": (route) => route.abort(), "a 500": (route) => route.fulfill({ status: 500, json: { detail: "raw" } }) };
+const LIST = /\/admin\/retention$/;
+const about = (id, reason) => fill(R.aboutClass, { name: nameOf(id), reason });
+const unsure = (id) => fill(R.unsure, { name: nameOf(id) });
+const checked = (id, days) => fill(R.checked, { name: nameOf(id), period: period(days) });
 // Another admin changes a period while this page is open.
 const elsewhere = (api, id, days) => (api.retention.find((r) => r.data_class === id).keep_days = days);
 // Holds the next answer to `name`; `arrived` waits for the call, `release` lets the answer go.
@@ -60,6 +71,15 @@ const holdNext = (api, name) => {
       release();
     },
   };
+};
+// Holds the save of a class in a route of its own, then answers it with `answer`.
+const holdSave = async (page, id, answer) => {
+  let release;
+  await page.route(new RegExp(`/admin/retention/${id}$`), async (route) => {
+    await new Promise((resolve) => (release = resolve));
+    return answer(route);
+  });
+  return { arrived: () => expect.poll(() => typeof release).toBe("function"), release: () => release() };
 };
 const settled = async (page, path, release) => {
   const answered = page.waitForResponse((r) => new URL(r.url()).pathname === path);
@@ -225,19 +245,79 @@ test.describe("changing a period", () => {
     await expect(status(page)).toHaveText(shorter("audit_log", 3000));
   });
 
-  test("a save whose answer is lost is not said to have failed", async ({ page }) => {
+  for (const [failed, failure] of Object.entries(FAILURES)) {
+    test(`a save that gets ${failed} is not said to have failed`, async ({ page }) => {
+      const api = await start(page);
+      await ask(page, "chat_transcript", 30);
+      await loseSaves(page, api, "chat_transcript", failure);
+      await yes(page).click();
+      await expect(alert(page)).toHaveText(unsure("chat_transcript"));
+      await expect(field(page, "chat_transcript")).toBeFocused();
+      await save(page, "chat_transcript").click();
+      await expect(status(page)).toHaveText(already("chat_transcript", 30));
+      await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 30));
+    });
+
+    test(`after a save with no answer, a check that gets ${failed} does not say that nothing was saved`, async ({ page }) => {
+      const api = await start(page);
+      await ask(page, "chat_transcript", 30);
+      await loseSaves(page, api, "chat_transcript", FAILURES["no answer"]);
+      await yes(page).click();
+      await expect(alert(page)).toHaveText(unsure("chat_transcript"));
+      await page.route(LIST, failure);
+      await save(page, "chat_transcript").click();
+      await expect(alert(page)).toHaveText(fill(R.stillUnsure, { name: nameOf("chat_transcript") }));
+      await page.unroute(LIST);
+      await save(page, "chat_transcript").click();
+      await expect(status(page)).toHaveText(already("chat_transcript", 30));
+    });
+  }
+
+  test("Cancel after a save with no answer reads the period again and shows the one it has", async ({ page }) => {
     const api = await start(page);
     await ask(page, "chat_transcript", 30);
-    await page.route(/\/admin\/retention\/chat_transcript$/, (route) => {
-      elsewhere(api, "chat_transcript", 30); // saved, but the answer does not arrive
-      return route.abort();
-    });
+    await loseSaves(page, api, "chat_transcript", FAILURES["no answer"]);
     await yes(page).click();
-    await expect(alert(page)).toHaveText(fill(R.unsure, { name: nameOf("chat_transcript") }));
-    await expect(field(page, "chat_transcript")).toBeFocused();
-    await save(page, "chat_transcript").click();
-    await expect(status(page)).toHaveText(already("chat_transcript", 30));
+    await expect(alert(page)).toHaveText(unsure("chat_transcript"));
+    await button(form(page, "chat_transcript"), T.common.cancel).click();
+    await expect(status(page)).toHaveText(checked("chat_transcript", 30));
     await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 30));
+    await expect(form(page, "chat_transcript")).toHaveCount(0);
+    await expect(edit(page, "chat_transcript")).toBeFocused();
+    expect(calls(api, GET)).toBe(3); // the load, the check before the save, and Cancel
+    await edit(page, "chat_transcript").click();
+    await button(form(page, "chat_transcript"), T.common.cancel).click();
+    await expect(edit(page, "chat_transcript")).toBeFocused();
+    expect(calls(api, GET)).toBe(3); // nothing is unknown now, so nothing is read
+  });
+
+  test("Cancel that cannot read the period says the one shown may be old, and opening the form reads it", async ({ page }) => {
+    const api = await start(page);
+    await ask(page, "chat_transcript", 30);
+    await loseSaves(page, api, "chat_transcript", FAILURES["no answer"]);
+    await yes(page).click();
+    await expect(alert(page)).toHaveText(unsure("chat_transcript"));
+    await page.route(LIST, (route) => route.abort());
+    await button(form(page, "chat_transcript"), T.common.cancel).click();
+    await expect(alert(page)).toHaveText(fill(R.stale, { name: nameOf("chat_transcript") }));
+    await expect(edit(page, "chat_transcript")).toBeFocused();
+    await page.unroute(LIST);
+    await edit(page, "chat_transcript").click();
+    await expect(status(page)).toHaveText(checked("chat_transcript", 30));
+    await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 30));
+    await expect(field(page, "chat_transcript")).toBeFocused();
+  });
+
+  test("another form opened after a save with no answer reads the period too, and keeps focus", async ({ page }) => {
+    const api = await start(page);
+    await ask(page, "chat_transcript", 30);
+    await loseSaves(page, api, "chat_transcript", FAILURES["no answer"]);
+    await yes(page).click();
+    await expect(alert(page)).toHaveText(unsure("chat_transcript"));
+    await edit(page, "audit_log").click();
+    await expect(status(page)).toHaveText(checked("chat_transcript", 30));
+    await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 30));
+    await expect(field(page, "audit_log")).toBeFocused();
   });
 
   test("a check that cannot be read asks nothing and saves nothing", async ({ page }) => {
@@ -245,7 +325,7 @@ test.describe("changing a period", () => {
     await edit(page, "chat_transcript").click();
     await page.route(/\/admin\/retention$/, (route) => route.abort());
     await submit(page, "chat_transcript", 30);
-    await expect(alert(page)).toHaveText(T.common.networkError);
+    await expect(alert(page)).toHaveText(R.checkFailed);
     await expect(yes(page)).toHaveCount(0);
     expect(calls(api, put("chat_transcript"))).toBe(0);
   });
@@ -441,10 +521,82 @@ test.describe("session end and late answers", () => {
       await edit(page, "audit_log").click();
       await expect(field(page, "audit_log")).toBeFocused();
       held.release();
-      if (refused) await expect(alert(page)).toHaveText(T.errors.retention_not_enforced);
+      if (refused) await expect(alert(page)).toHaveText(about("chat_transcript", T.errors.retention_not_enforced));
       else await expect(status(page)).toHaveText(shorter("chat_transcript", 30));
       await expect(field(page, "audit_log")).toBeFocused();
       await expect(form(page, "audit_log")).toBeVisible();
+    });
+
+  test("a save with no answer reads the period itself once another form was opened during it", async ({ page }) => {
+    const api = await start(page);
+    await ask(page, "chat_transcript", 30);
+    const held = await holdSave(page, "chat_transcript", (route) => {
+      elsewhere(api, "chat_transcript", 30);
+      return route.abort();
+    });
+    await yes(page).click();
+    await held.arrived();
+    await edit(page, "audit_log").click();
+    held.release();
+    await expect(status(page)).toHaveText(checked("chat_transcript", 30)); // its Save button is not on screen
+    await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 30));
+    await expect(field(page, "audit_log")).toBeFocused();
+  });
+
+  for (const [id, days, reason] of [
+    ["handoff_metadata", 30, R.recordTooShort],
+    ["chat_transcript", 30, R.range],
+  ])
+    test(`a late refusal names its class when another form is open: ${id}`, async ({ page }) => {
+      const api = await start(page);
+      await ask(page, id, days);
+      const invalid = { status: 422, json: { detail: [{ type: "int_type", loc: ["body", "keep_days"], msg: "raw" }] } };
+      const held = reason === R.range ? await holdSave(page, id, (route) => route.fulfill(invalid)) : holdNext(api, put(id));
+      await yes(page).click();
+      await held.arrived();
+      await edit(page, "audit_log").click();
+      held.release();
+      await expect(alert(page)).toHaveText(about(id, reason));
+      await expect(field(page, "audit_log")).toBeFocused();
+      await expect(field(page, "audit_log")).not.toHaveAttribute("aria-invalid", "true");
+    });
+
+  for (const refused of [false, true])
+    test(`a save that is ${refused ? "refused" : "accepted"} leaves the same class's form alone when it was opened again meanwhile`, async ({ page }) => {
+      const api = await start(page);
+      await ask(page, "handoff_metadata", refused ? 30 : 200);
+      const held = holdNext(api, put("handoff_metadata"));
+      await yes(page).click();
+      await held.arrived();
+      await edit(page, "audit_log").click();
+      await edit(page, "handoff_metadata").click();
+      held.release();
+      if (refused) await expect(alert(page)).toHaveText(about("handoff_metadata", R.recordTooShort));
+      else await expect(status(page)).toHaveText(shorter("handoff_metadata", 200));
+      await expect(field(page, "handoff_metadata")).toBeFocused();
+      await field(page, "handoff_metadata").fill("400"); // still a form that works
+      await save(page, "handoff_metadata").click();
+      if (refused) await expect(question(page, "handoff_metadata")).toBeVisible();
+      else await expect(status(page)).toHaveText(saved("handoff_metadata", 400));
+    });
+
+  for (const [what, prepare, focused] of [
+    ["cannot be changed", (api) => api.retentionWithoutPurger.add("audit_log"), (page) => heading(page, nameOf("audit_log"), 2)],
+    ["is gone", (api) => (api.retention = api.retention.filter((r) => r.data_class !== "audit_log")), (page) => heading(page, R.title)],
+  ])
+    test(`a class that ${what} takes its form opened again meanwhile with it, and focus is not lost`, async ({ page }) => {
+      const api = await start(page);
+      await ask(page, "audit_log", 30);
+      prepare(api);
+      const held = holdNext(api, put("audit_log"));
+      await yes(page).click();
+      await held.arrived();
+      await edit(page, "chat_transcript").click();
+      await edit(page, "audit_log").click();
+      held.release();
+      await expect(alert(page)).toHaveText(about("audit_log", what === "is gone" ? R.gone : T.errors.retention_not_enforced));
+      await expect(form(page, "audit_log")).toHaveCount(0);
+      await expect(focused(page)).toBeFocused();
     });
 
   for (const days of [30, 120])
