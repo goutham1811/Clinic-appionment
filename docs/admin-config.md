@@ -39,12 +39,14 @@ plain words) and Shifts have screens, and so do:
 - Alerts: the lockout alerts from `GET /staff/alerts`, with the staff account, the time and whether
   it is still locked.
 - Reports: counts and rates for the days chosen (the last 30 to begin with), for one branch or for
-  each branch and all together, from `GET /admin/reports`. Its anonymous figure is FAQ answers given
-  without signing in, not urgent messages. The route also serves anonymous-urgent counts (#192, see
-  "Anonymous-urgent counts" below), which no screen shows yet.
+  each branch and all together, from `GET /admin/reports`. "Questions answered" for people who were
+  not signed in is FAQ answers, not urgent messages. Urgent messages sent without signing in are
+  shown on their own, as the total and by what found them; "All branches together" also says how
+  many had no known branch. They are counts, not a rate, and the page says why (see
+  "Anonymous-urgent counts" below).
 - Monitoring: the counts since the server started and the recent alert codes with their times, from
   `GET /admin/monitoring`. Urgent messages sent without signing in are a count here, for all branches
-  together and only since the server started; `GET /admin/reports` has them by branch and date. No
+  together and only since the server started; the Reports page has them by branch and date. No
   route serves them as a rate.
 - Audit log: `GET /admin/audit`, read only, with the actions, fields and people in plain words, a
   choice of the kind of change, and older entries on request. A field the wording file has no words

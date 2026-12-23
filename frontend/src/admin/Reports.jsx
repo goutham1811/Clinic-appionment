@@ -47,8 +47,9 @@ function Group({ title, lines }) {
 }
 
 // One branch's figures, or all branches'. Each figure is picked by name, so anything else an answer
-// may hold is never shown (STF-09).
-function Block({ name, block }) {
+// may hold is never shown (STF-09). `noBranch` is for all branches only: the urgent messages in the
+// total that belong to no branch, so the branches' counts and the total can be compared.
+function Block({ name, block, noBranch }) {
   const t = text.reports;
   const counted = (words, part) => Object.entries(words).map(([key, words]) => fill(words, { count: count(part[key]) }));
   return (
@@ -65,6 +66,14 @@ function Block({ name, block }) {
       <Group title={t.handoffsTitle} lines={[fill(t.handoffsTotal, { count: count(block.handoffs.total) }), ...reasonLines(block.handoffs.by_reason)]} />
       <Group title={t.containmentTitle} lines={[...counted(t.containment, block.containment), fill(t.containmentRate, { rate: percent(block.containment.rate) })]} />
       <Group title={t.anonymousTitle} lines={[fill(t.anonymousAnswers, { count: count(block.anonymous_faq.answers) })]} />
+      <Group
+        title={t.urgentTitle}
+        lines={[
+          fill(t.urgentTotal, { count: count(block.anonymous_urgent.total) }),
+          ...counted(t.urgentStages, block.anonymous_urgent.by_stage),
+          ...(noBranch ? [fill(t.urgentNoBranch, { count: count(noBranch.total) })] : []),
+        ]}
+      />
     </li>
   );
 }
@@ -167,12 +176,15 @@ export default function Reports() {
           {report.data.branches.length === 0 ? (
             <p className="text-sm">{text.reports.noBranches}</p>
           ) : (
-            <ul aria-label={text.reports.listLabel} className="space-y-3">
-              {report.data.branches.map((b) => (
-                <Block key={b.branch_id} name={b.name} block={b} />
-              ))}
-              {report.asked.branch_id === "" && <Block name={text.reports.overall} block={report.data.overall} />}
-            </ul>
+            <>
+              <p className="text-sm text-slate-700">{text.reports.urgentNote}</p>
+              <ul aria-label={text.reports.listLabel} className="space-y-3">
+                {report.data.branches.map((b) => (
+                  <Block key={b.branch_id} name={b.name} block={b} />
+                ))}
+                {report.asked.branch_id === "" && <Block name={text.reports.overall} block={report.data.overall} noBranch={report.data.anonymous_urgent_no_branch} />}
+              </ul>
+            </>
           )}
         </>
       )}

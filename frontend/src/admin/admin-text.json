@@ -430,7 +430,16 @@
     },
     "containmentRate": "Finished without staff, as a share of the chats counted: {rate}",
     "anonymousTitle": "People who were not signed in",
-    "anonymousAnswers": "Questions answered: {count}"
+    "anonymousAnswers": "Questions answered: {count}",
+    "urgentTitle": "Urgent messages sent without signing in",
+    "urgentTotal": "All urgent messages: {count}",
+    "urgentStages": {
+      "keyword": "Found by the list of urgent words: {count}",
+      "classifier": "Found by the urgent-message check: {count}",
+      "model": "Found by the assistant while replying: {count}"
+    },
+    "urgentNoBranch": "Of these, sent with no known branch: {count}",
+    "urgentNote": "Urgent messages sent without signing in are counts of messages, not people. We cannot show them as a share, because the number of all messages sent without signing in is not kept for each branch. Messages from before this count was added are not included."
   },
   "monitoring": {
     "title": "Monitoring",
