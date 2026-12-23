@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 
 STAGES = ("keyword", "classifier", "model")
 CLINIC_TIMEZONE = "Asia/Kolkata"  # the day of an event with no known branch
+WRITE_LIMIT_MS = 500
 _MAX_ID = 2**63 - 1
 
 
@@ -30,10 +31,13 @@ def _branch_number(value: Any) -> int | None:
 def record(engine: Engine, branch_id: Any, stage: str, now: datetime) -> None:
     """Add one event on the branch's own date. A missing or unknown branch is stored as NULL.
 
-    Never raises: this runs before the emergency guidance is shown, and must not hold it back.
+    Never raises, and gives up after ``WRITE_LIMIT_MS`` on a locked or slow table: this runs before
+    the emergency guidance is shown, and must not hold it back. The event is then not counted.
     """
     try:
         with engine.begin() as conn:
+            conn.execute(text(f"SET LOCAL lock_timeout = {WRITE_LIMIT_MS}"))
+            conn.execute(text(f"SET LOCAL statement_timeout = {WRITE_LIMIT_MS}"))
             conn.execute(
                 text(
                     "INSERT INTO anonymous_urgent_counts (day, branch_id, stage, count) "

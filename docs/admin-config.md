@@ -84,8 +84,9 @@ author. The audit log records who changed what.
 
 An urgent message from someone who has not signed in opens no ticket (D45). It adds one to
 `anonymous_urgent_counts` for its day, branch and stage, so the count survives a restart. The row
-holds nothing else: no text, address, phone or session. If the write fails, the emergency guidance
-still shows, that event is missing from the report, and the log has `anonymous_urgent_count_failed`.
+holds nothing else: no text, address, phone or session. If the write fails, or the table is locked or
+slow for more than 500 ms, the emergency guidance still shows, that event is missing from the report,
+and the log has `anonymous_urgent_count_failed`.
 Counting starts with the release that added this; earlier events are not in the table.
 
 `GET /admin/reports` serves the counts in two places:

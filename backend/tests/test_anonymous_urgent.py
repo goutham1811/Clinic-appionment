@@ -7,6 +7,8 @@ person or the message is stored or served, and a failed write never holds back t
 
 import json
 import logging
+import threading
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -195,6 +197,81 @@ def test_the_guidance_shows_even_when_the_count_cannot_be_stored(
     assert line == "anonymous_urgent_count_failed error=ProgrammingError"  # the type, no detail
 
 
+STALL_SECONDS = 4
+
+
+@pytest.fixture
+def locked_table(db):
+    """Another session holds the table; it lets go after STALL_SECONDS so a failing test ends."""
+    conn = db.connect()
+    conn.execute(text("LOCK TABLE anonymous_urgent_counts IN ACCESS EXCLUSIVE MODE"))
+    release = threading.Timer(STALL_SECONDS, conn.rollback)
+    release.start()
+    yield
+    release.cancel()
+    release.join()
+    conn.close()
+
+
+@pytest.fixture
+def slow_table(db):
+    """No lock to wait for, but each write to the table takes STALL_SECONDS."""
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE FUNCTION slow_count() RETURNS trigger LANGUAGE plpgsql AS "
+                f"$$ BEGIN PERFORM pg_sleep({STALL_SECONDS}); RETURN NEW; END $$"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TRIGGER slow_count BEFORE INSERT ON anonymous_urgent_counts "
+                "FOR EACH ROW EXECUTE FUNCTION slow_count()"
+            )
+        )
+    yield
+    with db.begin() as conn:
+        conn.execute(text("DROP FUNCTION slow_count() CASCADE"))
+
+
+@pytest.mark.parametrize("stall", ["locked_table", "slow_table"])
+def test_a_stalled_table_does_not_hold_back_the_guidance(
+    rig_for,  # noqa: F811
+    clinic,  # noqa: F811
+    db,
+    caplog,
+    request,
+    stall,
+):
+    """The write gives up after 500 ms: the event is lost from the report, the guidance is not."""
+    rig = rig_for([])
+    request.getfixturevalue(stall)
+    started = time.monotonic()
+    events = rig.events(KEYWORD_MESSAGE)
+    took = time.monotonic() - started
+    assert any(e["type"] == "emergency" for e in events)
+    assert took < STALL_SECONDS / 2, f"the guidance waited {took:.1f} s for the count"
+    assert "anonymous_urgent_count_failed error=OperationalError" in [
+        r.getMessage() for r in caplog.records
+    ]
+
+
+def test_the_time_limits_end_with_the_count(db, branches):
+    """They are for this write only: the pooled connection goes back with its own settings."""
+    engine = create_engine(db.url, pool_size=1, max_overflow=0)
+    try:
+        anonymous_urgent.record(engine, branches[0], "keyword", datetime(2026, 3, 2, 6, tzinfo=UTC))
+        with engine.connect() as conn:
+            limits = [
+                conn.execute(text(f"SHOW {name}")).scalar_one()
+                for name in ("lock_timeout", "statement_timeout")
+            ]
+    finally:
+        engine.dispose()
+    assert rows(db) == [(TODAY, branches[0], "keyword", 1)]
+    assert limits == ["0", "0"]
+
+
 # ------------------------------------------------------------------ writing, the edges
 
 
@@ -312,7 +389,7 @@ def test_prv16_retention_trims_every_stage_and_the_no_branch_rows(db, clock, bra
     assert {date.fromisoformat(r[0]) for r in left} == {fresh}
 
 
-def test_migration_0017_adds_the_model_stage_and_its_downgrade_keeps_the_total(settings):
+def test_migration_0017_keeps_stored_counts_adds_model_and_its_downgrade_keeps_the_total(settings):
     """The old CHECK has no ``model``: going back moves those counts to ``classifier``."""
     url = make_url(settings.database_url)
     scratch_url = url.set(database=SCRATCH_DB)
@@ -327,8 +404,12 @@ def test_migration_0017_adds_the_model_stage_and_its_downgrade_keeps_the_total(s
     )
     scratch = create_engine(scratch_url)
     try:
-        command.upgrade(cfg, "0017")
+        command.upgrade(cfg, "0016")
         put(scratch, TODAY, None, "classifier", 2)
+        with pytest.raises(Exception, match="stage_check"):
+            put(scratch, TODAY, None, "model", 1)
+        command.upgrade(cfg, "0017")
+        assert rows(scratch) == [(TODAY, None, "classifier", 2)]
         put(scratch, TODAY, None, "model", 3)
         put(scratch, TOMORROW, None, "model", 1)
         put(scratch, TOMORROW, None, "keyword", 5)
