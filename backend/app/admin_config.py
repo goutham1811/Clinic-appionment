@@ -17,10 +17,14 @@ role. Business rules stay in this backend:
   would be stranded (D9), by the same rule the staff portal applies.
 - A doctor changes specialty only once they have no upcoming confirmed appointments for, and no
   longer offer, services of the old one, so they never silently offer a service outside it.
+- An admin never changes their own role or turns their own account off, and the last active admin
+  is never removed. Turning an account off ends all its sessions. An admin who was removed while
+  their own request waited changes no account.
 """
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal
@@ -916,12 +920,17 @@ def put_policy(
 # ---- accounts ----
 
 
+_USER_ROW = (
+    "SELECT id, role, branch_id, name, email, last_login_at, "
+    "(locked_until IS NOT NULL AND locked_until > :now) AS locked, active FROM users "
+)
+
+
 def list_users(conn: Connection, now: datetime) -> list[dict[str, Any]]:
     rows = conn.execute(
         text(
-            "SELECT id, role, branch_id, name, email, last_login_at, "
-            "(locked_until IS NOT NULL AND locked_until > :now) AS locked FROM users "
-            "WHERE role IN ('staff', 'admin', 'privacy_officer', 'agent_operator') ORDER BY id"
+            _USER_ROW
+            + "WHERE role IN ('staff', 'admin', 'privacy_officer', 'agent_operator') ORDER BY id"
         ),
         {"now": now},
     ).mappings()
@@ -963,3 +972,82 @@ def create_user(
         after={"role": role, "branch_id": branch_id},
     )
     return created
+
+
+def update_user(
+    conn: Connection, actor: int, now: datetime, user_id: int, changes: dict[str, Any]
+) -> dict[str, Any]:
+    """Change a staff or admin account's role, whether it is active, or both."""
+    # Every admin row is locked with the target, in one order, so two admins who remove each
+    # other take turns and the second sees what the first left.
+    rows = conn.execute(
+        text(
+            "SELECT id, role, branch_id, active FROM users "
+            "WHERE id = :id OR role = 'admin' ORDER BY id FOR UPDATE"
+        ),
+        {"id": user_id},
+    ).mappings()
+    accounts = {row["id"]: dict(row) for row in rows}
+    current = accounts.pop(user_id, None)
+    if current is None or current["role"] not in ("staff", "admin"):
+        raise _not_found("user", user_id)
+    changed = {
+        k: changes[k] for k in ("role", "active") if k in changes and changes[k] != current[k]
+    }
+    if "role" in changed:
+        changed["branch_id"] = changes.get("branch_id")
+    elif changes.get("branch_id", current["branch_id"]) != current["branch_id"]:
+        raise AdminError(
+            422, "branch_not_allowed", "A branch is changed only together with the role."
+        )
+    if changed:
+        _check_user_change(conn, actor, current, changed, others=accounts.values())
+        conn.execute(
+            text(
+                "UPDATE users SET " + ", ".join(f"{k} = :{k}" for k in changed) + " WHERE id = :id"
+            ),
+            {**changed, "id": user_id},
+        )
+        if changed.get("active") is False:  # signed out everywhere, at once
+            conn.execute(text("DELETE FROM staff_sessions WHERE user_id = :id"), {"id": user_id})
+        # No name, email or credential goes in the audit log.
+        _audit(
+            conn,
+            actor,
+            now,
+            "user.update",
+            "user",
+            user_id,
+            before={k: current[k] for k in changed},
+            after=changed,
+        )
+    row = conn.execute(text(_USER_ROW + "WHERE id = :id"), {"now": now, "id": user_id})
+    return dict(row.mappings().one())
+
+
+def _check_user_change(
+    conn: Connection,
+    actor: int,
+    current: dict[str, Any],
+    changed: dict[str, Any],
+    *,
+    others: Iterable[dict[str, Any]],
+) -> None:
+    """Refuse a change to the caller's own account, one that leaves no active admin, one by a caller
+    who is no longer an active admin, and a staff account without a branch that exists. ``others``
+    are the other admin accounts, locked."""
+    if current["id"] == actor:
+        raise AdminError(
+            409, "cannot_change_self", "Another admin must change your role or turn you off."
+        )
+    active_admins = {o["id"] for o in others if o["active"]}
+    # Any change to an active admin takes them away: to staff, or to inactive. One in a temporary
+    # lock still counts as active, since the lock runs out.
+    if current["role"] == "admin" and current["active"] and not active_admins:
+        raise AdminError(409, "last_active_admin", "This is the last active admin account.")
+    if actor not in active_admins:
+        raise AdminError(403, "forbidden", "Your role cannot do this.")
+    if changed.get("role") == "staff":
+        if changed["branch_id"] is None:
+            raise AdminError(422, "branch_required", "A staff account belongs to one branch.")
+        _branch(conn, changed["branch_id"])
