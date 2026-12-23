@@ -29,6 +29,14 @@ plain words) and Shifts have screens, and so do:
   the doctor again, so a move another admin made meanwhile is seen.
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
+- Retention: every kind of record with how long it is kept, and its period changed in whole days. Before
+  it saves, the page reads the periods again. A shorter period is behind a confirm step that says older
+  records are deleted for good at the next retention run, and the saved notice says so again. When a
+  save gets no answer or a 5xx, the page says that it may or may not be saved, and reads the periods
+  again on the next Save, on Cancel, or when another form is opened. What the
+  assistant remembers is kept until the patient deletes it, so it is shown as fixed. `GET
+  /admin/retention` does not say which other classes cannot be changed: one is shown as fixed once the
+  API has refused it (`retention_not_enforced`), as is a class the wording file does not know.
 - Users: the accounts with role, branch, last sign-in, whether each is turned on and whether it is
   locked; add a staff or admin account; unlock a locked account (with a confirm step; the API
   refuses your own). The TOTP secret and setup link of a new account are hidden until asked for and
@@ -54,14 +62,14 @@ plain words) and Shifts have screens, and so do:
   for is said to have changed, without its name or value. When only the accounts cannot be loaded, the
   entries show account numbers instead of names.
 
-Reports and the audit log offer "Try again" when their first load fails.
+Retention, reports and the audit log offer "Try again" when their first load fails.
 
 A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
 the field it is about. `GET /admin/specialties` lists the specialties (#183) for the Add doctor and
 Add service screens and a doctor's specialty change.
 `PUT /admin/policies/{key}` refuses an empty or `null` text, so the optional text of a typed policy
 can be changed but not removed once set.
-Retention periods have routes (#175) but no screen yet. All the wording on the pages is in
+All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
 
 | What | Route | Notes |

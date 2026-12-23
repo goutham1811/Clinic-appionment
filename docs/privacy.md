@@ -5,9 +5,10 @@ Plan sections 8.7 and 12 (D35, D54). Rules live in `backend/app/privacy.py` and
 08, 12 to 16) and `test_retention.py` (PRV-04).
 
 - **Retention:** every class in the `retention` table has a purger. An admin changes
-  `keep_days` with `PUT /admin/retention/{data_class}` (see [admin-config.md](admin-config.md)) and the
-  next run follows it; no code change. `memory_fact` is NULL (kept until the patient deletes it), and
-  the route refuses to give it a period. The default periods are in plan section 12.
+  `keep_days` on the admin portal's Retention page (see
+  [admin-config.md](admin-config.md#retention-periods)) and the next run follows it; no code change.
+  `memory_fact` is NULL (kept until the patient deletes it), and the API refuses to give it a period.
+  The default periods are in plan section 12.
 - **Waitlist:** an entry is removed once its period after the window's end is over (class
   `expired_waitlist_entry`). Entries inside their window are never touched. Existing databases need
   the defaults re-installed to get the row; see plan D58.

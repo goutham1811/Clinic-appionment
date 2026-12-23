@@ -8,6 +8,7 @@ import Login from "./Login.jsx";
 import Monitoring from "./Monitoring.jsx";
 import Policies from "./Policies.jsx";
 import Reports from "./Reports.jsx";
+import Retention from "./Retention.jsx";
 import Services from "./Services.jsx";
 import Shifts from "./Shifts.jsx";
 import Users from "./Users.jsx";
@@ -24,6 +25,7 @@ const PAGES = [
   { id: "services", label: text.nav.services, View: Services },
   { id: "doctors", label: text.nav.doctors, View: Doctors },
   { id: "policies", label: text.nav.policies, View: Policies },
+  { id: "retention", label: text.nav.retention, View: Retention },
   { id: "users", label: text.nav.users, View: Users },
   { id: "alerts", label: text.nav.alerts, View: Alerts },
   { id: "reports", label: text.nav.reports, View: Reports },
