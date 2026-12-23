@@ -373,7 +373,7 @@ test.describe("audit log (STF-20)", () => {
   test("Show reads the accounts again, so an entry by an account added since names them", async ({ page }) => {
     const api = await start(page, "audit");
     await expect(entries(page)).toHaveCount(5);
-    api.users.push({ id: 5, role: "admin", branch_id: null, name: "Second Admin", email: "second.admin@example.test", last_login_at: null, locked: false });
+    api.users.push({ id: 5, role: "admin", branch_id: null, name: "Second Admin", email: "second.admin@example.test", last_login_at: null, locked: false, active: true });
     api.audit.unshift({ id: 900, at: "2026-03-02T05:30:00+00:00", actor: "user:5", action: "admin.service.update", entity: "service", entity_id: "1", before: { active: true }, after: { active: false } });
     await button(page, A.show).click();
     await expect(entries(page)).toHaveCount(6);

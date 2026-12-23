@@ -10,8 +10,8 @@ work, and the break-glass step for a locked last admin. The rules live in
 
 `POST /staff/auth/login` takes `email`, `password` and `totp_code`. All three are required;
 a password alone never opens a session. Any failure returns the same `401` body, whichever part
-was wrong and even when the account is locked, so the response never says the account exists or
-is locked.
+was wrong and even when the account is locked or turned off, so the response never says the account
+exists, is locked or is inactive.
 
 - The authenticator is standard TOTP: 6 digits, 30-second steps, one step of clock drift either
   way. A code works once (replaying a used code fails).
@@ -43,17 +43,25 @@ is locked.
 - A lock ends every open session of that account at once, and a session of an account that is
   locked is refused as signed out.
 
+## Accounts turned off
+
+An admin turns a staff or admin account off and on with `PATCH /admin/users/{id}`
+([admin-config.md](admin-config.md)). Turning it off ends every open session of that account at once.
+Sign-in then gives the generic `401`; the attempt is audited with the reason `inactive` and never
+counts towards a lock. Unlocking an inactive account does not turn it on. An inactive admin gets no
+lockout emails and does not count as another admin who could unlock the last one.
+
 ## Unlocking
 
 | Who | How | Rules |
 |---|---|---|
 | An admin | `POST /staff/users/{id}/unlock` | Works on staff, admin, privacy-officer and agent-operator accounts. An admin can unlock another admin, never their own account (`403`). Audited as `staff.unlock`. |
-| The privacy officer | `POST /staff/users/{id}/break-glass-unlock` with a `reason` | Only for an admin account that is the last one able to sign in. Refused with `409` when another admin is not locked. A reason under 20 characters is refused. Audited as `staff.break_glass_unlock` with the reason. |
+| The privacy officer | `POST /staff/users/{id}/break-glass-unlock` with a `reason` | Only for an admin account that is the last one able to sign in. Refused with `409` when another active admin is not locked. A reason under 20 characters is refused. Audited as `staff.break_glass_unlock` with the reason. |
 | Operations | `python -m app.auth.break_glass` (below) | Same rules and audit as the privacy officer, for when no officer can sign in. |
 
 ## Break-glass: the last admin is locked
 
-Use this only when every admin account is locked (or there is one admin and it is locked) and
+Use this only when every active admin account is locked (or there is one and it is locked) and
 waiting 15 minutes is not acceptable. If another admin can sign in, they unlock the account
 from the portal instead.
 

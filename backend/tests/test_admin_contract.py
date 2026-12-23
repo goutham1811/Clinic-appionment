@@ -10,13 +10,14 @@ longer match the backend. Names and emails are invented.
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
 
+from app.admin_config import AdminError, update_user
 from app.audit import ADMIN_VISIBLE_ACTIONS
 from app.handoffs import REASON_CODES
 from app.monitoring import ALERT_CODES
@@ -764,6 +765,49 @@ def test_a_duplicate_email_and_an_unknown_branch_carry_their_codes(client, admin
         client, admin, role="staff", email="second.user@example.invalid", branch_id=999_999
     )
     refused_code(unknown, "not_found")
+
+
+def change_user(client, admin, user_id, **body):
+    return call(client, admin, "PATCH", f"/admin/users/{user_id}", body)
+
+
+def test_a_changed_user_carries_exactly_the_contract_fields(client, db, settings, admin):
+    desk = make_staff(db, settings, role="staff")
+    names = sorted(ok(change_user(client, admin, desk.id, active=False)))
+    assert names == sorted(CONTRACT["userFields"])
+    taken = client.app.openapi()["components"]["schemas"]["UserUpdate"]["properties"]
+    assert sorted(taken) == sorted(CONTRACT["updateUserFields"])
+
+
+def test_only_the_contract_roles_can_be_given(client, db, settings, admin):
+    desk = make_staff(db, settings, role="staff")
+    for role in set(CONTRACT["userRoles"]) - set(CONTRACT["createUserRoles"]):
+        refusal = refused_user(change_user(client, admin, desk.id, role=role), "role")
+        assert refusal.type == "literal_error"
+
+
+def test_a_refused_user_change_carries_its_code(client, db, settings, admin):
+    other = make_staff(db, settings, role="admin")
+    desk = make_staff(db, settings, role="staff")
+    branch = create_branch(client, admin)["id"]
+    refused_code(change_user(client, admin, admin.user.id, active=False), "cannot_change_self")
+    refused_code(change_user(client, admin, 999_999, active=False), "not_found")
+    refused_code(change_user(client, admin, other.id, role="staff"), "branch_required")
+    refused_code(
+        change_user(client, admin, desk.id, role="staff", branch_id=branch), "branch_not_allowed"
+    )
+
+
+def test_removing_the_last_active_admin_is_last_active_admin(client, db, settings, admin):
+    """Over HTTP the caller is always another active admin, except when they are turned off while
+    their request waits (test_admin_user_update.py). Here the rule is asked directly."""
+    other = make_staff(db, settings, role="admin")
+    with db.begin() as conn:
+        conn.execute(text("UPDATE users SET active = false WHERE id = :i"), {"i": admin.user.id})
+        with pytest.raises(AdminError) as refused:
+            update_user(conn, admin.user.id, datetime.now(UTC), other.id, {"active": False})
+    assert refused.value.code == "last_active_admin"
+    assert refused.value.status == REFUSALS["last_active_admin"]["status"]
 
 
 def test_unlocking_your_own_account_is_cannot_unlock_self(client, admin):
