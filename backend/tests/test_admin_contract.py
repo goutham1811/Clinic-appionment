@@ -484,6 +484,11 @@ def test_the_reports_carry_exactly_the_contract_fields(client, admin, base):
     for block in (row, report["overall"]):
         for part, names in CONTRACT["reportPartFields"].items():
             assert sorted(block[part]) == sorted(names), part
+        assert sorted(block["anonymous_urgent"]["by_stage"]) == sorted(
+            CONTRACT["anonymousUrgentStages"]
+        )
+    # Events with no known branch: the same shape, or null when one branch was asked for.
+    assert report["anonymous_urgent_no_branch"] == report["overall"]["anonymous_urgent"]
     assert row["no_show_rate"] is None  # nothing booked, so nothing to divide by
     one = ok(
         call(
@@ -494,6 +499,8 @@ def test_the_reports_carry_exactly_the_contract_fields(client, admin, base):
         )
     )
     assert [b["branch_id"] for b in one["branches"]] == [branch["id"]]
+    fields(one, "reportFields")
+    assert one["anonymous_urgent_no_branch"] is None
 
 
 def test_the_longest_report_period_is_the_contracts(client, admin):

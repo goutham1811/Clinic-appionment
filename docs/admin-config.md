@@ -37,10 +37,12 @@ plain words) and Shifts have screens, and so do:
   it is still locked.
 - Reports: counts and rates for the days chosen (the last 30 to begin with), for one branch or for
   each branch and all together, from `GET /admin/reports`. Its anonymous figure is FAQ answers given
-  without signing in, not urgent messages.
+  without signing in, not urgent messages. The route also serves anonymous-urgent counts (#192, see
+  "Anonymous-urgent counts" below), which no screen shows yet.
 - Monitoring: the counts since the server started and the recent alert codes with their times, from
   `GET /admin/monitoring`. Urgent messages sent without signing in are a count here, for all branches
-  together; no route serves them as a rate, by branch or by date.
+  together and only since the server started; `GET /admin/reports` has them by branch and date. No
+  route serves them as a rate.
 - Audit log: `GET /admin/audit`, read only, with the actions, fields and people in plain words, a
   choice of the kind of change, and older entries on request. A field the wording file has no words
   for is said to have changed, without its name or value. When only the accounts cannot be loaded, the
@@ -71,6 +73,7 @@ Retention periods have routes (#175) but no screen yet. All the wording on the p
 | Retention | `GET /admin/retention`, `PUT /admin/retention/{data_class}` | How many days each data class is kept (`keep_days`, `null` for never deleted by age). `{"keep_days": 60}` changes one. See below. |
 | Accounts | `GET/POST /admin/users` | Staff (one branch) or admin. The response carries the TOTP secret and `otpauth://` link once; nothing returns them again. A second branch means a second account. The list gives `active` for each account. |
 | Change an account | `PATCH /admin/users/{id}` | `role` (`staff` or `admin`), `active`, or both, for a staff or admin account. Any other account or an unknown id is `404`. The answer is the account's row as the list gives it. See below. |
+| Reports | `GET /admin/reports` | `start` and `end` (branch-local dates, end excluded, 366 days at most; `422` otherwise) and an optional `branch_id`. Counts and rates per branch and overall; `backend/app/reports.py` defines each figure. Read-only. |
 | Audit log | `GET /admin/audit` | Configuration changes and staff-account events, newest first, with `before` and `after`. See below. Read-only. |
 
 Prices and policy text are versioned. `price_versions` has one numbered history per service
@@ -97,6 +100,33 @@ before and after.
 | `handoff_text_outlives_metadata` | `409` | The change would keep `handoff_text` longer than `handoff_metadata`. The text is deleted with its ticket, so its period can be equal or shorter, never longer. No limit (`null`) counts as longer than any number. |
 
 Read [Changing a retention period](runbook.md#changing-a-retention-period) before changing one.
+
+## Anonymous-urgent counts
+
+An urgent message from someone who has not signed in opens no ticket (D45). It adds one to
+`anonymous_urgent_counts` for its day, branch and stage, so the count survives a restart. The row
+holds nothing else: no text, address, phone or session. If the write fails, or the table is locked or
+slow for more than 500 ms, the emergency guidance still shows, that event is missing from the report,
+and the log has `anonymous_urgent_count_failed`.
+Counting starts with the release that added this; earlier events are not in the table.
+
+`GET /admin/reports` serves the counts in two places:
+
+- `anonymous_urgent` on each branch and on `overall`: `total`, and `by_stage` with `keyword` and
+  `classifier` (the pre-screen) and `model` (an agent, when the pre-screen let it through).
+  Every stage is present, zero when nothing was counted. For a single day, ask for a one-day range.
+- `anonymous_urgent_no_branch`: the same shape, for events whose branch was missing or unknown. They
+  are dated in India time and are part of `overall`. When `branch_id` is given this is `null` and
+  `overall` leaves them out.
+
+These are messages, not people: one visitor who sends two urgent messages counts twice.
+
+No rate is served. A rate needs the number of anonymous messages per branch and day, and nothing
+stores it: `conversation_outcomes` has only the anonymous sessions that got an FAQ answer,
+`agent_runs` has no branch, and the anonymous caps are short-lived totals in Redis.
+
+There is no new refusal: the route keeps its `401`, `403` and `422`. The counts are deleted after 3
+years (see [privacy.md](privacy.md)).
 
 ## Changing a role or turning an account off
 
