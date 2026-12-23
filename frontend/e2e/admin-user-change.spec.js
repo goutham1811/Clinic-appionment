@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
 
 // An account's role and turning it off and on (#171, over PATCH /admin/users/{id} from #195). Real
 // clicks and real keys; the API is stubbed from the contract fixture. The axe scan is in a11y.spec.js.
@@ -460,34 +460,20 @@ test("no patient field an API might add is shown, and nothing secret is logged (
   expect(logged.some((line) => [...values, TOKEN, CREDENTIALS.password].some((v) => line.includes(v)))).toBe(false);
 });
 
-const textLeaves = (node) => (typeof node === "string" ? [node] : Object.values(node).flatMap(textLeaves));
-const WORDING = textLeaves(T).map((t) => new RegExp(`^${t.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".+?")}$`, "s"));
-
 test("every word on the cards, the form and the confirm steps is in the wording file or the API's data", async ({ page }) => {
   const api = await start(page);
-  const strangers = async () => {
-    const data = [...api.users.flatMap((u) => [u.name, u.email]), ...api.branches.map((b) => b.name)];
-    const found = await page.getByRole("list", { name: U.listLabel }).evaluate((root) => {
-      const out = [];
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent.trim()) out.push(n.textContent.trim());
-      for (const el of root.querySelectorAll("[aria-label]")) out.push(el.getAttribute("aria-label").trim());
-      return out;
-    });
-    return [...found, (await alert(page).textContent()).trim()].filter((t) => t && !WORDING.some((re) => re.test(t)) && !data.includes(t));
-  };
   await askStaff(page);
-  expect(await strangers()).toEqual([]);
+  expect(await strangers(page, api)).toEqual([]);
   for (const [opener, yes] of [[named(U.toAdmin, DESK), U.toAdminYes], [named(U.turnOff, ME), U.turnOffYes]]) {
     await button(page, opener).click();
     await expect(button(page, yes)).toBeVisible();
-    expect(await strangers()).toEqual([]);
+    expect(await strangers(page, api)).toEqual([]);
   }
   await button(page, U.turnOffYes).click();
   await expect(alert(page)).not.toHaveText("");
-  expect(await strangers()).toEqual([]);
+  expect(await strangers(page, api)).toEqual([]);
   await heading(page, "Test Desk", 2).evaluate((el) => (el.textContent = "Hard-coded"));
-  expect(await strangers()).toEqual(["Hard-coded"]); // the check can fail
+  expect(await strangers(page, api)).toEqual(["Hard-coded"]); // the check can fail
 });
 
 test.describe("mobile width", () => {

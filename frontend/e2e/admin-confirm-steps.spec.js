@@ -12,6 +12,7 @@ const IYER = "Dr. Test Iyer";
 const GENERAL = "General consultation";
 const FOLLOW_UP = "Follow-up visit";
 const DESK = "desk@example.test";
+const SECOND = "second.admin@example.test";
 const NEW = { email: "new.desk@example.test", password: "synthetic-pass-phrase" };
 const OVERNIGHT = fill(D.shiftOption, { name: "Overnight", start: "22:00", end: "06:00" });
 
@@ -125,6 +126,35 @@ const STEPS = [
     others: [], // no other form opens on this page while a save runs
     refuse: (api) => (api.users = api.users.filter((u) => u.id !== 2)),
   },
+  {
+    name: "turn an account off",
+    route: "users",
+    call: "PATCH /admin/users/2",
+    ask: fill(U.turnOff, { email: DESK }),
+    title: fill(U.turnOffTitle, { email: DESK }),
+    keep: U.turnOffKeep,
+    yes: U.turnOffYes,
+    others: [],
+    refuse: (api) => (api.users = api.users.filter((u) => u.id !== 2)),
+    failed: U.changeUnsure,
+  },
+  {
+    name: "make an admin staff",
+    route: "users",
+    setup: (api) => api.users.push({ id: 5, role: "admin", branch_id: null, name: "Second Admin", email: SECOND, last_login_at: null, locked: false, active: true }),
+    open: async (page) => {
+      await button(page, fill(U.toStaff, { email: SECOND })).click();
+      await page.getByRole("form", { name: fill(U.toStaffFormTitle, { email: SECOND }) }).getByLabel(U.fieldBranch).selectOption({ label: "Clinic North" });
+    },
+    call: "PATCH /admin/users/5",
+    ask: T.common.save,
+    title: fill(U.toStaffTitle, { email: SECOND, branch: "Clinic North" }),
+    keep: U.toStaffKeep,
+    yes: U.toStaffYes,
+    others: [],
+    refuse: (api) => (api.users = api.users.filter((u) => u.id !== 5)),
+    failed: U.changeUnsure,
+  },
 ];
 const question = (page, step) => page.getByRole("group", { name: step.title });
 // The page moves when the question opens, so the second press of the double click that opened it can
@@ -138,6 +168,7 @@ async function secondPressOn(page, answer) {
 
 async function start(page, step, options) {
   const api = await stubAdmin(page, options);
+  step.setup?.(api);
   await signIn(page, step.route);
   await step.open?.(page);
   await expect(button(page, step.ask)).toBeVisible();
@@ -152,7 +183,7 @@ for (const step of STEPS) {
       held.release();
       await button(page, step.ask).click();
       await button(page, step.yes).click();
-      await expect(alert(page)).toHaveText(T.common.genericError);
+      await expect(alert(page)).toHaveText(step.failed ?? T.common.genericError);
       await button(page, step.ask).click();
       await expect(question(page, step)).toBeVisible();
       await expect(alert(page)).toHaveText("");
