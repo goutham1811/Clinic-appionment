@@ -346,6 +346,8 @@ def test_a_value_on_a_text_policy_is_refused_in_the_contract_form(client, admin)
 def test_retention_payloads_carry_exactly_the_contract_fields(client, admin):
     listed = ok(call(client, admin, "GET", "/admin/retention"))["retention"]
     assert all(set(row) == set(CONTRACT["retentionFields"]) for row in listed)
+    seeded = [(row["data_class"], row["keep_days"]) for row in listed]
+    assert seeded == list(CONTRACT["retentionClasses"].items())
     path = "/admin/retention/chat_transcript"
     for days, shortened in ((120, False), (30, True)):
         changed = ok(call(client, admin, "PUT", path, {"keep_days": days}))

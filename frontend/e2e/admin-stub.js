@@ -119,6 +119,8 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
       { key: "min_notice_hours", title: "Minimum notice (hours)", body: null, value: 2, version: 1, updated_by: null },
     ],
     policyMinimum: { booking_window_days: 1, min_notice_hours: 0 }, // the backend's POLICY_RULES for these keys
+    retention: Object.entries(CONTRACT.retentionClasses).map(([data_class, keep_days]) => ({ data_class, keep_days })),
+    retentionWithoutPurger: new Set(), // classes the retention job does not delete
     doctorUpcoming: 0, // confirmed upcoming appointments that block a doctor's deactivation or an unassign
     specialtyUpcoming: 0, // confirmed upcoming appointments for the old specialty's services that block a move to another
     doctorBranches: new Set([1]), // branches with an active doctor
@@ -174,7 +176,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     return route.fulfill({ status: 204 });
   });
 
-  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|specialties|users|reports|monitoring|audit)|\/staff\/(users|alerts)|\/privacy\//, async (route) => {
+  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|retention|specialties|users|reports|monitoring|audit)|\/staff\/(users|alerts)|\/privacy\//, async (route) => {
     const req = route.request();
     const { pathname: path, searchParams: query } = new URL(req.url());
     const method = req.method();
@@ -263,7 +265,7 @@ const leakInto = (value) =>
   Array.isArray(value)
     ? value.map(leakInto)
     : value && typeof value === "object"
-      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "service_id", "user_id", "branch_id", "code", "loc", "counts", "entries", "bookings", "by_stage", "keyword"].some((k) => k in value) ? LEAK : {}) }
+      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "data_class", "service_id", "user_id", "branch_id", "code", "loc", "counts", "entries", "bookings", "by_stage", "keyword"].some((k) => k in value) ? LEAK : {}) }
       : value;
 
 function details(state, doctor) {
@@ -576,7 +578,29 @@ function configRoute(state, method, path, body, query) {
     if (changed.length) Object.assign(row, Object.fromEntries(changed), { version: row.version + 1, updated_by: 1 });
     return { json: row };
   }
+  if (path === "/admin/retention" && method === "GET") return { json: { retention: state.retention.map((row) => pick(CONTRACT.retentionFields, row)) } };
+  const retention = /^\/admin\/retention\/([a-z0-9_]+)$/.exec(path);
+  if (retention && method === "PUT") return setRetention(state, retention[1], body);
   return null;
+}
+
+// PUT /admin/retention/{data_class}: the model's check of the number, then the refusals in the
+// backend's order (set_retention in app/admin_config.py).
+function setRetention(state, dataClass, body) {
+  const invalid = minutesRefusal(body.keep_days, "keep_days");
+  if (invalid) return invalid;
+  const row = state.retention.find((r) => r.data_class === dataClass);
+  if (!row) return refusal("not_found", `No such data class: ${dataClass}.`);
+  if (dataClass === "memory_fact") return refusal("kept_until_deleted", `${dataClass} is kept until the patient deletes it, so it takes no period.`);
+  if (state.retentionWithoutPurger.has(dataClass)) return refusal("retention_not_enforced", `The retention job does not delete ${dataClass}, so it takes no period.`);
+  const limit = (name) => (name === dataClass ? body.keep_days : (state.retention.find((r) => r.data_class === name)?.keep_days ?? Infinity));
+  if (dataClass.startsWith("handoff_") && limit("handoff_text") > limit("handoff_metadata"))
+    return refusal("handoff_text_outlives_metadata", "Handoff text is deleted with its ticket, so handoff_text cannot be kept longer than handoff_metadata.");
+  const before = row.keep_days;
+  row.keep_days = body.keep_days;
+  const shortened = before === null || body.keep_days < before;
+  const message = shortened ? `The period was shortened from ${before ?? "no limit"} to ${body.keep_days} days. Nothing was deleted now; the next retention run deletes what is past the new period.` : null;
+  return { json: pick(CONTRACT.retentionChangeFields, { ...row, shortened, message }) };
 }
 
 export async function signIn(page, route = "branches") {
