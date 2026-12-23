@@ -4,11 +4,13 @@ break-glass (plan section 12, D21, D39, D47).
 Rules kept here, in the backend, and nowhere else:
 
 - A login needs the password and a current TOTP code. Every failure gives the caller the same
-  answer, whichever part was wrong, and even when the account is locked.
+  answer, whichever part was wrong, and even when the account is locked or turned off.
 - Five consecutive failures lock the account for a fixed 15 minutes. Attempts made while locked
   neither extend the lock nor raise the counter. The counter resets on a successful login and
   when a lock runs out.
 - A lock is audited and raises an admin alert (a row, plus an email to the other admins).
+- An account an admin turned off cannot sign in. An attempt on it never counts towards a lock, and
+  an inactive admin is not one who could unlock another, nor one who is sent the alert.
 - An admin can unlock another admin but never their own account. The last admin is unlocked by
   a break-glass step run by the privacy officer or operations, with a logged reason.
 - Every login attempt is audited. Audit entries never hold passwords, codes or addresses.
@@ -181,7 +183,7 @@ def break_glass_unlock(
         raise BreakGlassRefused("not_admin")
     other_usable_admin = conn.execute(
         text(
-            "SELECT EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND id <> :id "
+            "SELECT EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND active AND id <> :id "
             "AND (locked_until IS NULL OR locked_until <= :now))"
         ),
         {"id": row.id, "now": now},
@@ -229,7 +231,7 @@ class StaffAuthService:
             user = conn.execute(
                 text(
                     "SELECT id, role, branch_id, password_hash, mfa_secret, failed_logins, "
-                    "locked_until, last_totp_step FROM users "
+                    "locked_until, last_totp_step, active FROM users "
                     "WHERE lower(email) = lower(:e) AND role = ANY(:roles) FOR UPDATE"
                 ),
                 {"e": email, "roles": list(STAFF_ROLES)},
@@ -254,9 +256,12 @@ class StaffAuthService:
                 unknown = self._hash("email", email.lower())[:16]  # never the address itself
                 audit(f"unknown:{unknown}", None, "failed", "unknown_account")
             else:
-                # Check the password even for a locked account, so timing does not reveal the lock.
+                # Check the password even for a locked or inactive account, so timing does not
+                # reveal which it is.
                 password_ok = verify_password(user.password_hash, password)
-                if user.locked_until is not None and user.locked_until > now:
+                if not user.active:
+                    audit(f"user:{user.id}", user.id, "failed", "inactive")
+                elif user.locked_until is not None and user.locked_until > now:
                     # Locked: the counter and the lock stay exactly as they are (D47).
                     audit(f"user:{user.id}", user.id, "failed", "locked")
                 else:
@@ -357,7 +362,7 @@ class StaffAuthService:
         return list(
             conn.execute(
                 text(
-                    "SELECT email FROM users WHERE role = 'admin' AND email IS NOT NULL "
+                    "SELECT email FROM users WHERE role = 'admin' AND active AND email IS NOT NULL "
                     "AND id <> :id ORDER BY id"
                 ),
                 {"id": user.id},

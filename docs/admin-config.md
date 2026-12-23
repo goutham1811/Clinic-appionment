@@ -31,7 +31,8 @@ plain words) and Shifts have screens, and so do:
   secret and setup link of a new account are hidden until asked for and kept in the
   portal's memory only: moving between pages keeps them. They are gone once closed (with a confirm
   step), on signing out (which asks first while they are open), when the session ends or on reload.
-  No route changes a role or turns an account off yet (#187), so the page offers neither.
+  Changing a role and turning an account off or on are available through the API
+  (`PATCH /admin/users/{id}`, #187) with no screen yet.
 - Alerts: the lockout alerts from `GET /staff/alerts`, with the staff account, the time and whether
   it is still locked.
 - Reports: counts and rates for the days chosen (the last 30 to begin with), for one branch or for
@@ -69,7 +70,8 @@ Retention has no route or screen yet (#175). All the wording on the pages is in
 | Per-doctor price | `PUT /admin/doctors/{doctor_id}/services/{service_id}` | `{"price_override": "900.00"}` sets it, `null` clears it. Also offers the service from that doctor. |
 | Unassign a service | `DELETE /admin/doctors/{doctor_id}/services/{service_id}` | Stops offering it from that doctor and clears their override. `404` if they do not offer it; refused (`409`, a count only) while that doctor has confirmed appointments for the service that have not ended. Audited as `admin.doctor_service.unassign`. |
 | Policies | `GET /admin/policies`, `PUT /admin/policies/{key}` | Typed values for the keys the backend reads (`POLICY_RULES`), text for any other key. Gates read the table on every request, so a new value applies at once. Saving the current value changes nothing. |
-| Accounts | `GET/POST /admin/users` | Staff (one branch) or admin. The response carries the TOTP secret and `otpauth://` link once; nothing returns them again. A second branch means a second account. |
+| Accounts | `GET/POST /admin/users` | Staff (one branch) or admin. The response carries the TOTP secret and `otpauth://` link once; nothing returns them again. A second branch means a second account. The list gives `active` for each account. |
+| Change an account | `PATCH /admin/users/{id}` | `role` (`staff` or `admin`), `active`, or both, for a staff or admin account. Any other account or an unknown id is `404`. The answer is the account's row as the list gives it. See below. |
 | Reports | `GET /admin/reports` | `start` and `end` (branch-local dates, end excluded, 366 days at most; `422` otherwise) and an optional `branch_id`. Counts and rates per branch and overall; `backend/app/reports.py` defines each figure. Read-only. |
 | Audit log | `GET /admin/audit` | Configuration changes and staff-account events, newest first, with `before` and `after`. See below. Read-only. |
 
@@ -103,6 +105,31 @@ stores it: `conversation_outcomes` has only the anonymous sessions that got an F
 
 There is no new refusal: the route keeps its `401`, `403` and `422`. The counts are deleted after 3
 years (see [privacy.md](privacy.md)).
+
+## Changing a role or turning an account off
+
+`PATCH /admin/users/{id}` changes nothing but the role, the branch that follows from it and the
+active state. A change to what is already there is accepted and not audited.
+
+- `admin` to `staff` needs `branch_id`. `staff` to `admin` clears the branch. The new role applies at
+  once, also to sessions already open. To move a staff account to another branch, create a second
+  account.
+- `active: false` ends every session of the account, and it can no longer sign in
+  ([staff-auth.md](staff-auth.md)). `active: true` lets it sign in again; old sessions stay ended.
+- The caller must still be an active admin when the change is made. One who is turned off or made
+  staff while their request waits for another admin's change is refused, and nothing changes.
+- Audited as `admin.user.update`, with `role` and `branch_id`, `active`, or all three, before and
+  after. The entry never holds a name or an email address.
+
+| Refusal | When |
+|---|---|
+| `409 cannot_change_self` | An admin changes their own role or active state. |
+| `409 last_active_admin` | No other active admin would be left. An admin in a temporary lock counts as active. Admin rows are locked for the change, so two admins cannot remove each other at once. |
+| `403 forbidden` | The caller is not an admin, or stopped being an active admin while the request waited. `last_active_admin` is answered first when both apply. |
+| `422 branch_required` | An admin becomes staff and no `branch_id` is sent. |
+| `422 branch_not_allowed` | A different `branch_id` is sent for an account that is already staff. |
+| `404 not_found` | The account, or the branch, does not exist or cannot be changed here. |
+| `422` (validation) | The body is empty, has a null or another field, names another role, or sends `branch_id` without `role: "staff"`. |
 
 ## Reading the audit log
 

@@ -123,10 +123,10 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     upcoming: 0, // confirmed upcoming appointments that block a deactivation
     // Staff accounts and lockout alerts (#171, PR C). The stub signs in as user 1.
     users: [
-      { id: 1, role: "admin", branch_id: null, name: "First Admin", email: "first.admin@example.test", last_login_at: "2026-03-01T18:45:00+00:00", locked: false },
-      { id: 2, role: "staff", branch_id: 1, name: "Test Desk", email: "desk@example.test", last_login_at: "2026-02-28T04:30:00+00:00", locked: true },
-      { id: 3, role: "privacy_officer", branch_id: null, name: null, email: "privacy@example.test", last_login_at: null, locked: false },
-      { id: 4, role: "agent_operator", branch_id: null, name: "Test Operator", email: "operator@example.test", last_login_at: null, locked: true },
+      { id: 1, role: "admin", branch_id: null, name: "First Admin", email: "first.admin@example.test", last_login_at: "2026-03-01T18:45:00+00:00", locked: false, active: true },
+      { id: 2, role: "staff", branch_id: 1, name: "Test Desk", email: "desk@example.test", last_login_at: "2026-02-28T04:30:00+00:00", locked: true, active: true },
+      { id: 3, role: "privacy_officer", branch_id: null, name: null, email: "privacy@example.test", last_login_at: null, locked: false, active: true },
+      { id: 4, role: "agent_operator", branch_id: null, name: "Test Operator", email: "operator@example.test", last_login_at: null, locked: true, active: true },
     ],
     alerts: [
       { id: 2, kind: "account_locked", user_id: 2, created_at: "2026-03-01T19:00:00+00:00" },
@@ -376,7 +376,7 @@ function createUser(state, body) {
   if ((body.role === "staff") !== (branch_id !== null)) return validation("the role and the branch do not agree");
   if (branch_id !== null && !state.branches.some((b) => b.id === branch_id)) return refusal("not_found", `No such branch: ${branch_id}.`);
   if (state.users.some((u) => u.email === email)) return refusal("already_exists", "That name or email is already in use.");
-  const user = { id: state.nextId++, role: body.role, branch_id, name: body.name?.trim() ?? null, email, last_login_at: null, locked: false };
+  const user = { id: state.nextId++, role: body.role, branch_id, name: body.name?.trim() ?? null, email, last_login_at: null, locked: false, active: true };
   state.users.push(user);
   return { status: 201, json: { user_id: user.id, role: user.role, branch_id, ...ENROLMENT } };
 }

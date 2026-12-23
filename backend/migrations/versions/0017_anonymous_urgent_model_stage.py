@@ -1,7 +1,7 @@
 """anonymous_urgent_counts: allow the stage ``model`` (issue #192).
 
-Revision ID: 0016
-Revises: 0015
+Revision ID: 0017
+Revises: 0016
 
 The pre-screen flags an anonymous urgent message by keyword or by classifier, and an agent
 model can still flag one that both let through. That third case had no stage to be stored under.
@@ -11,8 +11,8 @@ counts to ``classifier`` for the same day and branch: the totals stay right, the
 
 from alembic import op
 
-revision = "0016"
-down_revision = "0015"
+revision = "0017"
+down_revision = "0016"
 branch_labels = None
 depends_on = None
 

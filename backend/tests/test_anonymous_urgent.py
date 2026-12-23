@@ -28,7 +28,7 @@ KEYWORD_MESSAGE = "I have crushing chest pain, call Zaphod on +910000009999"
 PRIVATE = ("crushing", "Zaphod", "0000009999", "203.0.113.7")
 TODAY, TOMORROW = "2026-03-02", "2026-03-03"
 UNKNOWN_BRANCH = 999_999
-SCRATCH_DB = "clinic_migration_0016_check"
+SCRATCH_DB = "clinic_migration_0017_check"
 
 
 def by_stage(keyword=0, classifier=0, model=0) -> dict:
@@ -312,7 +312,7 @@ def test_prv16_retention_trims_every_stage_and_the_no_branch_rows(db, clock, bra
     assert {date.fromisoformat(r[0]) for r in left} == {fresh}
 
 
-def test_migration_0016_adds_the_model_stage_and_its_downgrade_keeps_the_total(settings):
+def test_migration_0017_adds_the_model_stage_and_its_downgrade_keeps_the_total(settings):
     """The old CHECK has no ``model``: going back moves those counts to ``classifier``."""
     url = make_url(settings.database_url)
     scratch_url = url.set(database=SCRATCH_DB)
@@ -327,12 +327,12 @@ def test_migration_0016_adds_the_model_stage_and_its_downgrade_keeps_the_total(s
     )
     scratch = create_engine(scratch_url)
     try:
-        command.upgrade(cfg, "0016")
+        command.upgrade(cfg, "0017")
         put(scratch, TODAY, None, "classifier", 2)
         put(scratch, TODAY, None, "model", 3)
         put(scratch, TOMORROW, None, "model", 1)
         put(scratch, TOMORROW, None, "keyword", 5)
-        command.downgrade(cfg, "0015")
+        command.downgrade(cfg, "0016")
         assert rows(scratch) == [
             (TODAY, None, "classifier", 5),
             (TOMORROW, None, "classifier", 1),
