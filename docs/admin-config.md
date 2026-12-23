@@ -25,8 +25,8 @@ plain words) and Shifts have screens, and so do:
   and the doctor is moved to another shift (`shift_id` on `PATCH`) or, with a confirm step, to another
   specialty (`specialty_id` on `PATCH`), both by name. When appointments are in the way, the page
   says how many and nothing else about them. When the doctor still offers services of the old
-  specialty, it names the ones to stop offering first. Before it asks about a specialty, the page reads
-  the doctor again, so a move another admin made meanwhile is seen.
+  specialty, it names the ones to stop offering first. Before it saves a shift or asks about a specialty,
+  the page reads the doctor again, so a move another admin made meanwhile is seen.
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
 - Users: the accounts with role, branch, last sign-in, whether each is turned on and whether it is

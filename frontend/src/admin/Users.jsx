@@ -3,7 +3,7 @@ import { ApiError } from "../api.js";
 import { explain, explainCreate } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Confirm, Field, Select, danger, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, Select, danger, holdsFocus, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
 import { fullWhen } from "./when.js";
 
 const CREATE_ROLES = ["staff", "admin"]; // the roles POST /admin/users takes, and PATCH changes
@@ -131,10 +131,7 @@ function ChangeAccount({ user, kind, to, branches, onSave, onClose }) {
   const { notify, pending } = useAdmin();
   const own = useFocusTargets(choosing ? "branch_id" : "keep"); // never the confirm action
   const box = useRef(null);
-  const hasFocus = () => {
-    const at = document.activeElement;
-    return at === null || at === document.body || box.current?.contains(at) === true;
-  };
+  const hasFocus = () => holdsFocus(box.current);
   const words = wordsOf(kind, to);
   const formTitle = fill(text.users.toStaffFormTitle, { email: user.email });
   const choose = (value) => {
@@ -298,19 +295,20 @@ export default function Users() {
     else headingRef.current?.focus();
   };
 
-  const unlock = (user) =>
+  // `hasFocus` tells whether focus is still in the question.
+  const unlock = (user, hasFocus) =>
     run(async () => {
       try {
         await call(`/staff/users/${user.id}/unlock`, { method: "POST" });
+        if (hasFocus()) focus.focusAfterRender(`h:${user.id}`); // the button that was used is gone
         setUsers((list) => list.map((u) => (u.id === user.id ? { ...u, locked: false } : u)));
         setOpen(null);
         notify("saved", fill(user.active ? text.users.unlocked : text.users.unlockedOff, { email: user.email }));
-        focus.focusAfterRender(`h:${user.id}`); // the button that was used is gone
         refresh(); // also drops a list asked for before the unlock
       } catch (error) {
         setOpen(null);
         notify("error", explain(error));
-        focus.focusAfterRender(`unlock:${user.id}`);
+        if (hasFocus()) focus.focusAfterRender(`unlock:${user.id}`);
       }
     });
 
@@ -412,7 +410,7 @@ export default function Users() {
                 keep={text.users.confirmKeep}
                 yes={text.users.confirmYes}
                 onKeep={close}
-                onYes={() => unlock(user)}
+                onYes={(hasFocus) => unlock(user, hasFocus)}
                 keepRef={focus.register(`keep:${user.id}`)}
                 pending={pending}
               />

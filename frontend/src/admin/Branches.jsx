@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { explain } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Field, danger, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, danger, holdsFocus, primary, secondary, useFocusTargets } from "./ui.jsx";
 
 const DAYS = Object.keys(text.weekdays); // mon to sun, the backend's order
 
@@ -134,29 +134,31 @@ export default function Branches() {
       }
     });
 
-  const activate = (branch) =>
+  // For both: `hasFocus` tells whether focus is still on the control or in the question that was used.
+  const activate = (branch, hasFocus) =>
     run(async () => {
       try {
         const updated = await call(`/admin/branches/${branch.id}/activate`, { method: "POST" });
+        if (hasFocus()) focus.focusAfterRender(`h:${branch.id}`); // the Activate button is replaced by Deactivate
         put(updated);
         notify("saved", fill(text.branches.activated, { name: updated.name }));
-        focus.focusAfterRender(`h:${branch.id}`); // the Activate button is replaced by Deactivate
       } catch (error) {
         fail(error);
       }
     });
 
-  const deactivate = (branch) =>
+  const deactivate = (branch, hasFocus) =>
     run(async () => {
+      const done = () => setConfirming((id) => (id === branch.id ? null : id)); // not a question about another branch
       try {
         const updated = await call(`/admin/branches/${branch.id}/deactivate`, { method: "POST" });
+        if (hasFocus()) focus.focusAfterRender(`h:${branch.id}`);
         put(updated);
-        setConfirming(null);
+        done();
         notify("saved", fill(text.branches.deactivated, { name: updated.name }));
-        focus.focusAfterRender(`h:${branch.id}`);
       } catch (error) {
-        setConfirming(null);
-        fail(error, `deact:${branch.id}`);
+        done();
+        fail(error, hasFocus() ? `deact:${branch.id}` : undefined);
       }
     });
 
@@ -211,7 +213,7 @@ export default function Branches() {
                     {fill(text.branches.editButton, { name: branch.name })}
                   </button>
                   {!branch.active && (
-                    <button onClick={() => activate(branch)} aria-disabled={pending} className={primary}>
+                    <button onClick={({ currentTarget }) => activate(branch, () => holdsFocus(currentTarget))} aria-disabled={pending} className={primary}>
                       {fill(text.branches.activate, { name: branch.name })}
                     </button>
                   )}
@@ -223,18 +225,16 @@ export default function Branches() {
                 </div>
               )}
               {branch.active && confirming === branch.id && !editing && (
-                <div role="group" aria-label={fill(text.branches.confirmTitle, { name: branch.name })} onKeyDown={(e) => e.key === "Escape" && cancelConfirm(branch.id)} className="space-y-2 rounded border border-red-300 bg-red-50 p-3">
-                  <p className="font-semibold">{fill(text.branches.confirmTitle, { name: branch.name })}</p>
-                  <p>{text.branches.confirmBody}</p>
-                  <div className="flex flex-wrap gap-2">
-                    <button ref={focus.register(`keep:${branch.id}`)} onClick={() => cancelConfirm(branch.id)} className={secondary}>
-                      {text.branches.confirmKeep}
-                    </button>
-                    <button onClick={() => deactivate(branch)} aria-disabled={pending} className={danger}>
-                      {text.branches.confirmYes}
-                    </button>
-                  </div>
-                </div>
+                <Confirm
+                  title={fill(text.branches.confirmTitle, { name: branch.name })}
+                  body={text.branches.confirmBody}
+                  keep={text.branches.confirmKeep}
+                  yes={text.branches.confirmYes}
+                  onKeep={() => cancelConfirm(branch.id)}
+                  onYes={(hasFocus) => deactivate(branch, hasFocus)}
+                  keepRef={focus.register(`keep:${branch.id}`)}
+                  pending={pending}
+                />
               )}
             </li>
           );
