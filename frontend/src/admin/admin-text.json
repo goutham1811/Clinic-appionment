@@ -65,6 +65,10 @@
     "retention_not_enforced": "Nothing deletes this kind of data by age yet, so it cannot be given a period.",
     "handoff_text_outlives_metadata": "The text of a handoff is deleted with the handoff, so it cannot be kept longer than the handoff itself.",
     "cannot_unlock_self": "Another admin must unlock your account.",
+    "cannot_change_self": "Another admin must change your role or turn your account off.",
+    "last_active_admin": "This is the last active admin account, so it cannot be changed.",
+    "branch_required": "Choose the branch this staff account belongs to.",
+    "branch_not_allowed": "The branch can be changed only together with the role.",
     "invalid_credentials": "Email, password or code is wrong."
   },
   "missing": {
@@ -478,7 +482,7 @@
       "admin.doctor": "Doctors, the services they offer, and shift changes made by an admin",
       "admin.policy": "Policies",
       "admin.retention": "How long data is kept",
-      "admin.user": "New staff accounts",
+      "admin.user": "Staff accounts added or changed",
       "doctor.shift_changed": "Doctors' shift changes made by staff in the staff portal",
       "working_hours": "Doctors' working hours changed by staff in the staff portal",
       "time_off": "Doctors' time off",
@@ -502,6 +506,7 @@
       "admin.policy.update": "Policy changed",
       "admin.retention.update": "Data keeping period changed",
       "admin.user.create": "Staff account added",
+      "admin.user.update": "Staff account changed",
       "doctor.shift_changed": "Doctor's shift changed",
       "working_hours.changed": "Doctor's working hours changed",
       "time_off.created": "Doctor's time off added",
