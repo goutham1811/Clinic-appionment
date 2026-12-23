@@ -456,6 +456,29 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(page.getByRole("alert")).toHaveText(fill(T.errors.appointment_conflicts, { count: 1 }));
       await scan(page);
     });
+
+    test(`admin: a doctor's specialty change, none chosen, the confirm step, and one refused${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "doctors");
+      await page.getByRole("button", { name: fill(T.doctors.showDetails, { name: "Dr. Test Rao" }) }).click();
+      await page.getByRole("button", { name: fill(T.doctors.changeSpecialty, { name: "Dr. Test Rao" }) }).click();
+      const form = page.getByRole("form", { name: fill(T.doctors.specialtyTitle, { name: "Dr. Test Rao" }) });
+      await expect(form).toBeVisible();
+      await scan(page);
+      await form.getByLabel(T.doctors.fieldSpecialty).selectOption("");
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("alert")).toHaveText(T.doctors.specialtyFirst);
+      await expect(form.getByLabel(T.doctors.fieldSpecialty)).toHaveAttribute("aria-invalid", "true");
+      await scan(page);
+      await form.getByLabel(T.doctors.fieldSpecialty).selectOption({ label: "Paediatrics" });
+      await form.getByRole("button", { name: T.common.save }).click();
+      await expect(page.getByRole("button", { name: T.doctors.specialtyKeep })).toBeFocused();
+      await scan(page);
+      await page.getByRole("button", { name: T.doctors.specialtyYes }).click();
+      await expect(page.getByRole("alert")).toHaveText(fill(T.doctors.specialtyServices, { services: "Follow-up visit, General consultation" }));
+      await scan(page);
+    });
   }
 
   // The patient privacy pages (#172). privacy.spec.js scans them again at mobile width.

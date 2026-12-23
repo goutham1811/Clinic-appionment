@@ -693,6 +693,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await tab(page, T.common.cancel);
     await page.keyboard.press("Enter");
     await expect(button(page, fill(D.changeShift, { name: RAO }))).toBeFocused();
+    await tab(page, fill(D.changeSpecialty, { name: RAO }));
     await tab(page, fill(D.setPrice, { name: "Follow-up visit" }));
   });
 });

@@ -22,8 +22,11 @@ plain words) and Shifts have screens, and so do:
   and bio, activate and deactivate (with a confirm step), and a details view
   from `GET /admin/doctors/{id}` with the working days and the services offered. There the per-doctor
   price is set or cleared, a service is offered (`PUT`) or stopped (`DELETE`, with a confirm step),
-  and the doctor is moved to another shift by name (`shift_id` on `PATCH`). When appointments are in
-  the way, the page says how many and nothing else about them.
+  and the doctor is moved to another shift (`shift_id` on `PATCH`) or, with a confirm step, to another
+  specialty (`specialty_id` on `PATCH`), both by name. When appointments are in the way, the page
+  says how many and nothing else about them. When the doctor still offers services of the old
+  specialty, it names the ones to stop offering first. Before it asks about a specialty, the page reads
+  the doctor again, so a move another admin made meanwhile is seen.
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
 - Users: the accounts with role, branch, last sign-in and whether each is locked; add a staff or
@@ -52,8 +55,7 @@ Reports and the audit log offer "Try again" when their first load fails.
 
 A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
 the field it is about. `GET /admin/specialties` lists the specialties (#183) for the Add doctor and
-Add service screens. Changing a doctor's specialty is available through the API (`specialty_id` on
-`PATCH /admin/doctors/{id}`, #185) with no screen yet.
+Add service screens and a doctor's specialty change.
 `PUT /admin/policies/{key}` refuses an empty or `null` text, so the optional text of a typed policy
 can be changed but not removed once set.
 Retention has no route or screen yet (#175). All the wording on the pages is in

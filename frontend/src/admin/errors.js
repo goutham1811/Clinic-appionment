@@ -41,7 +41,7 @@ export function explain(error, words = {}) {
   const template = words[detail?.code] ?? text.errors[detail?.code];
   if (!template) return text.common.genericError;
   const missing = (detail.missing ?? []).map((reason) => text.missing[reason] ?? reason).join(text.missing.join);
-  return fill(template, { count: detail.upcoming_appointments ?? detail.conflicts?.length, missing });
+  return fill(template, { count: detail.upcoming_appointments ?? detail.conflicts?.length, missing, services: (detail.services ?? []).map((s) => s.name).join(", ") });
 }
 
 // The limit words for a refused field of a new service or doctor, by the 422 type, with the ctx key

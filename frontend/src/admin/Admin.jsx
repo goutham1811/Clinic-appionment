@@ -223,7 +223,7 @@ export default function Admin() {
       </header>
       <main className="mx-auto max-w-3xl space-y-4 p-4">
         {/* Mounted before any change, so a screen reader announces what is put into them. */}
-        <div className="sticky top-0 z-10 space-y-1">
+        <div className="sticky top-0 z-10 space-y-1 break-words">
           <p role="status" className={saved ? "rounded bg-green-50 p-2 text-sm text-green-900" : ""}>
             {saved}
           </p>
