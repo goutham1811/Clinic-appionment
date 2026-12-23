@@ -115,6 +115,8 @@ function Enrolment({ enrolment, onClose, headingRef }) {
 
 // The words of each change to an account: its opener, confirm step and result (admin-text.json).
 const wordsOf = (kind, to) => (kind === "role" ? (to === "admin" ? "toAdmin" : "toStaff") : to ? "turnOn" : "turnOff");
+const bodyOf = (words, user) =>
+  (!user.active && text.users[`${words}BodyOff`]) || (user.locked && text.users[`${words}BodyLocked`]) || text.users[`${words}Body`];
 // Whether an open question still has something to change: another admin may have done it meanwhile.
 const applies = ({ kind, to }, user) => (kind === "unlock" ? user.locked : kind === "role" ? user.role !== to : user.active !== to);
 
@@ -192,7 +194,7 @@ function ChangeAccount({ user, kind, to, branches, onSave, onClose }) {
       {asking && (
         <Confirm
           title={fill(text.users[`${words}Title`], { email: user.email, branch: branches.find((b) => b.id === Number(branchId))?.name })}
-          body={text.users[`${words}Body`]}
+          body={bodyOf(words, user)}
           keep={text.users[`${words}Keep`]}
           yes={text.users[`${words}Yes`]}
           onKeep={keep}

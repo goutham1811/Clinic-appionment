@@ -57,7 +57,7 @@ const tab = async (page, expected, key = "Tab") => {
 
 // Every change with its confirm step: what it asks, says and sends.
 const CHANGES = [
-  { what: "staff to admin", call: PATCH_DESK, name: "Test Desk", opener: named(U.toAdmin, DESK), ask: (page) => button(page, named(U.toAdmin, DESK)).click(), title: named(U.toAdminTitle, DESK), body: U.toAdminBody, keep: U.toAdminKeep, yes: U.toAdminYes, saved: named(U.toAdminSaved, DESK), sends: { role: "admin" }, shows: "Role: Admin" },
+  { what: "staff to admin", call: PATCH_DESK, name: "Test Desk", opener: named(U.toAdmin, DESK), ask: (page) => button(page, named(U.toAdmin, DESK)).click(), title: named(U.toAdminTitle, DESK), body: U.toAdminBodyLocked, keep: U.toAdminKeep, yes: U.toAdminYes, saved: named(U.toAdminSaved, DESK), sends: { role: "admin" }, shows: "Role: Admin" },
   { what: "admin to staff", call: PATCH_SECOND, name: "Second Admin", opener: named(U.toStaff, SECOND), ask: askStaff, title: fill(U.toStaffTitle, { email: SECOND, branch: "Clinic North" }), body: U.toStaffBody, keep: U.toStaffKeep, yes: U.toStaffYes, saved: fill(U.toStaffSaved, { email: SECOND, branch: "Clinic North" }), sends: { role: "staff", branch_id: 1 }, shows: "Role: Staff" },
   { what: "turn off", call: PATCH_SECOND, name: "Second Admin", opener: named(U.turnOff, SECOND), ask: (page) => button(page, named(U.turnOff, SECOND)).click(), title: named(U.turnOffTitle, SECOND), body: U.turnOffBody, keep: U.turnOffKeep, yes: U.turnOffYes, saved: named(U.turnOffSaved, SECOND), sends: { active: false }, shows: U.statusInactive },
   { what: "turn on", call: PATCH_SECOND, off: true, name: "Second Admin", opener: named(U.turnOn, SECOND), ask: (page) => button(page, named(U.turnOn, SECOND)).click(), title: named(U.turnOnTitle, SECOND), body: U.turnOnBody, keep: U.turnOnKeep, yes: U.turnOnYes, saved: named(U.turnOnSaved, SECOND), sends: { active: true }, shows: U.statusActive },
@@ -389,6 +389,29 @@ test.describe("late lists and the lock", () => {
     await expect(page.getByText(U.listStale)).toBeVisible();
     await expect(card(page, "Second Admin")).toContainText(U.statusInactive);
   });
+
+  const ON = "at once, even where they are already signed in";
+  const OFF = "stays turned off, so they cannot sign in";
+  const LOCKED = "still locked, so they cannot sign in";
+  const AGAIN = "can sign in again";
+  const PROMISES = [ON, AGAIN];
+  for (const [what, state, opener, says] of [
+    ["make admin, on and unlocked", { active: true, locked: false }, U.toAdmin, ON],
+    ["make admin, locked", { active: true, locked: true }, U.toAdmin, LOCKED],
+    ["make admin, off", { active: false, locked: false }, U.toAdmin, OFF],
+    ["make admin, off and locked", { active: false, locked: true }, U.toAdmin, OFF],
+    ["turn on, unlocked", { active: false, locked: false }, U.turnOn, AGAIN],
+    ["turn on, locked", { active: false, locked: true }, U.turnOn, LOCKED],
+  ])
+    test(`the question promises only the access the account will have: ${what}`, async ({ page }) => {
+      const api = await stubAdmin(page);
+      Object.assign(api.users[1], state);
+      await signIn(page, "users");
+      await button(page, named(opener, DESK)).click();
+      const group = card(page, "Test Desk").getByRole("group");
+      await expect(group).toContainText(says);
+      for (const promise of PROMISES.filter((p) => p !== says)) await expect(group).not.toContainText(promise);
+    });
 
   test("no notice says a locked or turned-off account can sign in", async ({ page }) => {
     await start(page);
