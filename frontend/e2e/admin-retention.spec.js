@@ -30,7 +30,7 @@ const shorter = (id, days) => fill(R.savedShorter, { name: nameOf(id), period: p
 async function start(page, options) {
   const api = await stubAdmin(page, options);
   await signIn(page, "retention");
-  await expect(heading(page, R.title)).toBeVisible();
+  await expect(page.getByRole("list", { name: R.listLabel })).toBeVisible(); // the first load is answered, so a test can hold or change the next one
   return api;
 }
 // Opens the form of a class, types a period and presses Save.
