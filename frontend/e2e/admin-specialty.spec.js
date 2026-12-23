@@ -75,7 +75,7 @@ test.describe("a doctor's specialty", () => {
     expect(api.bodies.at(-1)).toEqual({ method: "PATCH", path: "/admin/doctors/2", body: { specialty_id: 3 } });
   });
 
-  test("the same specialty sends nothing, and none chosen is asked for in words", async ({ page }) => {
+  test("the same specialty changes nothing, and none chosen is asked for in words", async ({ page }) => {
     const api = await start(page);
     await openForm(page);
     await choice(page).selectOption("");
@@ -132,11 +132,77 @@ test.describe("a doctor's specialty", () => {
     api.specialties = api.specialties.filter((s) => s.id !== 3);
     await yes(page).click();
     await expect(alert(page)).toHaveText(D.specialtyGone);
-    await page.route(/\/admin\/doctors\/2$/, (route) => route.abort());
     await button(form(page), T.common.save).click();
+    await expect(yes(page)).toBeVisible();
+    await page.route(/\/admin\/doctors\/2$/, (route) => route.abort());
     await yes(page).click();
     await expect(alert(page)).toHaveText(T.common.networkError);
     await expect(choice(page)).toHaveValue("3");
+    await button(form(page), T.common.save).click(); // the doctor cannot be read either: nothing is asked
+    await expect(alert(page)).toHaveText(T.common.networkError);
+    await expect(yes(page)).toHaveCount(0);
+    await expect(choice(page)).toHaveValue("3");
+  });
+
+  test("an error from before is gone once the question is asked, and stays gone after going back", async ({ page }) => {
+    const api = await start(page);
+    await openForm(page);
+    await choice(page).selectOption("");
+    await button(form(page), T.common.save).click();
+    await expect(alert(page)).toHaveText(D.specialtyFirst);
+    await choice(page).selectOption({ label: "Paediatrics" });
+    await button(form(page), T.common.save).click();
+    await expect(confirm(page, IYER, "Paediatrics")).toBeVisible();
+    await expect(alert(page)).toHaveText("");
+    await keep(page).click();
+    await expect(alert(page)).toHaveText("");
+    api.specialtyUpcoming = 1;
+    await button(form(page), T.common.save).click();
+    await yes(page).click();
+    await expect(alert(page)).toHaveText(fill(D.specialtyUpcoming, { count: 1 }));
+    await button(form(page), T.common.save).click();
+    await expect(confirm(page, IYER, "Paediatrics")).toBeVisible();
+    await expect(alert(page)).toHaveText("");
+  });
+
+  test.describe("another admin moved the doctor after this page loaded", () => {
+    const movedTo = (api, id) => (api.doctors.find((d) => d.id === 2).specialty_id = id);
+
+    test("the specialty this page still shows is a move: it is asked and sent", async ({ page }) => {
+      const api = await start(page);
+      await openForm(page);
+      movedTo(api, 3);
+      await button(form(page), T.common.save).click(); // Night care, as the page loaded it
+      await expect(confirm(page, IYER, "Night care")).toContainText(fill(D.specialtyConfirmBody, { from: "Paediatrics" }));
+      await expect(keep(page)).toBeFocused();
+      await expect(card(page, IYER)).toContainText(fill(D.specialty, { name: "Paediatrics" }));
+      expect(calls(api, PATCH_IYER)).toBe(0);
+      await yes(page).click();
+      await expect(status(page)).toHaveText(moved("Night care"));
+      expect(calls(api, PATCH_IYER)).toBe(1);
+      expect(api.doctors.find((d) => d.id === 2).specialty_id).toBe(2);
+    });
+
+    test("the question names the specialty the doctor has now", async ({ page }) => {
+      const api = await start(page);
+      await openForm(page);
+      movedTo(api, 1);
+      await choice(page).selectOption({ label: "Paediatrics" });
+      await button(form(page), T.common.save).click();
+      await expect(confirm(page, IYER, "Paediatrics")).toContainText(fill(D.specialtyConfirmBody, { from: "General medicine" }));
+    });
+
+    test("the same move already made changes nothing, and the page shows it", async ({ page }) => {
+      const api = await start(page);
+      await openForm(page);
+      movedTo(api, 3);
+      await choice(page).selectOption({ label: "Paediatrics" });
+      await button(form(page), T.common.save).click();
+      await expect(status(page)).toHaveText(T.common.nothingChanged);
+      await expect(card(page, IYER)).toContainText(fill(D.specialty, { name: "Paediatrics" }));
+      await expect(change(page)).toBeFocused();
+      expect(calls(api, PATCH_IYER)).toBe(0);
+    });
   });
 
   test("a double click on Save only asks, and one on the confirm action saves once while the rest waits", async ({ page }) => {
@@ -201,6 +267,7 @@ test("keyboard only: choose, ask, go back, save, and Tab goes on (NFR-17)", asyn
   await page.keyboard.type("Paed");
   await tab(page, T.common.save);
   await page.keyboard.press("Enter");
+  await expect(keep(page)).toBeFocused();
   await tab(page, D.specialtyYes);
   await page.keyboard.press("Enter");
   await expect(status(page)).toHaveText(moved("Paediatrics"));
@@ -248,6 +315,61 @@ test.describe("session end and late answers", () => {
       await expect(alert(page)).toHaveText("");
       await expect(heading(page, T.branches.title)).toBeFocused();
     });
+
+  // Holds the next answer to `name`; the function it gives back waits for the call and lets it go.
+  const holdNext = (api, name) => {
+    let release;
+    api.hold = (call) => (call === name ? new Promise((resolve) => (release = resolve)) : undefined);
+    return { arrived: () => expect.poll(() => typeof release).toBe("function"), release: () => release() };
+  };
+
+  test("a save that finishes leaves focus in the shift form opened meanwhile", async ({ page }) => {
+    const api = await start(page);
+    await ask(page, "Paediatrics");
+    const held = holdNext(api, PATCH_IYER);
+    await yes(page).click();
+    await held.arrived();
+    await button(page, fill(D.changeShift, { name: IYER })).click();
+    await expect(page.getByLabel(D.fieldShift, { exact: true })).toBeFocused();
+    held.release();
+    await expect(status(page)).toHaveText(moved("Paediatrics"));
+    await expect(page.getByLabel(D.fieldShift, { exact: true })).toBeFocused();
+  });
+
+  for (const refused of [false, true])
+    test(`a save that is ${refused ? "refused" : "accepted"} leaves focus in another doctor's edit form`, async ({ page }) => {
+      const api = await start(page);
+      if (refused) api.specialtyUpcoming = 1;
+      await ask(page, "Paediatrics");
+      const held = holdNext(api, PATCH_IYER);
+      await yes(page).click();
+      await held.arrived();
+      await button(page, fill(D.editButton, { name: RAO })).click();
+      const name = page.getByLabel(D.fieldName, { exact: true });
+      await name.focus();
+      held.release();
+      if (refused) await expect(alert(page)).toHaveText(fill(D.specialtyUpcoming, { count: 1 }));
+      else await expect(status(page)).toHaveText(moved("Paediatrics"));
+      await expect(form(page)).toHaveCount(refused ? 1 : 0);
+      await expect(name).toBeFocused();
+    });
+
+  test("the question does not open, or take focus, once the admin went to the shift form", async ({ page }) => {
+    const api = await start(page);
+    await openForm(page);
+    await choice(page).selectOption({ label: "Paediatrics" });
+    const held = holdNext(api, "GET /admin/doctors/2");
+    await button(form(page), T.common.save).click();
+    await held.arrived();
+    await button(page, fill(D.changeShift, { name: IYER })).click();
+    const answered = page.waitForResponse((r) => new URL(r.url()).pathname === "/admin/doctors/2");
+    held.release();
+    await (await answered).finished();
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+    await expect(yes(page)).toHaveCount(0);
+    await expect(page.getByLabel(D.fieldShift, { exact: true })).toBeFocused();
+    expect(calls(api, PATCH_IYER)).toBe(0);
+  });
 
   test("details hidden while a save is refused: focus stays where the admin is, and the form does not come back", async ({ page }) => {
     const api = await start(page);

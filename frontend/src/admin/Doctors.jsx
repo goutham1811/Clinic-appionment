@@ -232,13 +232,21 @@ function ShiftForm({ doctor, shifts, onSave, onCancel }) {
 
 // Another specialty for a doctor, behind a confirm step. The specialty they have now is chosen to begin
 // with. The question stands in place of the buttons, so a double click on Save cannot answer it, and
-// another choice takes it back. `onSave` answers false when the API refused: the choice stays.
-function SpecialtyForm({ doctor, specialties, onSave, onCancel }) {
+// another choice takes it back. `onCheck` reads the doctor again before the question, so it is about the
+// specialty they have now, and answers true when there is a move to ask about. `onSave` answers false
+// when the API refused: the choice stays. Both answers can come late: focus moves only while it is
+// still in this form, or nowhere, never out of another form the admin opened meanwhile.
+function SpecialtyForm({ doctor, specialties, onCheck, onSave, onCancel }) {
   const [specialtyId, setSpecialtyId] = useState(String(doctor.specialty_id));
   const [invalid, setInvalid] = useState(null);
   const [asking, setAsking] = useState(false);
   const { notify, pending } = useAdmin();
   const own = useFocusTargets("specialty_id");
+  const box = useRef(null);
+  const hasFocus = () => {
+    const at = document.activeElement;
+    return at === null || at === document.body || box.current?.contains(at) === true;
+  };
   const title = fill(text.doctors.specialtyTitle, { name: doctor.display_name });
   const nameOf = (id) => specialties.find((s) => s.id === Number(id))?.name;
   const choose = (value) => {
@@ -246,7 +254,7 @@ function SpecialtyForm({ doctor, specialties, onSave, onCancel }) {
     setSpecialtyId(value);
     setAsking(false);
   };
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
     if (pending) return;
     setInvalid(specialtyId === "" ? "specialty_id" : null);
@@ -254,21 +262,21 @@ function SpecialtyForm({ doctor, specialties, onSave, onCancel }) {
       own.focusAfterRender("specialty_id");
       return notify("error", text.doctors.specialtyFirst);
     }
-    if (Number(specialtyId) === doctor.specialty_id) return onSave(doctor.specialty_id);
+    if (!(await onCheck(Number(specialtyId), hasFocus))) return;
     setAsking(true);
-    own.focusAfterRender("keep"); // never the confirm action
+    if (hasFocus()) own.focusAfterRender("keep"); // never the confirm action
   };
   const keep = () => {
     setAsking(false);
     own.focusAfterRender("save");
   };
   const confirm = async () => {
-    if ((await onSave(Number(specialtyId))) !== false) return;
+    if ((await onSave(Number(specialtyId), hasFocus)) !== false) return;
     setAsking(false);
-    own.focusAfterRender("specialty_id");
+    if (hasFocus()) own.focusAfterRender("specialty_id");
   };
   return (
-    <div className="space-y-3 rounded border border-slate-300 bg-slate-50 p-3 break-words">
+    <div ref={box} className="space-y-3 rounded border border-slate-300 bg-slate-50 p-3 break-words">
       <form aria-label={title} onSubmit={submit} className="space-y-3">
         <p className="font-semibold">{title}</p>
         <p>{text.doctors.specialtyHelp}</p>
@@ -375,7 +383,7 @@ function DoctorDetails({ doctor, details, shifts, specialties, services, focus, 
         </button>
       )}
       {changingSpecialty ? (
-        <SpecialtyForm doctor={doctor} specialties={specialties} onSave={actions.setSpecialty} onCancel={closeSpecialty} />
+        <SpecialtyForm doctor={doctor} specialties={specialties} onCheck={actions.checkSpecialty} onSave={actions.setSpecialty} onCancel={closeSpecialty} />
       ) : (
         <button ref={focus.register(`specialty:${doctor.id}`)} onClick={() => setRowMode({ type: "specialty", doctorId: doctor.id })} className={secondary}>
           {fill(text.doctors.changeSpecialty, { name: doctor.display_name })}
@@ -580,6 +588,12 @@ export default function Doctors() {
       }
     });
 
+  // Closes the specialty form if it is still the one open. `hasFocus` is the form's own check.
+  const closeSpecialtyForm = (doctorId, hasFocus) => {
+    if (hasFocus()) focus.focusAfterRender(`specialty:${doctorId}`);
+    setRowMode((mode) => (mode?.type === "specialty" && mode.doctorId === doctorId ? null : mode));
+  };
+
   // The actions inside one doctor's details. Each answers true when the API accepted the change.
   const detailActions = (doctor) => ({
     setShift: (shiftId) =>
@@ -601,21 +615,26 @@ export default function Doctors() {
         focus.focusAfterRender(`days:${doctor.id}`); // the form is gone; the days stay while the new hours load
         if ((await readHours(doctor.id)) === "failed") focus.focusAfterRender(`h:${doctor.id}`);
       }),
-    setSpecialty: (specialtyId) =>
+    // Another admin may have moved the doctor since the page loaded: true when the choice is still a move.
+    checkSpecialty: (specialtyId, hasFocus) =>
       run(async () => {
-        const closeForm = () => {
-          setRowMode((mode) => (mode?.type === "specialty" && mode.doctorId === doctor.id ? null : mode));
-          focus.focusAfterRender(`specialty:${doctor.id}`);
-        };
-        if (specialtyId === doctor.specialty_id) {
-          closeForm();
+        try {
+          const { specialty_id: current } = await call(`/admin/doctors/${doctor.id}`);
+          put({ ...doctor, specialty_id: current });
+          if (specialtyId !== current) return true;
+          closeSpecialtyForm(doctor.id, hasFocus);
           notify("saved", text.common.nothingChanged);
-          return true;
+        } catch (error) {
+          notify("error", explain(error, { not_found: text.doctors.specialtyGone }));
         }
+        return false;
+      }),
+    setSpecialty: (specialtyId, hasFocus) =>
+      run(async () => {
         try {
           const updated = await call(`/admin/doctors/${doctor.id}`, { method: "PATCH", body: { specialty_id: specialtyId } });
           put(updated);
-          closeForm();
+          closeSpecialtyForm(doctor.id, hasFocus);
           notify("saved", fill(text.doctors.specialtyChanged, { doctor: updated.display_name, specialty: names.specialties.get(updated.specialty_id)?.name }));
           return true;
         } catch (error) {
