@@ -120,7 +120,7 @@ as. Re-run `python -m seed.dev_users` to bring the demo patients back.
 
 The admin login now works in the portal at `/admin.html`, on the same `/staff/auth/login` as the staff
 portal, and it accepts only an admin (the staff portal still refuses an admin). What each page does,
-and what has no route or screen yet, is in [Admin configuration](admin-config.md).
+and its limits, are in [Admin configuration](admin-config.md).
 
 ## 6. Patient sign-in code and the local chat
 
@@ -165,8 +165,6 @@ The image check CI runs, locally: from the repository root,
 
 ## What is still missing or limited
 
-- Admin portal: some settings have no route or screen yet. The current list is in
-  [Admin configuration](admin-config.md).
 - The Celery worker has its own in-memory fake SMS provider. A message the worker sends (such as a
   reminder) cannot be read with `/__dev/last-sms`, which reads the backend process only. Login
   codes are sent by the backend, so those work.
