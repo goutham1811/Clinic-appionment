@@ -382,6 +382,30 @@ function createUser(state, body) {
   return { status: 201, json: { user_id: user.id, role: user.role, branch_id, ...ENROLMENT } };
 }
 
+// PATCH /admin/users/{id}: the refusals in the order the backend checks them. The caller is user 1.
+function updateUser(state, id, body) {
+  const unknown = Object.keys(body).filter((k) => !CONTRACT.updateUserFields.includes(k));
+  if (unknown.length) throw new Error(`PATCH /admin/users takes no ${unknown.join()}`);
+  const user = state.users.find((u) => u.id === id && CONTRACT.createUserRoles.includes(u.role));
+  if (!user) return refusal("not_found", "No such user.");
+  const role = body.role ?? user.role;
+  const active = body.active ?? user.active;
+  const moves = role !== user.role;
+  if (!moves && body.branch_id != null && body.branch_id !== user.branch_id) return refusal("branch_not_allowed", "The branch can be changed only together with the role.");
+  if (!moves && active === user.active) return { json: pick(CONTRACT.userFields, user) };
+  if (id === 1) return refusal("cannot_change_self", "Another admin must change your account.");
+  const activeAdmin = (u) => u.role === "admin" && u.active;
+  if (activeAdmin(user) && !state.users.some((u) => u.id !== id && activeAdmin(u))) return refusal("last_active_admin", "This is the last active admin.");
+  if (!activeAdmin(state.users.find((u) => u.id === 1))) return { status: CONTRACT.breakGlass.status, json: { detail: { code: CONTRACT.breakGlass.code, message: "Your role cannot do this." } } };
+  if (moves && role === "staff") {
+    if (body.branch_id == null) return refusal("branch_required", "A staff account needs a branch.");
+    if (!state.branches.some((b) => b.id === body.branch_id)) return refusal("not_found", `No such branch: ${body.branch_id}.`);
+  }
+  if (moves) user.branch_id = role === "staff" ? body.branch_id : null;
+  Object.assign(user, { role, active });
+  return { json: pick(CONTRACT.userFields, user) };
+}
+
 // GET /admin/reports: the period as the backend checks it, and a block built from the contract's fields.
 const DAY = 86_400_000;
 const pick = (names, row) => Object.fromEntries(names.map((name) => {
@@ -433,6 +457,8 @@ function configRoute(state, method, path, body, query) {
     return { status: CONTRACT.breakGlass.status, json: { detail: { code: CONTRACT.breakGlass.code, message: "Your role cannot do this." } } };
   if (path === "/admin/users" && method === "GET") return { json: { users: state.users } };
   if (path === "/admin/users" && method === "POST") return createUser(state, body);
+  const account = /^\/admin\/users\/(\d+)$/.exec(path);
+  if (account && method === "PATCH") return updateUser(state, Number(account[1]), body);
   if (path === "/staff/alerts" && method === "GET") return { json: { alerts: state.alerts } };
   const unlock = /^\/staff\/users\/(\d+)\/unlock$/.exec(path);
   if (unlock && method === "POST") {

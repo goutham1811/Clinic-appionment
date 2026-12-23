@@ -115,11 +115,11 @@ test.describe("users list", () => {
     await expect(card(page, "Test Operator")).toContainText("Role: Agent operator");
   });
 
-  test("only a locked account offers Unlock, and nothing offers a role or active change (no route)", async ({ page }) => {
+  test("only a locked account offers Unlock (admin-user-change.spec.js has the other buttons)", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "users");
     await expect(heading(page, "Test Desk", 2)).toBeVisible();
-    expect(await page.getByRole("list", { name: U.listLabel }).getByRole("button").allTextContents()).toEqual([unlockName(DESK), unlockName(OPERATOR)]);
+    expect(await page.getByRole("list", { name: U.listLabel }).getByRole("button", { name: /^Unlock/ }).allTextContents()).toEqual([unlockName(DESK), unlockName(OPERATOR)]);
   });
 
   test("a failed load says so and offers no Add button", async ({ page }) => {
@@ -656,13 +656,13 @@ test.describe("keyboard only (NFR-17)", () => {
     await button(page, T.common.cancel).focus();
     await page.keyboard.press("Enter");
     await expect(button(page, U.add)).toBeFocused();
-    await tab(page, unlockName(DESK));
+    await tab(page, fill(U.toStaff, { email: "first.admin@example.test" })); // the first account's first button
   });
 
-  test("unlock: keep, then yes, and Tab goes on to the next locked account", async ({ page }) => {
+  test("unlock: keep, then yes, and Tab goes on to the next button of the account", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "users");
-    await button(page, U.add).focus();
+    await button(page, fill(U.turnOff, { email: "first.admin@example.test" })).focus();
     await tab(page, unlockName(DESK));
     await page.keyboard.press("Enter");
     await expect(button(page, U.confirmKeep)).toBeFocused();
@@ -673,7 +673,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await tab(page, U.confirmYes);
     await page.keyboard.press("Enter");
     await expect(heading(page, "Test Desk", 2)).toBeFocused();
-    await tab(page, unlockName(OPERATOR));
+    await tab(page, fill(U.toAdmin, { email: DESK }));
   });
 });
 

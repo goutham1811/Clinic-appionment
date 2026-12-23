@@ -457,6 +457,40 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
     });
 
+    test(`admin: an account's role and turning it off and on: no branch chosen, each confirm step, a refusal, turned off${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await stubAdmin(page);
+      await signInAdmin(page, "users");
+      const [me, desk] = [{ email: "first.admin@example.test" }, { email: "desk@example.test" }];
+      const press = (name) => page.getByRole("button", { name, exact: true }).click();
+      await press(fill(T.users.toStaff, me));
+      const form = page.getByRole("form", { name: fill(T.users.toStaffFormTitle, me) });
+      await expect(form).toBeVisible();
+      await scan(page);
+      await press(T.common.save);
+      await expect(form.getByLabel(T.users.fieldBranch)).toHaveAttribute("aria-invalid", "true");
+      await scan(page);
+      await form.getByLabel(T.users.fieldBranch).selectOption({ label: "Clinic North" });
+      await press(T.common.save);
+      await expect(page.getByRole("button", { name: T.users.toStaffKeep })).toBeFocused();
+      await scan(page);
+      await press(T.users.toStaffYes);
+      await expect(page.getByRole("alert")).toHaveText(T.errors.cannot_change_self);
+      await scan(page);
+      await press(fill(T.users.toAdmin, desk));
+      await expect(page.getByRole("button", { name: T.users.toAdminKeep })).toBeFocused();
+      await scan(page);
+      await press(fill(T.users.turnOff, desk));
+      await expect(page.getByRole("button", { name: T.users.turnOffKeep })).toBeFocused();
+      await scan(page);
+      await press(T.users.turnOffYes);
+      await expect(page.getByText(T.users.statusInactive)).toBeVisible();
+      await scan(page);
+      await press(fill(T.users.turnOn, desk));
+      await expect(page.getByRole("button", { name: T.users.turnOnKeep })).toBeFocused();
+      await scan(page);
+    });
+
     test(`admin: a doctor's specialty change, none chosen, the confirm step, and one refused${where}`, async ({ page }) => {
       if (viewport) await page.setViewportSize(viewport);
       await stubAdmin(page);
