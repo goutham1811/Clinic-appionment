@@ -30,13 +30,14 @@ plain words) and Shifts have screens, and so do:
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
 - Retention: every kind of record with how long it is kept, and its period changed in whole days. Before
-  it saves, the page reads the periods again. A shorter period is behind a confirm step that says older
-  records are deleted for good at the next retention run, and the saved notice says so again. When a
-  save gets no answer or a 5xx, the page says that it may or may not be saved, and reads the periods
-  again on the next Save, on Cancel, or when another form is opened. What the
-  assistant remembers is kept until the patient deletes it, so it is shown as fixed. `GET
-  /admin/retention` does not say which other classes cannot be changed: one is shown as fixed once the
-  API has refused it (`retention_not_enforced`), as is a class the wording file does not know.
+  it saves, the page reads the periods again. A form that still shows the old period after another admin
+  changed it saves nothing, and shows the new one. A shorter period is behind a confirm step that says
+  older records are deleted for good at the next retention run, and the saved notice says so again. When
+  a save gets no answer or a 5xx, the page says that it may or may not be saved, and reads the periods
+  again on the next Save, on Cancel, or when another form is opened. What the assistant remembers is
+  kept until the patient deletes it, so it is shown as fixed. `GET /admin/retention` does not say which
+  other classes cannot be changed: one is shown as fixed once the API has refused it
+  (`retention_not_enforced`), as is a class the wording file does not know.
 - Users: the accounts with role, branch, last sign-in, whether each is turned on and whether it is
   locked; add a staff or admin account; unlock a locked account (with a confirm step; the API
   refuses your own). The TOTP secret and setup link of a new account are hidden until asked for and

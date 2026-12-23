@@ -618,6 +618,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await page.keyboard.type(NEW.email);
     await page.keyboard.press("Enter");
     await expect(heading(page, fill(U.enrolTitle, { email: NEW.email }), 2)).toBeFocused();
+    await expect(heading(page, NEW.name, 2)).toBeVisible(); // the list was read again, so it is there to focus
     await tab(page, U.enrolShow);
     await page.keyboard.press("Enter");
     expect(await focusName(page)).toBe(U.enrolHide);

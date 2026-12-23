@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
 
 // How long each kind of record is kept (#171, stories 52 and 134, over the routes from #197). Real
 // clicks and real keys; the API is stubbed from the contract fixture. The axe scan is in a11y.spec.js.
@@ -348,6 +348,52 @@ test.describe("another admin changed it meanwhile", () => {
     await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 30));
   });
 
+  // The form opened on 90 days and nothing was typed, so its number is an old one, not a choice.
+  for (const now of [30, 200])
+    test(`an untouched form saves nothing and shows the new period when it is now ${now} days`, async ({ page }) => {
+      const api = await start(page);
+      const id = "chat_transcript";
+      const before = CONTRACT.retentionClasses[id];
+      await edit(page, id).click();
+      await expect(field(page, id)).toHaveValue(String(before));
+      elsewhere(api, id, now);
+      await field(page, id).press("Enter");
+      await expect(alert(page)).toHaveText(fill(R.moved, { name: nameOf(id), period: period(now) }));
+      await expect(field(page, id)).toHaveValue(String(now));
+      await expect(field(page, id)).toBeFocused();
+      await expect(question(page, id)).toHaveCount(0);
+      await expect(card(page, id)).toContainText(kept(id, now));
+      expect(calls(api, put(id))).toBe(0);
+      await tab(page, T.common.save);
+      await submit(page, id, 210); // typed now, so it is a choice
+      await expect(status(page)).toHaveText(saved(id, 210));
+      expect(calls(api, put(id))).toBe(1);
+    });
+
+  test("a double click on Save of an untouched form does not put the old period back either", async ({ page }) => {
+    const api = await start(page);
+    await edit(page, "chat_transcript").click();
+    elsewhere(api, "chat_transcript", 30);
+    await save(page, "chat_transcript").dblclick();
+    await expect(field(page, "chat_transcript")).toHaveValue("30");
+    await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 30));
+    expect(calls(api, put("chat_transcript"))).toBe(0);
+  });
+
+  test("an untouched form follows the periods when the page reads them again", async ({ page }) => {
+    const api = await start(page);
+    await ask(page, "chat_transcript", 30);
+    await loseSaves(page, api, "chat_transcript", FAILURES["no answer"]);
+    await yes(page).click();
+    await expect(alert(page)).toHaveText(unsure("chat_transcript"));
+    elsewhere(api, "audit_log", 45);
+    await edit(page, "audit_log").click(); // opening it reads the periods again
+    await expect(status(page)).toHaveText(checked("chat_transcript", 30));
+    await expect(card(page, "audit_log")).toContainText(kept("audit_log", 45));
+    await expect(field(page, "audit_log")).toHaveValue("45");
+    await expect(field(page, "audit_log")).toBeFocused();
+  });
+
   test("a longer period that turned out shorter when it was saved is said to be shorter", async ({ page }) => {
     const api = await start(page);
     const held = holdNext(api, GET);
@@ -641,28 +687,14 @@ test("no patient field an API might add is shown, and nothing secret is logged (
   expect(logged.some((line) => [...values, TOKEN, CREDENTIALS.password, CREDENTIALS.code].some((v) => line.includes(v)))).toBe(false);
 });
 
-const textLeaves = (node) => (typeof node === "string" ? [node] : Object.values(node).flatMap(textLeaves));
-const WORDING = textLeaves(T).map((t) => new RegExp(`^${t.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".+?")}$`, "s"));
-
 test("every word on the page is in the wording file", async ({ page }) => {
-  await start(page);
-  const strangers = () =>
-    page
-      .getByRole("main")
-      .evaluate((root) => {
-        const out = [];
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent.trim()) out.push(n.textContent.trim());
-        for (const el of root.querySelectorAll("[aria-label]")) out.push(el.getAttribute("aria-label").trim());
-        return out;
-      })
-      .then((found) => found.filter((t) => !WORDING.some((re) => re.test(t))));
+  const api = await start(page);
   await expect(card(page, "audit_log")).toBeVisible();
-  expect(await strangers()).toEqual([]);
+  expect(await strangers(page, api)).toEqual([]);
   await ask(page, "chat_transcript", 30);
-  expect(await strangers()).toEqual([]);
+  expect(await strangers(page, api)).toEqual([]);
   await heading(page, R.title).evaluate((el) => (el.textContent = "Hard-coded"));
-  expect(await strangers()).toEqual(["Hard-coded"]); // the check can fail
+  expect(await strangers(page, api)).toEqual(["Hard-coded"]); // the check can fail
 });
 
 test.describe("mobile width", () => {

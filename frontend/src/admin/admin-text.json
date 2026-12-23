@@ -306,6 +306,7 @@
     "saved": "Saved. {name}: {period}.",
     "savedShorter": "Saved. {name}: {period}, which is shorter than before. Nothing was deleted now. The next retention run deletes what is older than that.",
     "alreadyKept": "{name}: already kept for {period}. The next retention run follows it.",
+    "moved": "This form showed an old period, so this attempt saved nothing. {name}: kept for {period} now. To change it, enter another period.",
     "gone": "This kind of record is no longer in the list, so its period cannot be changed here.",
     "unsure": "We could not confirm the save, so the new period may or may not be saved: {name}. Choose Save again: the page reads the current period first.",
     "checkFailed": "We could not read the current periods, so this attempt saved nothing. Try again.",

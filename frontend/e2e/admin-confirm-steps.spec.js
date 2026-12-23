@@ -7,6 +7,8 @@ import { ENROLMENT, LEAK, T, fill, signIn, stubAdmin } from "./admin-stub.js";
 // stubbed from the contract fixture. The specialty form's own cases are in admin-specialty.spec.js.
 const D = T.doctors;
 const U = T.users;
+const R = T.retention;
+const CHAT = R.classes.chat_transcript.name;
 const RAO = "Dr. Test Rao";
 const IYER = "Dr. Test Iyer";
 const GENERAL = "General consultation";
@@ -154,6 +156,22 @@ const STEPS = [
     others: [],
     refuse: (api) => (api.users = api.users.filter((u) => u.id !== 5)),
     failed: U.changeUnsure,
+  },
+  {
+    name: "shorten how long a kind of record is kept",
+    route: "retention",
+    open: async (page) => {
+      await button(page, fill(R.editButton, { name: CHAT })).click();
+      await page.getByRole("form", { name: fill(R.editTitle, { name: CHAT }) }).getByLabel(R.field, { exact: true }).fill("30");
+    },
+    call: "PUT /admin/retention/chat_transcript",
+    ask: T.common.save,
+    title: fill(R.confirmTitle, { name: CHAT }),
+    keep: R.confirmKeep,
+    yes: R.confirmYes,
+    others: [], // a late answer is said in this page's own words: see admin-retention.spec.js
+    refuse: (api) => api.retentionWithoutPurger.add("chat_transcript"),
+    failed: fill(R.unsure, { name: CHAT }),
   },
 ];
 const question = (page, step) => page.getByRole("group", { name: step.title });
