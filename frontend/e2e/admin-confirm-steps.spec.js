@@ -127,6 +127,14 @@ const STEPS = [
   },
 ];
 const question = (page, step) => page.getByRole("group", { name: step.title });
+// The page moves when the question opens, so the second press of the double click that opened it can
+// land on one of its answers. This is that press, with the real mouse, on the answer named.
+async function secondPressOn(page, answer) {
+  const box = await button(page, answer).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+}
 
 async function start(page, step, options) {
   const api = await stubAdmin(page, options);
@@ -164,6 +172,20 @@ for (const step of STEPS) {
       await question(page, step).getByText(step.title).click(); // a later single click is a normal one
       await expect(button(page, step.keep)).not.toBeFocused();
     });
+
+    for (const answer of ["keep", "yes"])
+      test(`the second press of a double click that lands on '${answer}' answers nothing`, async ({ page }) => {
+        const api = await start(page, step);
+        await button(page, step.ask).click();
+        await expect(button(page, step.keep)).toBeFocused();
+        await secondPressOn(page, step[answer]);
+        await expect(question(page, step)).toBeVisible();
+        await expect(button(page, step.keep)).toBeFocused();
+        await tab(page, step.yes);
+        expect(calls(api, step.call)).toBe(0);
+        await button(page, step.yes).click(); // a later single click is a normal one
+        await expect.poll(() => calls(api, step.call)).toBe(1);
+      });
 
     for (const refuse of [false, true]) {
       const ending = refuse ? "refused" : "finished";
@@ -422,5 +444,17 @@ test.describe("with a new account's secret open", () => {
       const html = await page.content();
       expect(html.includes(ENROLMENT.totp_secret)).toBe(false); // still hidden, and never printed here
     });
+
+    for (const answer of ["keep", "yes"])
+      test(`${step.name}: the second press of a double click that lands on '${answer}' answers nothing`, async ({ page }) => {
+        const api = await create(page);
+        await button(page, step.ask).click();
+        await expect(button(page, step.keep)).toBeFocused();
+        await secondPressOn(page, step[answer]);
+        await expect(question(page, step)).toBeVisible();
+        await expect(button(page, step.keep)).toBeFocused();
+        await tab(page, step.yes);
+        expect(api.logouts.length).toBe(0);
+      });
   }
 });

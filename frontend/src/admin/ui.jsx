@@ -107,8 +107,11 @@ export function Confirm({ title, body, keep, yes, onKeep, onYes, keepRef, pendin
     return () => document.removeEventListener("mousedown", press);
   }, []);
   const stay = () => pending || onKeep();
+  // The page moves when the question opens, so that second press can also land on an answer. It was
+  // aimed at the button that asked, so it answers nothing. A key press has detail 0.
+  const ignoreSecondPress = (event) => event.detail > 1 && event.stopPropagation();
   return (
-    <div ref={box} role="group" aria-label={title} onKeyDown={(e) => e.key === "Escape" && stay()} className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm">
+    <div ref={box} role="group" aria-label={title} onClickCapture={ignoreSecondPress} onKeyDown={(e) => e.key === "Escape" && stay()} className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm">
       <p className="font-semibold">{title}</p>
       <p>{body}</p>
       <div className="flex flex-wrap gap-2">
