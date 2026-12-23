@@ -63,7 +63,9 @@ const REPORTS = {
     { branch_id: 1, name: "Clinic North", ...NORTH },
     { branch_id: 2, name: "Clinic South", ...NOTHING },
   ],
-  overall: NORTH,
+  // As the backend adds them up: the branches, and the urgent messages with no known branch.
+  overall: { ...NORTH, anonymous_urgent: { total: 7, by_stage: { keyword: 4, classifier: 2, model: 1 } } },
+  anonymous_urgent_no_branch: { total: 2, by_stage: { keyword: 1, classifier: 1, model: 0 } },
 };
 const MONITORING = {
   counts: { assistant_turns: 321, assistant_turn_failures: 7, assistant_urgent_turns: 12, assistant_anonymous_urgent: 5, assistant_handoffs: 14, handoffs_by_reason_patient_request: 11, handoffs_by_reason_complaint: 3, tool_errors_create_hold_slot_taken: 2, tool_errors_find_slots_timeout: 4, otp_requests: 88, a_new_count: 999 },
@@ -257,7 +259,7 @@ const leakInto = (value) =>
   Array.isArray(value)
     ? value.map(leakInto)
     : value && typeof value === "object"
-      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "service_id", "user_id", "branch_id", "code", "counts", "entries", "bookings"].some((k) => k in value) ? LEAK : {}) }
+      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "service_id", "user_id", "branch_id", "code", "counts", "entries", "bookings", "by_stage", "keyword"].some((k) => k in value) ? LEAK : {}) }
       : value;
 
 function details(state, doctor) {
@@ -388,9 +390,11 @@ const pick = (names, row) => Object.fromEntries(names.map((name) => {
   if (!(name in row)) throw new Error(`the stub gives no ${name}`);
   return [name, row[name]];
 }));
+const urgentCounts = (counts) => ({ ...pick(CONTRACT.reportPartFields.anonymous_urgent, counts), by_stage: pick(CONTRACT.anonymousUrgentStages, counts.by_stage) });
 const reportBlock = (block) => ({
   ...pick(CONTRACT.reportBlockFields, block),
   ...Object.fromEntries(Object.entries(CONTRACT.reportPartFields).map(([part, names]) => [part, pick(names, block[part])])),
+  anonymous_urgent: urgentCounts(block.anonymous_urgent),
 });
 function report(state, query) {
   const [start, end] = [query.get("start"), query.get("end")];
@@ -404,7 +408,7 @@ function report(state, query) {
       end,
       branches: branches.map((b) => ({ ...pick(CONTRACT.reportBranchKeys, b), ...reportBlock(b) })),
       overall: reportBlock(id === null ? state.reports.overall : (branches[0] ?? NOTHING)),
-      anonymous_urgent_no_branch: id === null ? NOTHING.anonymous_urgent : null,
+      anonymous_urgent_no_branch: id === null ? urgentCounts(state.reports.anonymous_urgent_no_branch) : null,
     },
   };
 }

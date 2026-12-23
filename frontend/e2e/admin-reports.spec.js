@@ -207,6 +207,68 @@ test.describe("reports (STF-09)", () => {
   });
 });
 
+// The words are written here and not taken from the wording file, so a stage can never read as its code.
+const URGENT_WORDS = {
+  keyword: "Found by the list of urgent words",
+  classifier: "Found by the urgent-message check",
+  model: "Found by the assistant while replying",
+};
+const URGENT_TITLE = "Urgent messages sent without signing in";
+const URGENT_TOTAL = "All urgent messages";
+const URGENT_NO_BRANCH = "Of these, sent with no known branch";
+const urgent = (page, name) => card(page, name).locator("div").filter({ has: page.getByRole("heading", { level: 3, name: URGENT_TITLE, exact: true }) });
+const urgentLines = (total, keyword, classifier, model) => [`${URGENT_TOTAL}: ${total}`, `${URGENT_WORDS.keyword}: ${keyword}`, `${URGENT_WORDS.classifier}: ${classifier}`, `${URGENT_WORDS.model}: ${model}`];
+
+test.describe("urgent messages sent without signing in (story 46)", () => {
+  test("each branch and all together show the total and how each was found, in plain words", async ({ page }) => {
+    expect(Object.keys(URGENT_WORDS)).toEqual(CONTRACT.anonymousUrgentStages);
+    await start(page, "reports");
+    await expect(urgent(page, "Clinic North").locator("p")).toHaveText(urgentLines(5, 3, 1, 1));
+    await expect(urgent(page, R.overall).locator("p")).toHaveText([...urgentLines(7, 4, 2, 1), `${URGENT_NO_BRANCH}: 2`]);
+    await expect(page.getByRole("main")).not.toContainText(/keyword|classifier|by_stage|no_branch/);
+  });
+
+  test("nothing counted is zero on every line, not a gap", async ({ page }) => {
+    const api = await start(page, "branches");
+    api.reports.overall.anonymous_urgent = { total: 0, by_stage: { keyword: 0, classifier: 0, model: 0 } };
+    api.reports.anonymous_urgent_no_branch = { total: 0, by_stage: { keyword: 0, classifier: 0, model: 0 } };
+    await goTo(page, "reports");
+    await expect(urgent(page, "Clinic South").locator("p")).toHaveText(urgentLines(0, 0, 0, 0));
+    await expect(urgent(page, R.overall).locator("p")).toHaveText([...urgentLines(0, 0, 0, 0), `${URGENT_NO_BRANCH}: 0`]);
+  });
+
+  test("they are counts only: no share is shown, and the page says why and what is counted", async ({ page }) => {
+    await start(page, "reports");
+    await expect(urgent(page, "Clinic North")).toBeVisible();
+    await expect(urgent(page, "Clinic North")).not.toContainText("%");
+    await expect(urgent(page, R.overall)).not.toContainText("%");
+    const note = page.getByText(R.urgentNote, { exact: true });
+    await expect(note).toBeVisible();
+    await expect(note).toContainText("messages, not people");
+    await expect(note).toContainText("cannot show them as a share");
+  });
+
+  test("one branch and other days: that branch's counts for those days, and no line for an unknown branch", async ({ page }) => {
+    const api = await start(page, "reports");
+    await expect(urgent(page, "Clinic North")).toBeVisible();
+    api.reports.branches[0].anonymous_urgent = { total: 1234, by_stage: { keyword: 1200, classifier: 30, model: 4 } };
+    await reportForm(page).getByLabel(R.fieldFrom).fill("2026-01-31");
+    await reportForm(page).getByLabel(R.fieldTo).fill("2026-01-31");
+    await reportForm(page).getByLabel(R.fieldBranch).selectOption({ label: "Clinic North" });
+    await button(page, R.show).click();
+    await expect(status(page)).toHaveText(R.shown);
+    await expect(urgent(page, "Clinic North").locator("p")).toHaveText(urgentLines("1,234", "1,200", 30, 4));
+    await expect(page.getByRole("main")).not.toContainText(URGENT_NO_BRANCH);
+    expect(queries(api, "/admin/reports").at(-1)).toEqual({ start: "2026-01-31", end: "2026-02-01", branch_id: "1" });
+  });
+
+  test("the Monitoring page keeps its own count for all branches since the server started", async ({ page }) => {
+    await start(page, "monitoring");
+    await expect(page.getByText("Urgent messages from people who were not signed in: 5", { exact: true })).toBeVisible();
+    await expect(page.getByText("counts for all branches together, not rates, since the server last started")).toBeVisible();
+  });
+});
+
 test.describe("monitoring", () => {
   test("shows each count in words, 0 for one not raised yet, and nothing it has no words for", async ({ page }) => {
     await start(page, "monitoring");
@@ -651,6 +713,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await page.keyboard.press("Enter");
     await expect(status(page)).toHaveText(R.shown);
     await expect(card(page, "Clinic North")).toHaveCount(0);
+    await expect(urgent(page, "Clinic South").locator("p")).toHaveText(urgentLines(0, 0, 0, 0));
     expect(await focusName(page)).toBe(R.show); // focus stays, to choose again
     await tab(page, R.fieldBranch, "Shift+Tab");
   });
@@ -810,6 +873,7 @@ test("no patient field an API might add is shown on the new screens, only admin 
     expect(values.some((v) => html.includes(v))).toBe(false);
   };
   await expect(card(page, "Clinic North")).toBeVisible();
+  await expect(urgent(page, "Clinic North").locator("p")).toHaveText(urgentLines(5, 3, 1, 1));
   await clean();
   await goTo(page, "monitoring");
   await expect(page.getByText(M.alerts.handoff_spike)).toBeVisible();

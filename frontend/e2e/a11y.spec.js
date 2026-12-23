@@ -369,7 +369,13 @@ test.describe("axe scan: serious and critical violations fail", () => {
       const api = await stubAdmin(page);
       await signInAdmin(page, "reports");
       await expect(page.getByRole("heading", { name: T.reports.overall })).toBeVisible();
+      await expect(page.getByRole("heading", { name: T.reports.urgentTitle })).toHaveCount(3); // two branches and all together
       await scan(page);
+      await page.getByLabel(T.reports.fieldBranch, { exact: true }).selectOption({ label: "Clinic South" }); // one branch, nothing counted
+      await page.getByRole("button", { name: T.reports.show }).click();
+      await expect(page.getByRole("heading", { name: T.reports.urgentTitle })).toHaveCount(1);
+      await scan(page);
+      await page.getByLabel(T.reports.fieldBranch, { exact: true }).selectOption({ label: T.reports.allBranches });
       await page.getByLabel(T.reports.fieldFrom).fill("");
       await page.getByRole("button", { name: T.reports.show }).click();
       await expect(page.getByRole("alert")).toHaveText(T.reports.datesFirst);
