@@ -24,6 +24,7 @@ const yes = (page) => button(page, R.confirmYes);
 const keep = (page) => button(page, R.confirmKeep);
 const kept = (id, days) => fill(R.keptFor, { period: period(days) });
 const saved = (id, days) => fill(R.saved, { name: nameOf(id), period: period(days) });
+const already = (id, days) => fill(R.alreadyKept, { name: nameOf(id), period: period(days) });
 const shorter = (id, days) => fill(R.savedShorter, { name: nameOf(id), period: period(days) });
 
 async function start(page, options) {
@@ -149,10 +150,10 @@ test.describe("changing a period", () => {
     expect(api.bodies.at(-1).body).toEqual({ keep_days: 1 });
   });
 
-  test("the same period changes nothing", async ({ page }) => {
+  test("the same period is not saved again, and the notice names it", async ({ page }) => {
     const api = await start(page);
     await submit(page, "audit_log", 1095);
-    await expect(status(page)).toHaveText(T.common.nothingChanged);
+    await expect(status(page)).toHaveText(already("audit_log", 1095));
     await expect(edit(page, "audit_log")).toBeFocused();
     expect(calls(api, put("audit_log"))).toBe(0);
   });
@@ -235,7 +236,7 @@ test.describe("changing a period", () => {
     await expect(alert(page)).toHaveText(fill(R.unsure, { name: nameOf("chat_transcript") }));
     await expect(field(page, "chat_transcript")).toBeFocused();
     await save(page, "chat_transcript").click();
-    await expect(status(page)).toHaveText(T.common.nothingChanged);
+    await expect(status(page)).toHaveText(already("chat_transcript", 30));
     await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 30));
   });
 
@@ -259,11 +260,11 @@ test.describe("another admin changed it meanwhile", () => {
     await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 200));
   });
 
-  test("the period already set changes nothing, and the page shows it", async ({ page }) => {
+  test("the period already set is not saved again, and the page names it", async ({ page }) => {
     const api = await start(page);
     elsewhere(api, "chat_transcript", 30);
     await submit(page, "chat_transcript", 30);
-    await expect(status(page)).toHaveText(T.common.nothingChanged);
+    await expect(status(page)).toHaveText(already("chat_transcript", 30));
     await expect(card(page, "chat_transcript")).toContainText(kept("chat_transcript", 30));
   });
 

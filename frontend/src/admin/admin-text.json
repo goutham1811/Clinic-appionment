@@ -305,6 +305,7 @@
     "confirmYes": "Yes, shorten it",
     "saved": "Saved. {name}: {period}.",
     "savedShorter": "Saved. {name}: {period}, which is shorter than before. Nothing was deleted now. The next retention run deletes what is older than that.",
+    "alreadyKept": "{name}: already kept for {period}. The next retention run follows it.",
     "gone": "This kind of record is no longer in the list, so nothing was changed.",
     "unsure": "The answer did not arrive, so the new period may or may not be saved: {name}. Choose Save again: the page reads the current period first.",
     "failed": "We could not load the periods. Choose Try again.",

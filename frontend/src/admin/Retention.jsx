@@ -203,7 +203,7 @@ export default function Retention() {
       }
       if (now.keep_days === days) {
         closeTo(id, form, `edit:${id}`);
-        notify("saved", text.common.nothingChanged);
+        notify("saved", fill(text.retention.alreadyKept, { name: wordsOf(id).name, period: period(days) }));
         return "closed";
       }
       return isShorter(days, now.keep_days) ? "ask" : put(id, days, form);
