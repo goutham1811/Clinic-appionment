@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { explain, explainCreate } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Confirm, Field, Select, TextArea, danger, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, Select, TextArea, danger, holdsFocus, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
 
 // Minutes typed as digits are sent as a number; anything else is sent as typed, so the API refuses it
 // with its own validation and the page explains that.
@@ -186,18 +186,20 @@ export default function Services() {
       }
     });
 
-  const setOnSale = (service, active) =>
+  // `hasFocus` tells whether focus is still on the control or in the question that was used.
+  const setOnSale = (service, active, hasFocus) =>
     run(async () => {
+      const done = () => setConfirming((id) => (id === service.id ? null : id)); // not a question about another service
       try {
         const updated = await call(`/admin/services/${service.id}`, { method: "PATCH", body: { active } });
+        if (hasFocus()) focus.focusAfterRender(`h:${service.id}`); // the button that was used is replaced
         put(updated);
-        setConfirming(null);
+        done();
         notify("saved", fill(active ? text.services.putOn : text.services.takenOff, { name: updated.name }));
-        focus.focusAfterRender(`h:${service.id}`); // the button that was used is replaced
       } catch (error) {
-        setConfirming(null);
+        done();
         notify("error", explain(error));
-        focus.focusAfterRender(active ? `h:${service.id}` : `off:${service.id}`);
+        if (hasFocus()) focus.focusAfterRender(active ? `h:${service.id}` : `off:${service.id}`);
       }
     });
 
@@ -256,7 +258,7 @@ export default function Services() {
                   {fill(text.services.editButton, { name: service.name })}
                 </button>
                 {!service.active && (
-                  <button onClick={() => setOnSale(service, true)} aria-disabled={pending} className={primary}>
+                  <button onClick={({ currentTarget }) => setOnSale(service, true, () => holdsFocus(currentTarget))} aria-disabled={pending} className={primary}>
                     {fill(text.services.onSale, { name: service.name })}
                   </button>
                 )}
@@ -274,7 +276,7 @@ export default function Services() {
                 keep={text.services.confirmKeep}
                 yes={text.services.confirmYes}
                 onKeep={() => keep(service.id)}
-                onYes={() => setOnSale(service, false)}
+                onYes={(hasFocus) => setOnSale(service, false, hasFocus)}
                 keepRef={focus.register(`keep:${service.id}`)}
                 pending={pending}
               />

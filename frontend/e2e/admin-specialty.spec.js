@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
 
 // Moving a doctor to another specialty (#171, over PATCH /admin/doctors/{id} from #185). Real clicks
 // and real keys; the API is stubbed from the contract fixture. The axe scan is in a11y.spec.js.
@@ -168,19 +168,53 @@ test.describe("a doctor's specialty", () => {
   test.describe("another admin moved the doctor after this page loaded", () => {
     const movedTo = (api, id) => (api.doctors.find((d) => d.id === 2).specialty_id = id);
 
-    test("the specialty this page still shows is a move: it is asked and sent", async ({ page }) => {
+    test("an untouched form asks and saves nothing, and shows the new specialty; one chosen afterwards is asked", async ({ page }) => {
       const api = await start(page);
       await openForm(page);
       movedTo(api, 3);
       await button(form(page), T.common.save).click(); // Night care, as the page loaded it
-      await expect(confirm(page, IYER, "Night care")).toContainText(fill(D.specialtyConfirmBody, { from: "Paediatrics" }));
-      await expect(keep(page)).toBeFocused();
+      await expect(alert(page)).toHaveText(fill(D.specialtyMoved, { doctor: IYER, specialty: "Paediatrics" }));
+      await expect(yes(page)).toHaveCount(0);
+      await expect(choice(page)).toHaveValue("3");
+      await expect(choice(page)).toBeFocused();
       await expect(card(page, IYER)).toContainText(fill(D.specialty, { name: "Paediatrics" }));
       expect(calls(api, PATCH_IYER)).toBe(0);
+      expect(await strangers(page, api)).toEqual([]);
+      await tab(page, T.common.save);
+      await choice(page).selectOption({ label: "Night care" }); // chosen now
+      await button(form(page), T.common.save).click();
+      await expect(confirm(page, IYER, "Night care")).toContainText(fill(D.specialtyConfirmBody, { from: "Paediatrics" }));
+      await expect(keep(page)).toBeFocused();
       await yes(page).click();
       await expect(status(page)).toHaveText(moved("Night care"));
       expect(calls(api, PATCH_IYER)).toBe(1);
-      expect(api.doctors.find((d) => d.id === 2).specialty_id).toBe(2);
+    });
+
+    test("the second press of a slow double click, after the new specialty came, does not take the message away", async ({ page }) => {
+      const api = await start(page);
+      await openForm(page);
+      movedTo(api, 3);
+      const save = button(form(page), T.common.save);
+      await save.click();
+      await expect(alert(page)).toHaveText(fill(D.specialtyMoved, { doctor: IYER, specialty: "Paediatrics" }));
+      await expect(save).toHaveAttribute("aria-disabled", "false");
+      const reads = calls(api, "GET /admin/doctors/2");
+      const box = await save.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 200))); // time for a wrong answer to show
+      await expect(alert(page)).toHaveText(fill(D.specialtyMoved, { doctor: IYER, specialty: "Paediatrics" }));
+      await expect(status(page)).toHaveText("");
+      await expect(choice(page)).toHaveValue("3");
+      expect(await form(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      expect(calls(api, "GET /admin/doctors/2")).toBe(reads);
+      expect(calls(api, PATCH_IYER)).toBe(0);
+      await save.focus();
+      await page.keyboard.press("Enter"); // a key press is never a second press
+      await expect(status(page)).toHaveText(T.common.nothingChanged);
+      await expect(form(page)).toHaveCount(0);
+      expect(calls(api, PATCH_IYER)).toBe(0);
     });
 
     test("the question names the specialty the doctor has now", async ({ page }) => {
@@ -205,11 +239,30 @@ test.describe("a doctor's specialty", () => {
     });
   });
 
+  test("the second press of a slow double click, after the question came, leaves focus on the safe choice", async ({ page }) => {
+    await start(page);
+    await openForm(page);
+    await choice(page).selectOption({ label: "Paediatrics" });
+    const save = button(form(page), T.common.save);
+    await save.scrollIntoViewIfNeeded();
+    const box = await save.boundingBox();
+    await page.mouse.move(box.x + 3, box.y + 3);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(keep(page)).toBeFocused();
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await expect(keep(page)).toBeFocused();
+    await tab(page, D.specialtyYes);
+  });
+
   test("a double click on Save only asks, and one on the confirm action saves once while the rest waits", async ({ page }) => {
     const api = await start(page);
     await openForm(page);
     await choice(page).selectOption({ label: "Paediatrics" });
     await button(form(page), T.common.save).dblclick();
+    await expect(keep(page)).toBeFocused(); // not the page body
+    await tab(page, D.specialtyYes);
     await expect(confirm(page, IYER, "Paediatrics")).toBeVisible();
     expect(calls(api, PATCH_IYER)).toBe(0);
     api.slow = 500;
@@ -410,29 +463,15 @@ test("no patient field an API might add is shown, and nothing secret is logged (
   expect(logged.some((line) => [...values, TOKEN, CREDENTIALS.password].some((v) => line.includes(v)))).toBe(false);
 });
 
-const textLeaves = (node) => (typeof node === "string" ? [node] : Object.values(node).flatMap(textLeaves));
-const WORDING = textLeaves(T).map((t) => new RegExp(`^${t.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".+?")}$`, "s"));
-
 test("every word on the form, the confirm step and the refusal is in the wording file or the API's data", async ({ page }) => {
   const api = await start(page);
-  const strangers = async () => {
-    const data = [...api.specialties, ...api.services].map((x) => x.name);
-    const found = await card(page, RAO).evaluate((root) => {
-      const out = [];
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent.trim()) out.push(n.textContent.trim());
-      for (const el of root.querySelectorAll("[aria-label]")) out.push(el.getAttribute("aria-label").trim());
-      return out;
-    });
-    return [...found, (await alert(page).textContent()).trim()].filter((t) => t && t !== RAO && !WORDING.some((re) => re.test(t)) && !data.includes(t));
-  };
   await ask(page, "Paediatrics", RAO);
-  expect(await strangers()).toEqual([]);
+  expect(await strangers(page, api)).toEqual([]);
   await yes(page).click();
   await expect(alert(page)).not.toHaveText("");
-  expect(await strangers()).toEqual([]);
+  expect(await strangers(page, api)).toEqual([]);
   await heading(page, D.daysTitle, 3).evaluate((el) => (el.textContent = "Hard-coded"));
-  expect(await strangers()).toEqual(["Hard-coded"]); // the check can fail
+  expect(await strangers(page, api)).toEqual(["Hard-coded"]); // the check can fail
 });
 
 test.describe("mobile width", () => {

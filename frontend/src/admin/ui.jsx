@@ -51,6 +51,14 @@ export const primary = "min-h-11 rounded bg-slate-800 px-4 text-white focus:outl
 export const secondary = "min-h-11 rounded border border-slate-500 bg-white px-4 text-slate-900 focus:outline-2 focus:outline-offset-2 focus:outline-teal-700 aria-disabled:opacity-60";
 export const danger = "min-h-11 rounded border border-red-700 bg-white px-4 text-red-800 focus:outline-2 focus:outline-offset-2 focus:outline-teal-700 aria-disabled:opacity-60";
 
+// True while focus is still inside `el`, or nowhere. An answer that comes late moves focus only then,
+// never out of another form the admin has opened, or a link they have gone on to, meanwhile. Asked
+// after the answer and before the page changes, while `el` is still on it.
+export const holdsFocus = (el) => {
+  const at = document.activeElement;
+  return at === null || at === document.body || el?.contains(at) === true;
+};
+
 // Registers the controls a page may need to focus, and moves focus to one after the render that
 // follows an action. A control that an action removes or replaces hands focus to a named neighbour
 // instead of dropping it on the page body. A target whose control is not there by the render after
@@ -76,22 +84,48 @@ export function useFocusTargets(initial = null) {
       wanted.current = key;
       waited.current = 0;
     },
+    holds: (key) => holdsFocus(elements.current.get(key)),
   };
 }
 
+// For `onClickCapture`: the second press of a mouse double click does nothing, so it never answers
+// what the first one brought. A key press has detail 0.
+export const ignoreSecondPress = (event) => {
+  if (event.detail <= 1) return;
+  event.preventDefault();
+  event.stopPropagation();
+};
+
 // The confirm step a destructive action opens. The safe choice comes first and is the one a page
-// focuses; Escape is the same as choosing it. Neither does anything while the action runs.
+// focuses; Escape is the same as choosing it. Neither does anything while the action runs. Opening it
+// clears the last notice, so an old error never stands beside a new question. `onYes` gets the check
+// for whether focus is still in the question.
 export function Confirm({ title, body, keep, yes, onKeep, onYes, keepRef, pending }) {
+  const { notify } = useAdmin();
+  const box = useRef(null);
+  useEffect(() => {
+    notify("saved", "");
+    // The second press of the double click that opened this lands beside the safe choice, and would
+    // drop focus on the page body. The first single press ends the watch.
+    const press = (event) => {
+      if (event.detail > 1) event.preventDefault();
+      else document.removeEventListener("mousedown", press);
+    };
+    document.addEventListener("mousedown", press);
+    return () => document.removeEventListener("mousedown", press);
+  }, []);
   const stay = () => pending || onKeep();
+  // The page moves when the question opens, so that second press can also land on an answer. It was
+  // aimed at the button that asked, so it answers nothing.
   return (
-    <div role="group" aria-label={title} onKeyDown={(e) => e.key === "Escape" && stay()} className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm">
+    <div ref={box} role="group" aria-label={title} onClickCapture={ignoreSecondPress} onKeyDown={(e) => e.key === "Escape" && stay()} className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm">
       <p className="font-semibold">{title}</p>
       <p>{body}</p>
       <div className="flex flex-wrap gap-2">
         <button ref={keepRef} onClick={stay} aria-disabled={pending} className={secondary}>
           {keep}
         </button>
-        <button onClick={onYes} aria-disabled={pending} className={danger}>
+        <button onClick={() => onYes(() => holdsFocus(box.current))} aria-disabled={pending} className={danger}>
           {yes}
         </button>
       </div>
@@ -106,9 +140,7 @@ export function TryAgain({ load }) {
   const button = useRef(null);
   const again = () =>
     run(async () => {
-      if (!(await load())) return;
-      const at = document.activeElement;
-      if (at === null || at === document.body || at === button.current) headingRef.current?.focus();
+      if ((await load()) && holdsFocus(button.current)) headingRef.current?.focus();
     });
   return (
     <button ref={button} onClick={again} aria-disabled={pending} className={primary}>

@@ -3,7 +3,7 @@ import { ApiError } from "../api.js";
 import { useAdmin } from "./context.js";
 import { explain } from "./errors.js";
 import text, { fill } from "./text.js";
-import { Confirm, Field, TryAgain, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, TryAgain, holdsFocus, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
 
 const UNTIL_DELETED = "memory_fact"; // kept until the patient deletes it: no period to change
 const NEVER_EDITED = ["kept_until_deleted", "retention_not_enforced"]; // refusals no other period can get past
@@ -13,6 +13,7 @@ const period = (days) => {
   if (days === null) return text.retention.noLimit;
   return days === 1 ? text.retention.oneDay : fill(text.retention.days, { count: days });
 };
+const inField = (days) => (days === null ? "" : String(days));
 const isShorter = (days, before) => before === null || days < before;
 
 // A new period for one kind of record. `onSubmit` reads the period it has now and answers "ask" when the
@@ -20,19 +21,22 @@ const isShorter = (days, before) => before === null || days < before;
 // answer it, and another number takes it back. `onSave` saves what was confirmed. Both answer
 // "refused" when the number has to change and "unsaved" when it can be sent again. Answers can come
 // late: focus moves only while it is still in this form, or nowhere, never out of another form.
+// A field that still holds the old period follows the row when another admin changed it; "moved" says so.
 function PeriodForm({ row, onSubmit, onSave, onCancel }) {
-  const [days, setDays] = useState(row.keep_days === null ? "" : String(row.keep_days));
+  const [days, setDays] = useState(inField(row.keep_days));
+  const [was, setWas] = useState(row.keep_days); // the period the field was last in step with
   const [invalid, setInvalid] = useState(null);
   const [asking, setAsking] = useState(false);
   const { notify, pending } = useAdmin();
+  if (row.keep_days !== was) {
+    setWas(row.keep_days);
+    if (days.trim() === "" ? was === null : Number(days) === was) setDays(inField(row.keep_days));
+  }
   const own = useFocusTargets("keep_days");
   const box = useRef(null);
   const form = {
     isOpen: () => box.current !== null,
-    hasFocus: () => {
-      const at = document.activeElement;
-      return at === null || at === document.body || box.current?.contains(at) === true;
-    },
+    hasFocus: () => holdsFocus(box.current),
   };
   const { name } = wordsOf(row.data_class);
   const title = fill(text.retention.editTitle, { name });
@@ -55,6 +59,7 @@ function PeriodForm({ row, onSubmit, onSave, onCancel }) {
     }
     const answer = await onSubmit(Number(days), form);
     if (answer === "refused") refuse();
+    if (answer === "moved" && form.hasFocus()) own.focusAfterRender("keep_days");
     if (answer !== "ask") return;
     setAsking(true);
     if (form.hasFocus()) own.focusAfterRender("keep"); // never the confirm action
@@ -159,10 +164,10 @@ export default function Retention() {
     if (form.isOpen()) close(id);
   };
   // For a class that can no longer be edited: a form of it that was opened again goes too.
-  const holdsFocus = (id, form) => form.hasFocus() || cards.current[id]?.contains(document.activeElement);
+  const inCard = (id, form) => form.hasFocus() || cards.current[id]?.contains(document.activeElement);
   const dropRow = (id, form) => {
     refusal(id, form, text.retention.gone);
-    if (holdsFocus(id, form)) headingRef.current?.focus();
+    if (inCard(id, form)) headingRef.current?.focus();
     close(id);
     setRows((list) => list.filter((r) => r.data_class !== id));
   };
@@ -215,7 +220,7 @@ export default function Retention() {
       }
       if (NEVER_EDITED.includes(code)) {
         refusal(id, form, explain(error));
-        if (holdsFocus(id, form)) focus.focusAfterRender(`h:${id}`);
+        if (inCard(id, form)) focus.focusAfterRender(`h:${id}`);
         close(id);
         setFixed((list) => [...list, id]);
         return "closed";
@@ -228,9 +233,11 @@ export default function Retention() {
   const save = (id, days, form) => run(() => put(id, days, form));
 
   // Reads the periods again first, so the question is about the period the class has now, also when
-  // another admin changed it meanwhile. A form closed during the read asks and saves nothing.
+  // another admin changed it meanwhile. A form closed during the read asks and saves nothing, and
+  // neither does one that only sends back the old period it was showing.
   const submit = (id, days, form) =>
     run(async () => {
+      const shown = rows.find((r) => r.data_class === id)?.keep_days;
       let list;
       try {
         list = await read();
@@ -250,6 +257,10 @@ export default function Retention() {
         closeTo(id, form, `edit:${id}`);
         notify("saved", fill(text.retention.alreadyKept, { name: wordsOf(id).name, period: period(days) }));
         return "closed";
+      }
+      if (days === shown) {
+        notify("error", fill(text.retention.moved, { name: wordsOf(id).name, period: period(now.keep_days) }));
+        return "moved";
       }
       return isShorter(days, now.keep_days) ? "ask" : put(id, days, form);
     });

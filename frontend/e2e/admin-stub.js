@@ -189,59 +189,62 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     state.answered += 1;
     if (state.expire) return route.fulfill(refusal("session_expired", "Your session has ended."));
 
-    if (path === "/admin/branches" && method === "GET") return route.fulfill({ json: { branches: state.branches.map(wrap) } });
+    // The answer as it is now, before any hold. With `leak` a refusal carries the patient fields too.
+    const reply = async ({ status = 200, json }) => {
+      const answer = JSON.stringify(leak ? leakInto(json) : json);
+      await state.hold?.(`${method} ${path}`);
+      return route.fulfill({ status, contentType: "application/json", body: answer });
+    };
+
+    if (path === "/admin/branches" && method === "GET") return reply({ json: { branches: state.branches.map(wrap) } });
     if (path === "/admin/branches" && method === "POST") {
-      if (state.branches.some((b) => b.name === body.name)) return route.fulfill(refusal("already_exists", "That name or email is already in use."));
+      if (state.branches.some((b) => b.name === body.name)) return reply(refusal("already_exists", "That name or email is already in use."));
       const branch = { id: state.nextId++, timezone: "Asia/Kolkata", staffed_hours: {}, ...body, active: false };
       state.branches.push(branch);
-      return route.fulfill({ status: 201, json: wrap(branch) });
+      return reply({ status: 201, json: wrap(branch) });
     }
     const one = /^\/admin\/branches\/(\d+)(\/activate|\/deactivate)?$/.exec(path);
     if (one) {
       const branch = state.branches.find((b) => b.id === Number(one[1]));
-      if (!branch) return route.fulfill(refusal("not_found", "No such branch."));
+      if (!branch) return reply(refusal("not_found", "No such branch."));
       if (one[2] === "/activate") {
         const missing = [];
         if (!Object.keys(branch.staffed_hours).length) missing.push(reason("staffed_hours"));
         if (!state.doctorBranches.has(branch.id)) missing.push(reason("doctor"));
-        if (missing.length) return route.fulfill(refusal("branch_not_ready", "Add " + missing.join(" and ") + " before activating.", { missing }));
+        if (missing.length) return reply(refusal("branch_not_ready", "Add " + missing.join(" and ") + " before activating.", { missing }));
         branch.active = true;
-        return route.fulfill({ json: wrap(branch) });
+        return reply({ json: wrap(branch) });
       }
       if (one[2] === "/deactivate") {
-        if (state.upcoming) return route.fulfill(refusal("has_upcoming_appointments", "Move or cancel upcoming appointments first.", { upcoming_appointments: state.upcoming }));
+        if (state.upcoming) return reply(refusal("has_upcoming_appointments", "Move or cancel upcoming appointments first.", { upcoming_appointments: state.upcoming }));
         branch.active = false;
-        return route.fulfill({ json: wrap(branch) });
+        return reply({ json: wrap(branch) });
       }
       if (method === "PATCH") {
         Object.assign(branch, body);
-        return route.fulfill({ json: wrap(branch) });
+        return reply({ json: wrap(branch) });
       }
     }
 
-    if (path === "/admin/shifts" && method === "GET") return route.fulfill({ json: { shifts: state.shifts.map(wrap) } });
+    if (path === "/admin/shifts" && method === "GET") return reply({ json: { shifts: state.shifts.map(wrap) } });
     if (path === "/admin/shifts" && method === "POST") {
-      if (body.start_time === body.end_time) return route.fulfill(validation(CONTRACT.validation.shiftSameTime));
+      if (body.start_time === body.end_time) return reply(validation(CONTRACT.validation.shiftSameTime));
       const shift = { id: state.nextId++, name: body.name, start_time: body.start_time, end_time: body.end_time, crosses_midnight: body.end_time <= body.start_time };
       state.shifts.push(shift);
-      return route.fulfill({ status: 201, json: wrap(shift) });
+      return reply({ status: 201, json: wrap(shift) });
     }
     const shiftOne = /^\/admin\/shifts\/(\d+)$/.exec(path);
     if (shiftOne && method === "PATCH") {
       const shift = state.shifts.find((s) => s.id === Number(shiftOne[1]));
-      if (!shift) return route.fulfill(refusal("not_found", "No such shift."));
-      if (state.shiftsInUse.has(shift.id)) return route.fulfill(refusal("shift_in_use", "Doctors work this shift."));
+      if (!shift) return reply(refusal("not_found", "No such shift."));
+      if (state.shiftsInUse.has(shift.id)) return reply(refusal("shift_in_use", "Doctors work this shift."));
       const next = { ...shift, ...body };
-      if (next.start_time === next.end_time) return route.fulfill(refusal("invalid_shift", "A shift cannot start and end at the same time."));
+      if (next.start_time === next.end_time) return reply(refusal("invalid_shift", "A shift cannot start and end at the same time."));
       Object.assign(shift, next, { crosses_midnight: next.end_time <= next.start_time });
-      return route.fulfill({ json: wrap(shift) });
+      return reply({ json: wrap(shift) });
     }
     const other = configRoute(state, method, path, body, query);
-    if (other) {
-      const answer = JSON.stringify(other.status >= 400 || !leak ? other.json : leakInto(other.json)); // as it is now, before any hold
-      await state.hold?.(`${method} ${path}`);
-      return route.fulfill({ status: other.status ?? 200, contentType: "application/json", body: answer });
-    }
+    if (other) return reply(other);
     return route.fulfill({ status: 404, json: {} });
   });
   return state;
@@ -256,12 +259,13 @@ const wholeMinutes = (value, min) => Number.isInteger(value) && value >= min && 
 const fieldError = (field, msg = "Input should be valid") => ({ status: 422, json: { detail: [{ type: "value_error", loc: ["body", field], msg, input: "x" }] } });
 const byName = (a, b) => a.name.localeCompare(b.name) || a.id - b.id;
 
-// Every row of an answer (a service, a doctor, a policy, a doctor's service) gets the patient fields.
+// Every row of an answer (a service, a doctor, a policy, a doctor's service) and every refusal gets the
+// patient fields.
 const leakInto = (value) =>
   Array.isArray(value)
     ? value.map(leakInto)
     : value && typeof value === "object"
-      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "data_class", "service_id", "user_id", "branch_id", "code", "counts", "entries", "bookings", "by_stage", "keyword"].some((k) => k in value) ? LEAK : {}) }
+      ? { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, leakInto(v)])), ...(["id", "key", "data_class", "service_id", "user_id", "branch_id", "code", "loc", "counts", "entries", "bookings", "by_stage", "keyword"].some((k) => k in value) ? LEAK : {}) }
       : value;
 
 function details(state, doctor) {
@@ -605,4 +609,56 @@ export async function signIn(page, route = "branches") {
   await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
   await page.getByLabel(T.login.code).fill(CREDENTIALS.code);
   await page.getByRole("button", { name: T.login.submit }).click();
+}
+
+// ---- every word on screen comes from admin-text.json or from the API ----
+
+const PLACEHOLDER = /\{(\w+)\}/;
+const NUMBER = /^\d[\d,]*(\.\d+)?%?$/; // a count, a price, a share or an account number
+const TIME = /^\d{2}:\d{2}$/;
+const LONG_DAY = "\\d{1,2} (January|February|March|April|May|June|July|August|September|October|November|December),? \\d{4}";
+const DATE = new RegExp(`^${LONG_DAY}$`);
+const WHEN = new RegExp(`^\\w+day,? ${LONG_DAY}(,| at) \\d{2}:\\d{2} [ap]m (IST|GMT\\+5:30)$`, "i");
+const NAMES = ["name", "doctor", "service", "specialty", "from", "field"]; // filled with words, so never a bare number
+const textLeaves = (node) => (typeof node === "string" ? [node.trim()] : Object.entries(node).flatMap(([k, v]) => (k.startsWith("_") ? [] : textLeaves(v))));
+const LITERALS = new Set(textLeaves(T).filter((t) => !PLACEHOLDER.test(t)));
+const TEMPLATES = textLeaves(T).filter((t) => PLACEHOLDER.test(t)).map((t) => t.split(/\{(\w+)\}/)); // words, placeholder, words, …
+const values = (v) => (v && typeof v === "object" ? Object.values(v).flatMap(values) : v === null || v === undefined ? [] : [String(v).trim()]);
+
+// Whether a text is a wording-file sentence, an API value, or a sentence whose every filled-in part is one
+// of these in turn. "Error 409: refused" has the shape of "{field}: {after}", and is still reported.
+const checker = (data) => {
+  const known = (t) => LITERALS.has(t) || data.has(t);
+  const list = (t) => [", ", T.missing.join].some((by) => t.includes(by) && t.split(by).every(known));
+  const filled = (t, [words, name, ...rest]) => {
+    if (!t.startsWith(words)) return false;
+    if (name === undefined) return t === words;
+    const after = t.slice(words.length);
+    for (let end = 1; end <= after.length; end += 1) {
+      if (rest[0] && !after.startsWith(rest[0], end)) continue;
+      if (filled(after.slice(end), rest) && part(after.slice(0, end), name)) return true;
+    }
+    return false;
+  };
+  const sentence = (t) => TEMPLATES.some((template) => filled(t, template));
+  const part = (t, name) => known(t) || list(t) || TIME.test(t) || DATE.test(t) || WHEN.test(t) || (NUMBER.test(t) && !NAMES.includes(name)) || (!t.includes("\n") && sentence(t));
+  return (t) => known(t) || list(t) || sentence(t);
+};
+
+// What the page shows, as text or as a text attribute, that is neither the
+// wording file's nor the API's. `secrets` are left out inside the page, so a failure can never print them;
+// what a field holds is the admin's own typing and is not looked at.
+export async function strangers(page, api, { secrets = [] } = {}) {
+  const found = await page.locator("body").evaluate((el, hidden) => {
+    const out = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!["SCRIPT", "STYLE", "TEXTAREA"].includes(n.parentElement?.tagName)) out.push(n.textContent.trim());
+    const attributes = ["aria-label", "title", "placeholder", "alt", "aria-description"];
+    for (const node of [el, ...el.querySelectorAll("*")]) for (const a of attributes) out.push((node.getAttribute(a) ?? "").trim());
+    return out.filter((t) => t && !hidden.some((s) => t.includes(s)));
+  }, secrets);
+  const { branches, shifts, services, doctors, policies, specialties, users, monitoring, audit } = api;
+  const shown = [...monitoring.recent_alerts.map((a) => a.code), ...audit.flatMap((e) => [e.before?.name, e.after?.name, e.actor.replace("operations:", "")])]; // the codes and names those pages show as they came
+  const ok = checker(new Set(values([branches, shifts, services, doctors, policies, specialties, users, shown])));
+  return found.filter((t) => !ok(t));
 }

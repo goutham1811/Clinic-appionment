@@ -25,18 +25,20 @@ plain words) and Shifts have screens, and so do:
   and the doctor is moved to another shift (`shift_id` on `PATCH`) or, with a confirm step, to another
   specialty (`specialty_id` on `PATCH`), both by name. When appointments are in the way, the page
   says how many and nothing else about them. When the doctor still offers services of the old
-  specialty, it names the ones to stop offering first. Before it asks about a specialty, the page reads
-  the doctor again, so a move another admin made meanwhile is seen.
+  specialty, it names the ones to stop offering first. Before it saves a shift or asks about a specialty,
+  the page reads the doctor again, so a move another admin made meanwhile is seen. A shift, specialty or
+  price form that still shows the old value after another admin changed it saves nothing, and shows the new one.
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
 - Retention: every kind of record with how long it is kept, and its period changed in whole days. Before
-  it saves, the page reads the periods again. A shorter period is behind a confirm step that says older
-  records are deleted for good at the next retention run, and the saved notice says so again. When a
-  save gets no answer or a 5xx, the page says that it may or may not be saved, and reads the periods
-  again on the next Save, on Cancel, or when another form is opened. What the
-  assistant remembers is kept until the patient deletes it, so it is shown as fixed. `GET
-  /admin/retention` does not say which other classes cannot be changed: one is shown as fixed once the
-  API has refused it (`retention_not_enforced`), as is a class the wording file does not know.
+  it saves, the page reads the periods again. A form that still shows the old period after another admin
+  changed it saves nothing, and shows the new one. A shorter period is behind a confirm step that says
+  older records are deleted for good at the next retention run, and the saved notice says so again. When
+  a save gets no answer or a 5xx, the page says that it may or may not be saved, and reads the periods
+  again on the next Save, on Cancel, or when another form is opened. What the assistant remembers is
+  kept until the patient deletes it, so it is shown as fixed. `GET /admin/retention` does not say which
+  other classes cannot be changed: one is shown as fixed once the API has refused it
+  (`retention_not_enforced`), as is a class the wording file does not know.
 - Users: the accounts with role, branch, last sign-in, whether each is turned on and whether it is
   locked; add a staff or admin account; unlock a locked account (with a confirm step; the API
   refuses your own). The TOTP secret and setup link of a new account are hidden until asked for and

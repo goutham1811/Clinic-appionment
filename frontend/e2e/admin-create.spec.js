@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
 
 // Issue #171, after PR B: Add service (Services and prices) and Add doctor (Doctors), now that
 // GET /admin/specialties lists the specialties (issue #180, merged in #183). The backend is stubbed with synthetic data built
@@ -542,27 +542,6 @@ test.describe("no patient-level data (STF-08, STF-16)", () => {
 });
 
 // ---- every word on screen comes from admin-text.json or from the API ----
-
-const textLeaves = (node) => (typeof node === "string" ? [node] : Object.entries(node).filter(([k]) => !k.startsWith("_")).flatMap(([, v]) => textLeaves(v)));
-const WORDING = textLeaves(T).map((t) => new RegExp(`^${t.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".+?")}$`, "s"));
-const values = (row) => Object.values(row).flatMap((v) => (v && typeof v === "object" ? (Array.isArray(v) ? v.flatMap(values) : values(v)) : [v]));
-const dataStrings = (api) => new Set([...api.branches, ...api.shifts, ...api.services, ...api.doctors, ...api.policies, ...api.specialties].flatMap(values).filter((v) => v !== null).map(String));
-const onScreen = (page) =>
-  page.evaluate(() => {
-    const found = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      const el = n.parentElement;
-      if (el && !["SCRIPT", "STYLE", "TEXTAREA"].includes(el.tagName) && n.textContent.trim()) found.push(n.textContent.trim());
-    }
-    for (const el of document.body.querySelectorAll("[aria-label],[title],[placeholder],[alt],[aria-description]"))
-      for (const attr of ["aria-label", "title", "placeholder", "alt", "aria-description"]) if (el.getAttribute(attr)) found.push(el.getAttribute(attr).trim());
-    return found;
-  });
-const strangers = async (page, api) => {
-  const data = dataStrings(api);
-  return (await onScreen(page)).filter((t) => !WORDING.some((re) => re.test(t)) && !data.has(t));
-};
 
 test.describe("wording in one file", () => {
   test("the add forms, their errors and the new rows show only the wording file's text or the API's data", async ({ page }) => {

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
 
 // Issue #171, PR A: admin sign-in, the navigation shell, Branches and Shifts. The backend is stubbed
 // with synthetic data; the rules behind it are the backend's (backend/tests/test_admin_config.py).
@@ -645,30 +645,6 @@ test.describe("mobile width", () => {
 
 // ---- every word on screen comes from admin-text.json or from the API ----
 
-const textLeaves = (node) => (typeof node === "string" ? [node] : Object.entries(node).filter(([k]) => !k.startsWith("_")).flatMap(([, v]) => textLeaves(v)));
-const WORDING = textLeaves(T).map((t) => new RegExp(`^${t.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".+?")}$`));
-const dataStrings = (api) => new Set([...api.branches, ...api.shifts].flatMap((row) => Object.values(row).flatMap((v) => (typeof v === "object" && v ? Object.values(v).flat() : [v]))).map(String));
-
-// Every visible text node and text attribute on the page, trimmed.
-const onScreen = (page) =>
-  page.evaluate(() => {
-    const found = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      const el = n.parentElement;
-      if (el && !["SCRIPT", "STYLE"].includes(el.tagName) && n.textContent.trim()) found.push(n.textContent.trim());
-    }
-    for (const el of document.body.querySelectorAll("[aria-label],[title],[placeholder],[alt],[aria-description]"))
-      for (const attr of ["aria-label", "title", "placeholder", "alt", "aria-description"]) if (el.getAttribute(attr)) found.push(el.getAttribute(attr).trim());
-    return found;
-  });
-
-// What is on screen that is neither wording from the file nor data the API supplied.
-const strangers = async (page, api) => {
-  const data = dataStrings(api);
-  return (await onScreen(page)).filter((t) => !WORDING.some((re) => re.test(t)) && !data.has(t) && ![...data].some((d) => t.split(/[,\s]+(?:to)?\s*/).every((p) => !p || data.has(p))));
-};
-
 test.describe("wording in one file", () => {
   test("every screen and state shows only the wording file's text or the API's data", async ({ page }) => {
     const api = await stubAdmin(page);
@@ -748,6 +724,14 @@ test.describe("wording in one file", () => {
     });
     expect(await strangers(page, api)).toEqual(["A hard-coded sentence", "A hard-coded label"]);
   });
+
+  for (const words of ["Error 409: refused", "Error 409: 3", "Dr. Nobody now offers General consultation.", "409 is now active."])
+    test(`the check can fail: "${words}" has the shape of a sentence in the file and is still reported`, async ({ page }) => {
+      const api = await stubAdmin(page);
+      await signIn(page);
+      await heading(page, T.branches.title).evaluate((el, t) => (el.textContent = t), words);
+      expect(await strangers(page, api)).toEqual([words]);
+    });
 });
 
 // ---- the page and the backend agree (the contract is checked by backend/tests/test_admin_contract.py) ----

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, ENROLMENT, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, ENROLMENT, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
 
 // Users, unlock and lockout alerts (#171, PR C). Real clicks and real keys, the API stubbed from the
 // contract fixture. A password, the TOTP secret and the setup link are never put in an assertion that
@@ -512,7 +512,7 @@ test.describe("unlock (stories 6 to 9, AUTH-23, AUTH-26)", () => {
     await expect(confirmGroup(page, DESK)).toBeVisible();
     late.release(0);
     await expect(status(page)).toHaveText(fill(U.unlocked, { email: DESK }));
-    await expect(heading(page, "Test Desk", 2)).toBeFocused();
+    await expect(button(page, unlockName(OPERATOR))).toBeFocused(); // where the admin went meanwhile
     await expect(button(page, unlockName(OPERATOR))).not.toHaveAttribute("aria-disabled", "true");
   });
 
@@ -618,6 +618,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await page.keyboard.type(NEW.email);
     await page.keyboard.press("Enter");
     await expect(heading(page, fill(U.enrolTitle, { email: NEW.email }), 2)).toBeFocused();
+    await expect(heading(page, NEW.name, 2)).toBeVisible(); // the list was read again, so it is there to focus
     await tab(page, U.enrolShow);
     await page.keyboard.press("Enter");
     expect(await focusName(page)).toBe(U.enrolHide);
@@ -749,44 +750,28 @@ test("no patient field an API might add is shown, only staff routes are asked, a
   expect(logged.some((line) => [...patientValues, ...SECRETS, TOKEN].some((v) => line.includes(v)))).toBe(false);
 });
 
-const textLeaves = (node) => (typeof node === "string" ? [node] : Object.entries(node).filter(([k]) => !k.startsWith("_")).flatMap(([, v]) => textLeaves(v)));
-const WORDING = textLeaves(T).map((t) => new RegExp(`^${t.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".+?")}$`, "s"));
-// The text on screen that is neither in the wording file nor the API's data. The enrolment values are
-// taken out in the page, so a failure can never print them.
-async function strangers(page, api) {
-  const data = [...api.users.flatMap((u) => [u.name, u.email]), ...api.branches.map((b) => b.name)].filter(Boolean);
-  const found = await page.evaluate((secrets) => {
-    const out = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!["SCRIPT", "STYLE"].includes(n.parentElement?.tagName) && n.textContent.trim()) out.push(n.textContent.trim());
-    for (const el of document.body.querySelectorAll("[aria-label],[title],[placeholder]")) for (const a of ["aria-label", "title", "placeholder"]) if (el.getAttribute(a)) out.push(el.getAttribute(a).trim());
-    return out.filter((t) => !secrets.some((s) => t.includes(s)));
-  }, SECRETS);
-  return found.filter((t) => !WORDING.some((re) => re.test(t)) && !data.includes(t));
-}
-
 test("every word on the two pages is in the wording file or the API's data, and the check can fail", async ({ page }) => {
   const api = await stubAdmin(page);
   await signIn(page, "users");
   await expect(card(page, "Test Desk")).toBeVisible();
-  expect(await strangers(page, api)).toEqual([]);
+  expect(await strangers(page, api, { secrets: SECRETS })).toEqual([]);
   const form = await openAdd(page);
   await fillUser(form, { email: "not-an-email" });
   await save(form);
   await expect(alert(page)).toHaveText(U.emailFormat);
-  expect(await strangers(page, api)).toEqual([]);
+  expect(await strangers(page, api, { secrets: SECRETS })).toEqual([]);
   await fillUser(form);
   await save(form);
   await button(page, U.enrolShow).click();
   await button(page, U.enrolClose).click();
   await button(page, T.site.signOut).click();
   await button(page, unlockName(DESK)).click();
-  expect(await strangers(page, api)).toEqual([]);
+  expect(await strangers(page, api, { secrets: SECRETS })).toEqual([]);
   await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
   await expect(page.getByText(T.alerts.stillLocked)).toBeVisible();
-  expect(await strangers(page, api)).toEqual([]);
+  expect(await strangers(page, api, { secrets: SECRETS })).toEqual([]);
   await heading(page, T.alerts.title).evaluate((el) => (el.textContent = "Hard-coded"));
-  expect(await strangers(page, api)).toEqual(["Hard-coded"]);
+  expect(await strangers(page, api, { secrets: SECRETS })).toEqual(["Hard-coded"]);
 });
 
 test("the stub's answers are the contract's shapes", async ({ page }) => {

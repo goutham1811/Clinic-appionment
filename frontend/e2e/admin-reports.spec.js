@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
 
 // Reports, Monitoring, the audit log and a doctor's shift change (#171, PR D). Real clicks and real
 // keys, the API stubbed from the contract fixture. The clock is fixed: 2 March 2026, 11:30 in India.
@@ -655,7 +655,8 @@ test.describe("a doctor's shift", () => {
     await start(page, "doctors");
     const form = await openShift(page);
     await form.getByLabel(D.fieldShift).selectOption(OVERNIGHT);
-    await page.route(/\/admin\/doctors\/1$/, (route) => (route.request().method() === "GET" ? route.abort() : route.fallback()));
+    let reads = 0; // the first is the shift the doctor has now, read before the save
+    await page.route(/\/admin\/doctors\/1$/, (route) => (route.request().method() === "GET" && (reads += 1) > 1 ? route.abort() : route.fallback()));
     await button(form, T.common.save).click();
     await expect(status(page)).toHaveText(fill(D.shiftChanged, { doctor: RAO, shift: "Overnight" }));
     await expect(card(page, RAO)).toContainText(T.common.loadFailed);
@@ -667,8 +668,9 @@ test.describe("a doctor's shift", () => {
     const form = await openShift(page);
     await form.getByLabel(D.fieldShift).selectOption(OVERNIGHT);
     let fail;
+    let reads = 0; // the first is the shift the doctor has now, read before the save
     await page.route(/\/admin\/doctors\/1$/, async (route) => {
-      if (route.request().method() !== "GET") return route.fallback();
+      if (route.request().method() !== "GET" || (reads += 1) === 1) return route.fallback();
       await new Promise((resolve) => (fail = resolve));
       return route.abort();
     });
@@ -688,14 +690,16 @@ test.describe("a doctor's shift", () => {
     await form.getByLabel(D.fieldShift).selectOption(OVERNIGHT);
     const late = holdAnswers(api, "GET /admin/doctors/1");
     await button(form, T.common.save).click();
-    await expect.poll(late.held).toBe(1); // the hours after the change, on their way
+    await expect.poll(late.held).toBe(1); // the shift they have now, read before the save
+    late.release(0);
+    await expect.poll(late.held).toBe(2); // the hours after the change, on their way
     await button(page, fill(D.hideDetails, { name: RAO })).click();
     api.hours[1] = [{ weekday: 0, start_time: "09:00", end_time: "10:00" }];
     await button(page, fill(D.showDetails, { name: RAO })).click();
-    await expect.poll(late.held).toBe(2);
-    await deliver(page, late, 1, "/admin/doctors/1");
+    await expect.poll(late.held).toBe(3);
+    await deliver(page, late, 2, "/admin/doctors/1");
     await expect(dayLines(page)).toHaveText([dayLine("mon", "09:00", "10:00")]);
-    await deliver(page, late, 0, "/admin/doctors/1");
+    await deliver(page, late, 1, "/admin/doctors/1");
     await expect(dayLines(page)).toHaveText([dayLine("mon", "09:00", "10:00")]);
   });
 });
@@ -895,21 +899,6 @@ test("no patient field an API might add is shown on the new screens, only admin 
   expect(requested.filter((p) => !allowed.test(p))).toEqual([]);
   expect(logged.some((line) => [...values, TOKEN, CREDENTIALS.password].some((v) => line.includes(v)))).toBe(false);
 });
-
-const textLeaves = (node) => (typeof node === "string" ? [node] : Object.values(node).flatMap(textLeaves));
-const WORDING = textLeaves(T).map((t) => new RegExp(`^${t.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".+?")}$`, "s"));
-// The text on screen that is neither in the wording file nor the API's data.
-async function strangers(page, api) {
-  const data = [...api.branches, ...api.doctors.map((d) => ({ name: d.display_name })), ...api.services].map((x) => x.name);
-  const found = await page.evaluate(() => {
-    const out = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!["SCRIPT", "STYLE"].includes(n.parentElement?.tagName) && n.textContent.trim()) out.push(n.textContent.trim());
-    for (const el of document.body.querySelectorAll("[aria-label],[title],[placeholder]")) for (const a of ["aria-label", "title", "placeholder"]) if (el.getAttribute(a)) out.push(el.getAttribute(a).trim());
-    return out;
-  });
-  return found.filter((t) => !WORDING.some((re) => re.test(t)) && !data.includes(t));
-}
 
 test("every word on the new screens is in the wording file or the API's data, and the check can fail", async ({ page }) => {
   const api = await start(page, "reports");
