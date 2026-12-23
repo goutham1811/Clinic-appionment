@@ -26,7 +26,8 @@ plain words) and Shifts have screens, and so do:
   specialty (`specialty_id` on `PATCH`), both by name. When appointments are in the way, the page
   says how many and nothing else about them. When the doctor still offers services of the old
   specialty, it names the ones to stop offering first. Before it saves a shift or asks about a specialty,
-  the page reads the doctor again, so a move another admin made meanwhile is seen.
+  the page reads the doctor again, so a move another admin made meanwhile is seen. A shift, specialty or
+  price form that still shows the old value after another admin changed it saves nothing, and shows the new one.
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
 - Retention: every kind of record with how long it is kept, and its period changed in whole days. Before

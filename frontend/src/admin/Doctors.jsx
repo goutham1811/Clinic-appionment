@@ -10,6 +10,8 @@ const byName = (a, b) => a.name.localeCompare(b.name) || a.service_id - b.servic
 const byDisplayName = (a, b) => a.display_name.localeCompare(b.display_name) || a.id - b.id;
 const ADD_FIELDS = ["display_name", "branch_id", "specialty_id", "shift_id", "weekdays", "service_ids", "bio", "save"];
 const ALL_DAYS = DAYS.map((_, weekday) => weekday);
+// Whether what a price field holds is this price of the doctor's own; none is an empty field.
+const isPrice = (typed, price) => (typed.trim() === "" || price === null ? typed.trim() === "" && price === null : Number(typed) === Number(price));
 
 // A new doctor (POST /admin/doctors). Branch, specialty and shift are chosen by name from the API's
 // lists; the working days start as every day (the API's default) and the services offered are those
@@ -125,15 +127,21 @@ function DoctorForm({ doctor, title, onSave, onCancel }) {
 
 function PriceForm({ link, onSave, onCancel }) {
   const [price, setPrice] = useState(link.price_override ?? "");
+  const [was, setWas] = useState(link.price_override); // the price the field was last in step with
   const { pending } = useAdmin();
+  if (link.price_override !== was) {
+    setWas(link.price_override);
+    if (isPrice(price, was)) setPrice(link.price_override ?? "");
+  }
   const own = useFocusTargets("price");
   return (
     <form
       aria-label={fill(text.doctors.priceTitle, { name: link.name })}
-      onSubmit={(event) => {
+      onSubmit={async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
-        onSave(price.trim(), () => holdsFocus(form));
+        const hasFocus = () => holdsFocus(form);
+        if ((await onSave(price.trim(), hasFocus)) === "moved" && hasFocus()) own.focusAfterRender("price");
       }}
       className="space-y-3 rounded border border-slate-300 bg-white p-3"
     >
@@ -191,21 +199,30 @@ function OfferService({ doctor, choices, onOffer }) {
 
 // Another shift for a doctor. The shift they work now is chosen to begin with. Appointments outside
 // the new hours refuse it at the API, so nothing is lost by saving and there is no confirm step. The
-// answer can come late: `onSave` gets the check for whether focus is still in this form.
+// answer can come late: `onSave` gets the check for whether focus is still in this form. A choice that
+// is still the old shift follows the doctor when another admin moved them; "moved" says so.
 function ShiftForm({ doctor, shifts, onSave, onCancel }) {
   const [shiftId, setShiftId] = useState(String(doctor.shift_id));
+  const [was, setWas] = useState(doctor.shift_id); // the shift the choice was last in step with
   const [invalid, setInvalid] = useState(null);
   const { notify, pending } = useAdmin();
+  if (doctor.shift_id !== was) {
+    setWas(doctor.shift_id);
+    if (shiftId === String(was)) setShiftId(String(doctor.shift_id));
+  }
   const own = useFocusTargets("shift_id");
   const title = fill(text.doctors.shiftTitle, { name: doctor.display_name });
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
     if (pending) return;
     setInvalid(shiftId === "" ? "shift_id" : null);
+    if (shiftId === "") {
+      own.focusAfterRender("shift_id");
+      return notify("error", text.doctors.shiftFirst);
+    }
     const form = event.currentTarget;
-    if (shiftId !== "") return onSave(Number(shiftId), () => holdsFocus(form));
-    own.focusAfterRender("shift_id");
-    notify("error", text.doctors.shiftFirst);
+    const hasFocus = () => holdsFocus(form);
+    if ((await onSave(Number(shiftId), hasFocus)) === "moved" && hasFocus()) own.focusAfterRender("shift_id");
   };
   return (
     <form aria-label={title} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-slate-50 p-3">
@@ -236,14 +253,20 @@ function ShiftForm({ doctor, shifts, onSave, onCancel }) {
 // Another specialty for a doctor, behind a confirm step. The specialty they have now is chosen to begin
 // with. The question stands in place of the buttons, so a double click on Save cannot answer it, and
 // another choice takes it back. `onCheck` reads the doctor again before the question, so it is about the
-// specialty they have now, and answers true when there is a move to ask about. `onSave` answers false
+// specialty they have now, and answers "ask" when there is a move to ask about. A choice that is still the
+// old specialty follows the doctor when another admin moved them; "moved" says so. `onSave` answers false
 // when the API refused: the choice stays. Both answers can come late: focus moves only while it is
 // still in this form, or nowhere, never out of another form the admin opened meanwhile.
 function SpecialtyForm({ doctor, specialties, onCheck, onSave, onCancel }) {
   const [specialtyId, setSpecialtyId] = useState(String(doctor.specialty_id));
+  const [was, setWas] = useState(doctor.specialty_id); // the specialty the choice was last in step with
   const [invalid, setInvalid] = useState(null);
   const [asking, setAsking] = useState(false);
   const { notify, pending } = useAdmin();
+  if (doctor.specialty_id !== was) {
+    setWas(doctor.specialty_id);
+    if (specialtyId === String(was)) setSpecialtyId(String(doctor.specialty_id));
+  }
   const own = useFocusTargets("specialty_id");
   const box = useRef(null);
   const hasFocus = () => holdsFocus(box.current);
@@ -262,7 +285,9 @@ function SpecialtyForm({ doctor, specialties, onCheck, onSave, onCancel }) {
       own.focusAfterRender("specialty_id");
       return notify("error", text.doctors.specialtyFirst);
     }
-    if (!(await onCheck(Number(specialtyId), hasFocus))) return;
+    const answer = await onCheck(Number(specialtyId), hasFocus);
+    if (answer === "moved" && hasFocus()) own.focusAfterRender("specialty_id");
+    if (answer !== "ask") return;
     setAsking(true);
     if (hasFocus()) own.focusAfterRender("keep"); // never the confirm action
   };
@@ -337,7 +362,9 @@ function DoctorDetails({ doctor, details, shifts, specialties, services, focus, 
   // Closes this service's price form or question, not one opened meanwhile.
   const closeOwn = (type, serviceId) => setRowMode((mode) => (mode?.type === type && mode.doctorId === doctor.id && mode.serviceId === serviceId ? null : mode));
   const savePrice = async (link, price, hasFocus) => {
-    if (await actions.setPrice(link, price === "" ? null : price, key("row", link.service_id), hasFocus)) closeOwn("price", link.service_id);
+    const answer = await actions.setPrice(link, price === "" ? null : price, key("row", link.service_id), hasFocus);
+    if (answer === true) closeOwn("price", link.service_id);
+    return answer;
   };
   const closePrice = (link) => {
     setPriceFor(null);
@@ -618,7 +645,8 @@ export default function Doctors() {
     setRowMode((mode) => (mode?.type === type && mode.doctorId === doctorId ? null : mode));
   };
 
-  // The actions inside one doctor's details. Each answers true when the API accepted the change.
+  // The actions inside one doctor's details. A form that only sends back the old value it was showing,
+  // after another admin changed it, saves nothing: the answer is "moved".
   const detailActions = (doctor) => ({
     // Another admin may have changed the shift since the page loaded, so it is read again first: "nothing
     // was changed" is said only when the choice is the shift the doctor has now.
@@ -634,6 +662,10 @@ export default function Doctors() {
             closeRowForm("shift", doctor.id, hasFocus);
             return notify("saved", text.common.nothingChanged);
           }
+          if (shiftId === doctor.shift_id) {
+            notify("error", fill(text.doctors.shiftMoved, { doctor: doctor.display_name, shift: names.shifts.get(now.shift_id)?.name }));
+            return "moved";
+          }
           const updated = await call(`/admin/doctors/${doctor.id}`, { method: "PATCH", body: { shift_id: shiftId } });
           put(updated);
           closeRowForm("shift", doctor.id, hasFocus, `days:${doctor.id}`); // the days stay while the new hours load
@@ -643,15 +675,19 @@ export default function Doctors() {
         }
         if ((await readHours(doctor.id)) === "failed" && focus.holds(`details:${doctor.id}`)) focus.focusAfterRender(`h:${doctor.id}`);
       }),
-    // Another admin may have moved the doctor since the page loaded: true when the choice is still a move.
+    // Another admin may have moved the doctor since the page loaded: "ask" when the choice is still a move.
     checkSpecialty: (specialtyId, hasFocus) =>
       run(async () => {
         try {
           const { specialty_id: current } = await call(`/admin/doctors/${doctor.id}`);
           put({ ...doctor, specialty_id: current });
-          if (specialtyId !== current) return true;
-          closeRowForm("specialty", doctor.id, hasFocus);
-          notify("saved", text.common.nothingChanged);
+          if (specialtyId === current) {
+            closeRowForm("specialty", doctor.id, hasFocus);
+            notify("saved", text.common.nothingChanged);
+          } else if (specialtyId === doctor.specialty_id) {
+            notify("error", fill(text.doctors.specialtyMoved, { doctor: doctor.display_name, specialty: names.specialties.get(current)?.name }));
+            return "moved";
+          } else return "ask";
         } catch (error) {
           notify("error", explain(error, { not_found: text.doctors.specialtyGone }));
         }
@@ -677,9 +713,25 @@ export default function Doctors() {
           return false;
         }
       }),
+    // Only the price the form was showing is checked first: a price that was typed is saved as it is.
     setPrice: (link, price, focusKey, hasFocus) =>
       run(async () => {
         try {
+          if (isPrice(price ?? "", link.price_override)) {
+            const about = { doctor: doctor.display_name, service: link.name };
+            const now = (await call(`/admin/doctors/${doctor.id}`)).services.find((l) => l.service_id === link.service_id);
+            if (!now) {
+              if (hasFocus()) focus.focusAfterRender(`services:${doctor.id}`);
+              setLinks(doctor.id, (links) => links.filter((l) => l.service_id !== link.service_id));
+              notify("error", fill(text.doctors.priceGone, about));
+              return true;
+            }
+            if (now.price_override !== link.price_override) {
+              setLinks(doctor.id, (links) => links.map((l) => (l.service_id === link.service_id ? { ...l, price_override: now.price_override } : l)));
+              notify("error", now.price_override === null ? fill(text.doctors.priceMovedCleared, about) : fill(text.doctors.priceMoved, { ...about, price: now.price_override }));
+              return "moved";
+            }
+          }
           const saved = await call(`/admin/doctors/${doctor.id}/services/${link.service_id}`, { method: "PUT", body: { price_override: price } });
           if (hasFocus()) focus.focusAfterRender(focusKey);
           // The price as the API saved and formatted it (STF-18).

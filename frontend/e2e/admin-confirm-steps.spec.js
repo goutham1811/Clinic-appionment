@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ENROLMENT, LEAK, T, fill, signIn, stubAdmin } from "./admin-stub.js";
+import { ENROLMENT, LEAK, T, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
 
 // What every confirm step and save on the admin pages has in common (#171): an old error goes when a
 // question is asked, a double click leaves focus on the safe choice, and a save that finishes late takes
@@ -406,15 +406,39 @@ test.describe("a shift another admin changed meanwhile", () => {
     api.hours[1] = api.hours[1].map((h) => ({ ...h, start_time: "22:00", end_time: "06:00" }));
   };
 
-  test("saving the shift the page still shows is a change, and says so", async ({ page }) => {
+  test("an untouched form saves nothing and shows the new shift; one chosen afterwards is saved", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openShift(page);
+    const field = shiftForm(page).getByLabel(D.fieldShift);
+    await expect(field).toHaveValue("1");
+    moveRao(api);
+    await button(shiftForm(page), T.common.save).click(); // Morning, as the page shows
+    await expect(alert(page)).toHaveText(fill(D.shiftMoved, { doctor: RAO, shift: "Overnight" }));
+    await expect(status(page)).toHaveText("");
+    await expect(field).toHaveValue("2");
+    await expect(field).toBeFocused();
+    await expect(card(page, RAO)).toContainText(fill(D.shift, { name: "Overnight", start: "22:00", end: "06:00" }));
+    await expect(card(page, RAO)).toContainText(dayLine("mon", "22:00", "06:00"));
+    expect(calls(api, PATCH_RAO)).toBe(0);
+    expect(api.doctors[0].shift_id).toBe(2);
+    expect(await strangers(page, api)).toEqual([]);
+    await tab(page, T.common.save);
+    await field.selectOption("1"); // chosen now
+    await button(shiftForm(page), T.common.save).click();
+    await expect(status(page)).toHaveText(fill(D.shiftChanged, { doctor: RAO, shift: "Morning" }));
+    expect(calls(api, PATCH_RAO)).toBe(1);
+  });
+
+  test("a double click on Save of an untouched form does not put the old shift back either", async ({ page }) => {
     const api = await stubAdmin(page);
     await signIn(page, "doctors");
     await openShift(page);
     moveRao(api);
-    await button(shiftForm(page), T.common.save).click(); // Morning, as the page shows
-    await expect(status(page)).toHaveText(fill(D.shiftChanged, { doctor: RAO, shift: "Morning" }));
-    expect(calls(api, PATCH_RAO)).toBe(1);
-    expect(api.doctors[0].shift_id).toBe(1);
+    await button(shiftForm(page), T.common.save).dblclick();
+    await expect(card(page, RAO)).toContainText(fill(D.shift, { name: "Overnight", start: "22:00", end: "06:00" }));
+    expect(calls(api, PATCH_RAO)).toBe(0);
+    expect(api.doctors[0].shift_id).toBe(2);
   });
 
   test("choosing the shift they already have changes nothing, and the page shows it with its hours", async ({ page }) => {
@@ -432,6 +456,55 @@ test.describe("a shift another admin changed meanwhile", () => {
     await expect(card(page, RAO)).not.toContainText(dayLine("mon", "06:00", "14:00"));
     await expect(button(page, fill(D.changeShift, { name: RAO }))).toBeFocused();
     await tab(page, fill(D.changeSpecialty, { name: RAO }));
+  });
+});
+
+test.describe("a price another admin changed meanwhile", () => {
+  const link = (api, id) => api.links[1].find((l) => l.service_id === id);
+  const now = (price, service) => (price === null ? fill(D.priceMovedCleared, { doctor: RAO, service }) : fill(D.priceMoved, { doctor: RAO, service, price }));
+  const own = (price) => (price === null ? D.noOwnPrice : fill(D.ownPrice, { price }));
+
+  for (const [service, id, before, after] of [
+    [FOLLOW_UP, 2, "450.00", "600.00"],
+    [FOLLOW_UP, 2, "450.00", null],
+    [GENERAL, 1, null, "700.00"],
+  ])
+    test(`an untouched form showing ${before} saves nothing and shows ${after}; a price typed afterwards is saved`, async ({ page }) => {
+      const api = await stubAdmin(page);
+      const put = `PUT /admin/doctors/1/services/${id}`;
+      await signIn(page, "doctors");
+      await openDetails(page);
+      const { form, field } = await priceForm(service)(page);
+      await expect(field).toHaveValue(before ?? "");
+      link(api, id).price_override = after;
+      await button(form, T.common.save).click();
+      await expect(alert(page)).toHaveText(now(after, service));
+      await expect(field).toHaveValue(after ?? "");
+      await expect(field).toBeFocused();
+      const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: service, level: 4, exact: true }) }).last();
+      await expect(row).toContainText(own(after));
+      expect(calls(api, put)).toBe(0);
+      expect(link(api, id).price_override).toBe(after);
+      expect(await strangers(page, api)).toEqual([]);
+      await tab(page, T.common.save);
+      await field.fill("810.00"); // typed now
+      await button(form, T.common.save).click();
+      await expect(status(page)).toHaveText(fill(D.priceSaved, { doctor: RAO, price: "810.00", service }));
+      expect(calls(api, put)).toBe(1);
+    });
+
+  test("an untouched form of a service that is no longer offered does not offer it again", async ({ page }) => {
+    const api = await stubAdmin(page);
+    await signIn(page, "doctors");
+    await openDetails(page);
+    const { form } = await priceForm(FOLLOW_UP)(page);
+    api.links[1] = api.links[1].filter((l) => l.service_id !== 2);
+    await button(form, T.common.save).click();
+    await expect(alert(page)).toHaveText(fill(D.priceGone, { doctor: RAO, service: FOLLOW_UP }));
+    await expect(form).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: FOLLOW_UP, level: 4, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: D.servicesTitle, level: 3, exact: true })).toBeFocused();
+    expect(calls(api, "PUT /admin/doctors/1/services/2")).toBe(0);
   });
 });
 

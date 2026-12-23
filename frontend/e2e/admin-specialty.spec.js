@@ -168,19 +168,26 @@ test.describe("a doctor's specialty", () => {
   test.describe("another admin moved the doctor after this page loaded", () => {
     const movedTo = (api, id) => (api.doctors.find((d) => d.id === 2).specialty_id = id);
 
-    test("the specialty this page still shows is a move: it is asked and sent", async ({ page }) => {
+    test("an untouched form asks and saves nothing, and shows the new specialty; one chosen afterwards is asked", async ({ page }) => {
       const api = await start(page);
       await openForm(page);
       movedTo(api, 3);
       await button(form(page), T.common.save).click(); // Night care, as the page loaded it
-      await expect(confirm(page, IYER, "Night care")).toContainText(fill(D.specialtyConfirmBody, { from: "Paediatrics" }));
-      await expect(keep(page)).toBeFocused();
+      await expect(alert(page)).toHaveText(fill(D.specialtyMoved, { doctor: IYER, specialty: "Paediatrics" }));
+      await expect(yes(page)).toHaveCount(0);
+      await expect(choice(page)).toHaveValue("3");
+      await expect(choice(page)).toBeFocused();
       await expect(card(page, IYER)).toContainText(fill(D.specialty, { name: "Paediatrics" }));
       expect(calls(api, PATCH_IYER)).toBe(0);
+      expect(await strangers(page, api)).toEqual([]);
+      await tab(page, T.common.save);
+      await choice(page).selectOption({ label: "Night care" }); // chosen now
+      await button(form(page), T.common.save).click();
+      await expect(confirm(page, IYER, "Night care")).toContainText(fill(D.specialtyConfirmBody, { from: "Paediatrics" }));
+      await expect(keep(page)).toBeFocused();
       await yes(page).click();
       await expect(status(page)).toHaveText(moved("Night care"));
       expect(calls(api, PATCH_IYER)).toBe(1);
-      expect(api.doctors.find((d) => d.id === 2).specialty_id).toBe(2);
     });
 
     test("the question names the specialty the doctor has now", async ({ page }) => {
