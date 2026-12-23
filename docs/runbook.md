@@ -113,8 +113,9 @@ that could not reach Redis; treat it as that process's own outage.
 
 ## Changing a retention period
 
-- Today a retention period (`keep_days` of a `data_class` in the `retention` table) is changed only by a developer, as a database change. There is no admin route yet; issue #175 tracks it.
-- The change is audited. Record in the change ticket who made it, when, the data class, the old and new value and the approver, and add a matching `audit_log` entry (plan section 12). No tool writes this entry yet; #175 adds the route that audits it.
+- An admin changes a retention period (`keep_days` of a data class) with `PUT /admin/retention/{data_class}`; `GET /admin/retention` lists them. There is no screen yet. See [admin-config.md](admin-config.md#retention-periods) for the limits and refusals.
+- The route audits the change as `admin.retention.update` with who, when, the data class and the old and new value. Record the approver in the change ticket: the audit entry does not hold it.
 - The owner approves each change, and every value must match what the legal advisor has signed off under #23.
 - The legal advisor's final retention values (#23) must be set in the table before launch. Until then the 30-day waitlist period (D58) and the other defaults in plan section 12 are provisional.
-- The next retention run follows the new value (PRV-04). Shortening a period removes older data at that run, so check the value twice.
+- The next retention run follows the new value (PRV-04). Shortening a period removes older data at that run, so check the value twice. The response says when a period was shortened.
+- The deletion page tells patients that appointment records are kept 3 years (`frontend/src/legal-text.json`). That text does not follow the table: change it in the same release as `appointment_record`.

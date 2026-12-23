@@ -58,7 +58,7 @@ the field it is about. `GET /admin/specialties` lists the specialties (#183) for
 Add service screens and a doctor's specialty change.
 `PUT /admin/policies/{key}` refuses an empty or `null` text, so the optional text of a typed policy
 can be changed but not removed once set.
-Retention has no route or screen yet (#175). All the wording on the pages is in
+Retention periods have routes (#175) but no screen yet. All the wording on the pages is in
 `frontend/src/admin/admin-text.json`.
 
 | What | Route | Notes |
@@ -72,6 +72,7 @@ Retention has no route or screen yet (#175). All the wording on the pages is in
 | Per-doctor price | `PUT /admin/doctors/{doctor_id}/services/{service_id}` | `{"price_override": "900.00"}` sets it, `null` clears it. Also offers the service from that doctor. |
 | Unassign a service | `DELETE /admin/doctors/{doctor_id}/services/{service_id}` | Stops offering it from that doctor and clears their override. `404` if they do not offer it; refused (`409`, a count only) while that doctor has confirmed appointments for the service that have not ended. Audited as `admin.doctor_service.unassign`. |
 | Policies | `GET /admin/policies`, `PUT /admin/policies/{key}` | Typed values for the keys the backend reads (`POLICY_RULES`), text for any other key. Gates read the table on every request, so a new value applies at once. Saving the current value changes nothing. |
+| Retention | `GET /admin/retention`, `PUT /admin/retention/{data_class}` | How many days each data class is kept (`keep_days`, `null` for never deleted by age). `{"keep_days": 60}` changes one. See below. |
 | Accounts | `GET/POST /admin/users` | Staff (one branch) or admin. The response carries the TOTP secret and `otpauth://` link once; nothing returns them again. A second branch means a second account. The list gives `active` for each account. |
 | Change an account | `PATCH /admin/users/{id}` | `role` (`staff` or `admin`), `active`, or both, for a staff or admin account. Any other account or an unknown id is `404`. The answer is the account's row as the list gives it. See below. |
 | Reports | `GET /admin/reports` | `start` and `end` (branch-local dates, end excluded, 366 days at most; `422` otherwise) and an optional `branch_id`. Counts and rates per branch and overall; `backend/app/reports.py` defines each figure. Read-only. |
@@ -81,6 +82,26 @@ Prices and policy text are versioned. `price_versions` has one numbered history 
 price and one per doctor override (a null price is a cleared override); `policy_versions` has
 one per policy. Something that existed before its first admin change becomes version 1 with no
 author. The audit log records who changed what.
+
+## Retention periods
+
+`GET /admin/retention` lists every row of the `retention` table. `PUT /admin/retention/{data_class}`
+takes `keep_days`, a whole number from 1 to 3650, and answers with the class, its period, `shortened`
+and a `message`. The change deletes nothing; the next retention run follows the new value (PRV-04).
+When the new period is shorter than the old one, or the class had none, `shortened` is `true` and the
+`message` says that the next run deletes what is past the new period; otherwise it is `null`. Saving
+the current value changes nothing. A change is audited as `admin.retention.update`, with `keep_days`
+before and after.
+
+| Refusal | Status | When |
+|---|---|---|
+| validation error at `keep_days` | `422` | Not a whole number (text, decimals and `null` included), below 1 or above 3650. |
+| `not_found` | `404` | The data class is not in the table. A class is never added from here. |
+| `kept_until_deleted` | `409` | `memory_fact`: it is kept until the patient deletes it (plan section 12). |
+| `retention_not_enforced` | `409` | The retention job has no purger for the class, so a period would not be honoured. |
+| `handoff_text_outlives_metadata` | `409` | The change would keep `handoff_text` longer than `handoff_metadata`. The text is deleted with its ticket, so its period can be equal or shorter, never longer. No limit (`null`) counts as longer than any number. |
+
+Read [Changing a retention period](runbook.md#changing-a-retention-period) before changing one.
 
 ## Anonymous-urgent counts
 

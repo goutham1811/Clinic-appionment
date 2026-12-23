@@ -19,7 +19,7 @@ Purger = Callable[[Connection, datetime], int]
 
 
 def _delete_appointments(conn: Connection, cutoff: datetime) -> int:
-    # Records and anonymised rows are kept 3 years from the visit date.
+    # The period of records and anonymised rows runs from the visit date.
     deleted = conn.execute(
         text("DELETE FROM appointments WHERE start_at < :c"), {"c": cutoff}
     ).rowcount
@@ -70,8 +70,9 @@ def _delete_audit_log(conn: Connection, cutoff: datetime) -> int:
 
 
 def _clear_handoff_text(conn: Connection, cutoff: datetime) -> int:
-    # Summary and thread text go 90 days after the ticket closes; the metadata stays. The count
-    # is tickets whose text was cleared, including those with a thread but no summary (#116).
+    # The period of summary and thread text runs from the ticket's close; the metadata stays.
+    # The count is tickets whose text was cleared, including those with a thread but no
+    # summary (#116).
     thread = conn.execute(
         text(
             "DELETE FROM handoff_messages WHERE handoff_id IN "
@@ -106,7 +107,7 @@ def _delete_chat_messages(conn: Connection, cutoff: datetime) -> int:
 
 def _delete_memory_facts(conn: Connection, cutoff: datetime) -> int:
     # keep_days is NULL by default (the run skips this purger): facts live until the patient
-    # deletes them. An operator who sets a number gets age-based deletion.
+    # deletes them. The admin route refuses a period; a number set directly in the table applies.
     return conn.execute(
         text("DELETE FROM memory_facts WHERE created_at < :c"), {"c": cutoff}
     ).rowcount
@@ -124,7 +125,7 @@ def _delete_operational_records(conn: Connection, cutoff: datetime) -> int:
 
 
 def _delete_expired_pending_actions(conn: Connection, cutoff: datetime) -> int:
-    # Expired (or lapsed but not yet marked) pending actions are purged a day after expiry.
+    # Expired (or lapsed but not yet marked) pending actions are purged by time since expiry.
     return conn.execute(
         text(
             "DELETE FROM pending_actions "
@@ -135,8 +136,8 @@ def _delete_expired_pending_actions(conn: Connection, cutoff: datetime) -> int:
 
 
 def _delete_otp_logs(conn: Connection, cutoff: datetime) -> int:
-    # OTP request logs go after 30 days. Patient sessions end within 12 hours, so any session
-    # that old is long dead and goes with them.
+    # Patient sessions end within 12 hours and the shortest period is a day, so any session
+    # past the cutoff is dead and goes with the OTP request logs.
     conn.execute(text("DELETE FROM patient_sessions WHERE created_at < :c"), {"c": cutoff})
     # Walk-in read-back codes are the same kind of record.
     conn.execute(text("DELETE FROM phone_read_backs WHERE requested_at < :c"), {"c": cutoff})
