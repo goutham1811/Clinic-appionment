@@ -29,13 +29,14 @@ plain words) and Shifts have screens, and so do:
   the doctor again, so a move another admin made meanwhile is seen.
 - Policies: the typed value, the title and the text. A refused value is shown with the limits the
   API names; the saved notice gives the new version number. No route reads earlier versions.
-- Users: the accounts with role, branch, last sign-in and whether each is locked; add a staff or
-  admin account; unlock a locked account (with a confirm step; the API refuses your own). The TOTP
-  secret and setup link of a new account are hidden until asked for and kept in the
-  portal's memory only: moving between pages keeps them. They are gone once closed (with a confirm
-  step), on signing out (which asks first while they are open), when the session ends or on reload.
-  Changing a role and turning an account off or on are available through the API
-  (`PATCH /admin/users/{id}`, #187) with no screen yet.
+- Users: the accounts with role, branch, last sign-in, whether each is turned on and whether it is
+  locked; add a staff or admin account; unlock a locked account (with a confirm step; the API
+  refuses your own). The TOTP secret and setup link of a new account are hidden until asked for and
+  kept in the portal's memory only: moving between pages keeps them. They are gone once closed (with
+  a confirm step), on signing out (which asks first while they are open), when the session ends or
+  on reload. Change the role of a staff or admin account, or turn it off or on
+  (`PATCH /admin/users/{id}`), each with a confirm step that says what will happen. From admin to staff asks
+  for the branch first. The refusals are under "Changing a role or turning an account off" below.
 - Alerts: the lockout alerts from `GET /staff/alerts`, with the staff account, the time and whether
   it is still locked.
 - Reports: counts and rates for the days chosen (the last 30 to begin with), for one branch or for
