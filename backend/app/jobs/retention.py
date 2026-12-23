@@ -107,7 +107,7 @@ def _delete_chat_messages(conn: Connection, cutoff: datetime) -> int:
 
 def _delete_memory_facts(conn: Connection, cutoff: datetime) -> int:
     # keep_days is NULL by default (the run skips this purger): facts live until the patient
-    # deletes them. An operator who sets a number gets age-based deletion.
+    # deletes them. The admin route refuses a period; a number set directly in the table applies.
     return conn.execute(
         text("DELETE FROM memory_facts WHERE created_at < :c"), {"c": cutoff}
     ).rowcount
