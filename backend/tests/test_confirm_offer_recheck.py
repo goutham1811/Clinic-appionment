@@ -1,10 +1,10 @@
 # ruff: noqa: F811  (the imported fixtures are used by name as test arguments)
-"""Issue 190: Confirm re-checks that the doctor is active and still offers the service.
+"""Issue 190: Confirm re-checks that the doctor and service are active and still go together.
 
 A hold (or a staged reschedule) reserves a time, but the admin side counts only confirmed
-appointments, so an admin can unassign the service, change the doctor's specialty or deactivate
-the doctor while a patient is about to press Confirm. Confirm then refuses with the usual
-"no longer available" answer and changes nothing.
+appointments, so an admin can unassign or retire the service, change the doctor's specialty or
+deactivate the doctor while a patient is about to press Confirm. Confirm then refuses with the
+usual "no longer available" answer and changes nothing.
 
 Same clinic and clock as ``test_bookings``. The admin changes go through the admin API.
 """
@@ -33,7 +33,7 @@ from tests.test_bookings import (  # noqa: F401  (fixtures)
 )
 from tests.test_reschedule_cancel import appointment, book, confirm, stage_reschedule
 
-CHANGES = ("unassign", "deactivate", "specialty")
+CHANGES = ("unassign", "deactivate", "specialty", "retire_service")
 
 
 @pytest.fixture
@@ -62,6 +62,9 @@ def other_doctor(clinic):
 
 def stop_offering(client, admin, clinic, doctor_id: int, change: str) -> None:
     """The doctor stops offering the clinic's service, the way an admin would do it."""
+    if change == "retire_service":
+        ok(call(client, admin, "PATCH", f"/admin/services/{clinic.service}", {"active": False}))
+        return
     url = f"/admin/doctors/{doctor_id}"
     if change == "deactivate":
         ok(call(client, admin, "PATCH", url, {"active": False}))
