@@ -17,7 +17,7 @@ DEV_MFA_ENCRYPTION_KEY = "dev-only-mfa-key-not-for-hosted-use"
 
 
 def nvidia_api_key() -> str:
-    """The model key, from the environment of the person or host that runs the server, only.
+    """The model key, from the environment of the person who runs the server, only.
 
     It is not a setting: a setting could also be read from ``.env`` and shown with the others.
     """
@@ -54,7 +54,9 @@ class Settings(BaseSettings):
     sms_provider: str = "fake"
     # "local-scripted": a fixed script stands in for the model so the chat answers without a key.
     # Local only: Settings refuses it anywhere else (app/local_assistant.py).
-    # "nvidia": the real model (app/nvidia_assistant.py). It needs NVIDIA_API_KEY in the shell.
+    # "nvidia": the real model (app/nvidia_assistant.py). Also local only, until NVIDIA's terms are
+    # approved (plan D55, D56); lifting that needs the owner's approval. The server needs
+    # NVIDIA_API_KEY in its shell (create_app checks it); the worker and the scripts do not.
     assistant_mode: Literal["", "local-scripted", "nvidia"] = ""
     # MSG91 (sms_provider="msg91"). All three come from the environment, never the repo. The auth
     # key is a secret. Template ids are the DLT-approved ids, keyed by catalog key
@@ -111,18 +113,9 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def local_scripted_assistant_is_local_only(self) -> "Settings":
-        if self.assistant_mode == "local-scripted" and self.environment != "local":
-            raise ValueError(
-                "assistant_mode local-scripted is for ENVIRONMENT=local only "
-                f"(this is {self.environment})"
-            )
-        return self
-
-    @model_validator(mode="after")
-    def nvidia_assistant_has_a_key(self) -> "Settings":
-        if self.assistant_mode == "nvidia":
-            nvidia_api_key()
+    def assistant_modes_are_local_only(self) -> "Settings":
+        if self.assistant_mode and self.environment != "local":
+            raise ValueError(f"assistant_mode {self.assistant_mode} is for ENVIRONMENT=local only")
         return self
 
     @model_validator(mode="after")

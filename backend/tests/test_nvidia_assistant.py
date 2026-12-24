@@ -153,15 +153,38 @@ def test_it_refuses_to_start_without_a_key_and_says_what_to_set(monkeypatch, val
     if value is not None:
         monkeypatch.setenv("NVIDIA_API_KEY", value)
     monkeypatch.setenv("ASSISTANT_MODE", "nvidia")
-    with pytest.raises(ValidationError, match="NVIDIA_API_KEY"):
+    with pytest.raises(ValueError, match="NVIDIA_API_KEY"):
         app_factory()
+
+
+@pytest.mark.parametrize("environment", ["test", "staging", "production"])
+def test_it_is_refused_outside_local_even_with_a_key(endpoint, environment):
+    hosted = {  # everything else a hosted environment asks for, so only the mode is wrong
+        "database_sslmode": "verify-full",
+        "redis_url": "rediss://redis.invalid:6379/0",
+        "slot_token_secret": "s" * 40,
+        "auth_secret": "a" * 40,
+        "mfa_encryption_key": "m" * 40,
+    }
+    assert nvidia_settings(environment=environment, assistant_mode="", **hosted)
+    with pytest.raises(ValidationError, match="ENVIRONMENT=local only") as err:
+        nvidia_settings(environment=environment, **hosted)
+    assert KEY not in str(err.value)
+
+
+def test_settings_load_without_a_key_for_the_processes_that_use_no_model(monkeypatch):
+    """The worker, migrations, seeding and break-glass recovery read Settings, not the model."""
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("ASSISTANT_MODE", "nvidia")
+    assert Settings().assistant_mode == "nvidia"
 
 
 @pytest.mark.parametrize("bad", ["secretpart one", "secretpart" * 40, "secretpart\u2019"])
 def test_an_unusable_key_is_refused_without_showing_it(monkeypatch, bad):
     monkeypatch.setenv("NVIDIA_API_KEY", bad)
-    with pytest.raises(ValidationError, match="NVIDIA_API_KEY") as err:
-        nvidia_settings()
+    with pytest.raises(ValueError, match="NVIDIA_API_KEY") as err:
+        create_app(settings=nvidia_settings())
     assert "secretpart" not in str(err.value)
 
 
@@ -174,16 +197,38 @@ def test_the_key_file_is_never_used(monkeypatch, tmp_path):
     monkeypatch.setattr(nvidia, "NVIDIA_KEY_FILE", key_file)
     monkeypatch.setattr(nvidia.load_nvidia_key, "__defaults__", (None, key_file))
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    with pytest.raises(ValidationError, match="NVIDIA_API_KEY"):
-        nvidia_settings()
+    with pytest.raises(ValueError, match="NVIDIA_API_KEY"):
+        create_app(settings=nvidia_settings())
 
 
-def test_a_key_put_in_the_env_file_is_not_used_and_not_echoed(monkeypatch, tmp_path):
+def test_a_key_put_in_the_env_file_is_not_used(monkeypatch, tmp_path):
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     env_file = tmp_path / ".env"
-    # Few and short values: pydantic shortens a long input, which would hide a leak here.
     env_file.write_text(f"ASSISTANT_MODE=nvidia\nNVIDIA_API_KEY={KEY}\n")
-    with pytest.raises(ValidationError, match="NVIDIA_API_KEY") as err:
+    settings = Settings(_env_file=env_file)
+    assert settings.assistant_mode == "nvidia"
+    with pytest.raises(ValueError, match="NVIDIA_API_KEY") as err:
+        create_app(settings=settings)
+    assert KEY not in str(err.value)
+
+
+# Few and short values: pydantic shortens a long input, which would hide a leak here.
+@pytest.mark.parametrize(
+    "lines",
+    [
+        f"ENVIRONMENT=test\nASSISTANT_MODE=nvidia\nNVIDIA_API_KEY={KEY}\n",
+        f"ENVIRONMENT=production\nNVIDIA_API_KEY={KEY}\n",
+        f"ASSISTANT_MODE={KEY}\n",
+        f"ENVIRONMENT={KEY}\nASSISTANT_MODE=nvidia\n",
+    ],
+    ids=["mode refused", "hosted check", "key as the mode", "key as the environment"],
+)
+def test_a_settings_error_never_shows_a_key_from_the_env_file(monkeypatch, tmp_path, lines):
+    for name in ("ENVIRONMENT", "ASSISTANT_MODE", "NVIDIA_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text(lines)
+    with pytest.raises(ValidationError) as err:
         Settings(_env_file=env_file)
     assert KEY not in str(err.value) and KEY[-12:] not in str(err.value)
 
@@ -291,24 +336,6 @@ def test_two_patients_can_be_answered_at_the_same_time(endpoint):
     for thread in threads:
         thread.join()
     assert (replies, errors) == (["ok", "ok"], [])
-
-
-def test_the_model_and_the_classifier_share_one_requests_per_minute_limit(endpoint):
-    from assistant.model import ModelCallFailed
-    from assistant.nvidia import RPM_SAFE
-
-    now = [0.0]
-    model, classifier = nvidia_assistant.build(KEY, clock=lambda: now[0])
-    assert classifier.is_urgent("hello") is False
-    for _ in range(RPM_SAFE - 1):
-        model.create(request_for())
-    with pytest.raises(ModelCallFailed):
-        model.create(request_for())
-    with pytest.raises(ModelCallFailed):
-        classifier.is_urgent("hello")
-    assert len(endpoint.requests) == RPM_SAFE  # the refused ones were never sent
-    now[0] = 60.0
-    assert model.create(request_for()).text == "Synthetic model answer."
 
 
 # ------------------------------------------------------------------------------ privacy

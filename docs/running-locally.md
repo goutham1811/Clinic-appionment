@@ -148,8 +148,9 @@ refuses to start with it outside `ENVIRONMENT=local`. With no mode set, `/assist
 ## 7. Chat with the real model
 
 Optional. This sends what you type in the chat to NVIDIA's hosted endpoint, using the model named in
-plan D56. **Use invented text only. Patient text must not be sent until the legal terms are
-approved** (plan D55, D56).
+plan D56. **Use invented text only. Patient text must not be sent until NVIDIA's terms are
+approved** (plan D55, D56). Until then the mode is local only: the backend refuses it outside
+`ENVIRONMENT=local`, and lifting that needs the owner's approval.
 
 1. Get your own key from build.nvidia.com.
 2. Set it in the shell that will run the backend. Typed this way it stays out of the shell history:
@@ -168,7 +169,8 @@ approved** (plan D55, D56).
    ```
 
 Without a usable key the backend refuses to start and says that `NVIDIA_API_KEY` is needed. The key
-is never logged, stored or returned. To go back, run `unset ASSISTANT_MODE NVIDIA_API_KEY` and
+is never logged, stored or returned. Only the server needs it: the worker, migrations, seeding and
+account recovery run without it. To go back, run `unset ASSISTANT_MODE NVIDIA_API_KEY` and
 restart. Docker Compose does not pass these two variables on, so run the backend as shown here.
 
 What to expect from the free endpoint:
@@ -179,9 +181,8 @@ What to expect from the free endpoint:
 - **The urgent check often runs out of time.** It has 2 seconds (plan D50), so expect emergency
   guidance on ordinary messages. After three failures in a row it is not asked for 60 seconds. This
   is the safe behaviour; urgent keywords are still caught without the model.
-- **It takes about 40 requests a minute.** The backend stops at 38, counting the urgent check, and a
-  chat message uses several. Over the limit, the chat gives the clinic phone; try again a minute
-  later. The count is per backend process.
+- **It takes about 40 requests a minute.** The urgent check counts, and a chat message uses several.
+  Over the limit, the chat gives the clinic phone; try again a minute later.
 - **Free credits run out.** Then every answer is the clinic phone message.
 
 ## 8. Tests

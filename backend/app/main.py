@@ -95,6 +95,7 @@ def create_app(
         assistant_model = LocalScriptedModel(app.state.engine, clock)
         assistant_classifier = assistant_classifier or LocalKeywordClassifier()
     elif settings.assistant_mode == "nvidia" and assistant_model is None:
+        # Local only too, until NVIDIA's terms are approved. It refuses to start without a key.
         from app import nvidia_assistant
 
         assistant_model, classifier = nvidia_assistant.build(nvidia_api_key())
