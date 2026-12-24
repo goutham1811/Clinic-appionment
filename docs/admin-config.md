@@ -67,8 +67,9 @@ plain words) and Shifts have screens, and so do:
 Retention, reports and the audit log offer "Try again" when their first load fails.
 
 A refused add is shown in plain words with the limits the API's refusal names, and focus goes to
-the field it is about. `GET /admin/specialties` lists the specialties (#183) for the Add doctor and
-Add service screens and a doctor's specialty change.
+the field it is about. When a refused doctor or service comes back late, focus stays where it is if
+the admin has moved on to another form. `GET /admin/specialties` lists the specialties (#183) for
+the Add doctor and Add service screens and a doctor's specialty change.
 `PUT /admin/policies/{key}` refuses an empty or `null` text, so the optional text of a typed policy
 can be changed but not removed once set.
 All the wording on the pages is in
