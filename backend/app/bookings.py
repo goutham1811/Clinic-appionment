@@ -101,7 +101,8 @@ class Confirmation:
 
     ``confirmed``    the appointment exists (``already_confirmed`` when it was pressed twice);
     ``hold_expired`` the hold lapsed but the same time is still open, so "Hold again" is offered;
-    ``slot_taken``   the time is gone; nothing was booked and no other time is offered;
+    ``slot_taken``   the time is gone, or the doctor or service is no longer on offer; nothing
+                     was booked and no other time is offered;
     ``discarded``    the patient had already discarded the hold.
 
     ``message`` is server-authored text; the model never paraphrases it (gate 7).
