@@ -149,6 +149,10 @@ test("PRV-05, PRV-06, PRV-13: the deletion page says what happens, and one click
   await expect(body).toContainText(/chats and (the assistant's )?memory are deleted now/i);
   await expect(body).toContainText(/name and phone number are replaced/i);
   await expect(body).toContainText(/appointment records are kept until their retention period ends/i);
+  // An admin can change the period, so the page states no number for it (#194).
+  const records = body.getByRole("listitem").filter({ hasText: /^Appointment records/ });
+  await expect(records).toContainText("Retention is set by the clinic and the legal advisor.");
+  await expect(records).not.toContainText(/\d|\b(days?|weeks?|months?|years?)\b/i);
   await expect(body).toContainText(/confirmed future appointments stay/i);
   await expect(body).toContainText(/reminders stop/i);
   await expect(body).toContainText(/front desk/i);

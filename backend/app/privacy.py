@@ -34,8 +34,7 @@ KEPT_RECORDS = (
     "Your name and phone number are replaced by a token, so the clinic can no longer tell who the "
     "records belong to.",
     "Appointment records are kept until their retention period ends, then removed. Retention is "
-    "set by the clinic and the legal advisor; the current setting is {years} years from the visit "
-    "date.",
+    "set by the clinic and the legal advisor.",
     "Confirmed future appointments stay, and their reminders stop.",
 )
 NEXT_STEPS = (
