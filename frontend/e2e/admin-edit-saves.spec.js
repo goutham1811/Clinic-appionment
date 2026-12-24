@@ -187,19 +187,49 @@ for (const [route, values, other] of [
       await expect(form).toHaveCount(again ? 1 : 0);
     });
 
+// On these two pages the add form stays open beside an edit form, and its Cancel waits for the save.
+for (const { route, title, name, fields, choices, other, created } of [
+  { route: "doctors", title: D.newTitle, name: "Dr. Test Menon", fields: {}, choices: { fieldBranch: "1", fieldSpecialty: "1", fieldShift: "1" }, other: RAO, created: fill(D.created, { name: "Dr. Test Menon" }) },
+  { route: "services", title: T.services.addTitle, name: "Child check-up", fields: { fieldType: "consultation", fieldDuration: "20", fieldPrice: "650.00" }, choices: { fieldSpecialty: "3" }, other: GENERAL, created: fill(T.services.created, { name: "Child check-up", price: "650.00" }) },
+])
+  for (const refused of [false, true])
+    test(`${route}: a slow save of a new one that is ${refused ? "refused" : "added"} leaves an edit form opened meanwhile alone`, async ({ page }) => {
+      const words = T[route];
+      await stubAdmin(page);
+      await signIn(page, route);
+      const { form, field } = await opener(words.add, title, words.fieldName)(page);
+      await field.fill(refused ? "   " : name);
+      for (const [label, typed] of Object.entries(fields)) await form.getByLabel(words[label], { exact: true }).fill(typed);
+      for (const [label, id] of Object.entries(choices)) await form.getByLabel(words[label], { exact: true }).selectOption(id);
+      const held = await holdBack(page, `POST /admin/${route}`);
+      await save(form).click();
+      await held.arrived();
+      const opened = await editForm(words, other)(page);
+      await opened.field.fill("Half typed");
+      held.release();
+      if (refused) {
+        await expect(alert(page)).toHaveText(fill(T.create.empty, { field: T.create.fields[route === "doctors" ? "display_name" : "name"] }));
+        await expect(field).toHaveAttribute("aria-invalid", "true");
+      } else await expect(status(page)).toHaveText(created);
+      await expect(form).toHaveCount(refused ? 1 : 0);
+      await expect(opened.field).toBeFocused();
+      await page.keyboard.type("!");
+      await expect(opened.field).toHaveValue("Half typed!");
+    });
+
 test.describe("offering a service, slowly", () => {
   const offerForm = (page) => page.getByRole("form", { name: D.addTitle, exact: true });
   const service = (page) => offerForm(page).getByLabel(D.fieldService, { exact: true });
   const price = (page) => offerForm(page).getByLabel(D.fieldNewPrice, { exact: true });
   const added = fill(D.serviceAdded, { doctor: IYER, service: GENERAL });
-  const start = async (page) => {
+  const start = async (page, submit = () => button(offerForm(page), D.addButton).click()) => {
     const api = await stubAdmin(page);
     await signIn(page, "doctors");
     await openDetails(page, IYER); // Dr. Rao already offers every service on sale
     await service(page).selectOption({ label: GENERAL });
     await price(page).fill("550.00");
     const held = await holdBack(page, "PUT /admin/doctors/2/services/1");
-    await button(offerForm(page), D.addButton).click();
+    await submit();
     await held.arrived();
     return { api, held };
   };
@@ -232,6 +262,42 @@ test.describe("offering a service, slowly", () => {
     await expect(status(page)).toHaveText(added);
     await expect(service(page).locator("option:checked")).toHaveText(FOLLOW_UP);
     await expect(price(page)).toHaveValue("275.00");
+    await expect(price(page)).toBeFocused();
+    await page.keyboard.type("5");
+    await expect(price(page)).toHaveValue("275.005");
+  });
+
+  // A price typed again with the same value cannot be told apart from the one that was sent, so it is
+  // emptied too.
+  test("does not carry the price over to the next service chosen meanwhile", async ({ page }) => {
+    const { api, held } = await start(page);
+    await service(page).focus();
+    await service(page).selectOption({ label: FOLLOW_UP });
+    held.release();
+    await expect(status(page)).toHaveText(added);
+    await expect(service(page).locator("option:checked")).toHaveText(FOLLOW_UP);
+    await expect(price(page)).toHaveValue("");
+    await expect(service(page)).toBeFocused();
+    await button(offerForm(page), D.addButton).click();
+    await expect(status(page)).toHaveText(fill(D.serviceAdded, { doctor: IYER, service: FOLLOW_UP }));
+    expect(lastBody(api)).toEqual({ price_override: null });
+  });
+
+  test("sent with Enter: moves focus to the new row when nothing was typed since", async ({ page }) => {
+    const { held } = await start(page, () => price(page).press("Enter"));
+    held.release();
+    await expect(status(page)).toHaveText(added);
+    await expect(heading(page, GENERAL, 4)).toBeFocused();
+  });
+
+  test("sent with Enter: keeps focus and the next price typed in the same field, and empties the service", async ({ page }) => {
+    const { held } = await start(page, () => price(page).press("Enter"));
+    await price(page).fill("275.00");
+    held.release();
+    await expect(status(page)).toHaveText(added);
+    await expect(service(page)).toHaveValue("");
+    await expect(price(page)).toHaveValue("275.00");
+    await expect(price(page)).toBeFocused();
   });
 
   test("leaves the form alone when the details were hidden and shown again", async ({ page }) => {

@@ -60,18 +60,19 @@ function AddServiceForm({ specialties, onSave, onCancel }) {
   const [invalid, setInvalid] = useState(null); // { field } of the last refusal; a new object each time, so focus moves again
   const { pending } = useAdmin();
   const own = useFocusTargets("name");
+  const form = useFormHandle();
   const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
   const mark = (field) => ({ ...marks(invalid?.field, field), inputRef: own.register(field) });
   const submit = async (event) => {
     event.preventDefault();
-    const bad = await onSave(values);
+    const bad = await onSave(values, form);
     if (typeof bad !== "string") return; // added (the form is gone), or another action was running
     const field = ADD_FIELDS.includes(bad) ? bad : "save";
     setInvalid({ field });
-    own.focusAfterRender(field);
+    if (form.hasFocus()) own.focusAfterRender(field);
   };
   return (
-    <form aria-label={text.services.addTitle} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
+    <form ref={form.ref} aria-label={text.services.addTitle} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
       <h2 className="font-semibold">{text.services.addTitle}</h2>
       <Field label={text.services.fieldName} value={values.name} onChange={set("name")} {...mark("name")} />
       <Select id="add-service-specialty" label={text.services.fieldSpecialty} empty={text.services.chooseSpecialty} options={specialties.map((s) => ({ id: s.id, label: s.name }))} value={values.specialty_id} onChange={set("specialty_id")} {...mark("specialty_id")} />
@@ -132,7 +133,7 @@ export default function Services() {
   const specialtyNames = new Map((specialties ?? []).map((s) => [s.id, s.name]));
 
   // Answers the field a refusal is about, "save" for one about no field, null once added.
-  const create = (values) =>
+  const create = (values, form) =>
     run(async () => {
       if (values.specialty_id === "") {
         notify("error", text.services.specialtyFirst);
@@ -150,10 +151,9 @@ export default function Services() {
       try {
         const created = await call("/admin/services", { method: "POST", body });
         setServices((list) => [...list, created].sort(byName));
-        setAdding(false);
+        focus.closeTo(form, `h:${created.id}`, () => setAdding(false));
         // The price as the API saved and formatted it, not as it was typed.
         notify("saved", fill(text.services.created, { name: created.name, price: created.price }));
-        focus.focusAfterRender(`h:${created.id}`);
         return null;
       } catch (error) {
         const { field, message } = explainCreate(error, { not_found: text.create.missing });

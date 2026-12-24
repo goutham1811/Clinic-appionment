@@ -23,6 +23,7 @@ function AddDoctorForm({ branches, specialties, shifts, services, onSave, onCanc
   const [invalid, setInvalid] = useState(null); // { field } of the last refusal; a new object each time, so focus moves again
   const { pending } = useAdmin();
   const own = useFocusTargets("display_name");
+  const form = useFormHandle();
   const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
   const mark = (field) => ({ ...marks(invalid?.field, field), inputRef: own.register(field) });
   const markBox = (field) => ({ ...marks(invalid?.field, field), ref: own.register(field) }); // a plain checkbox takes `ref`
@@ -30,14 +31,14 @@ function AddDoctorForm({ branches, specialties, shifts, services, onSave, onCanc
   const onSale = services.filter((s) => s.active);
   const submit = async (event) => {
     event.preventDefault();
-    const bad = await onSave({ ...values, weekdays, service_ids: onSale.map((s) => s.id).filter((id) => serviceIds.includes(id)) });
+    const bad = await onSave({ ...values, weekdays, service_ids: onSale.map((s) => s.id).filter((id) => serviceIds.includes(id)) }, form);
     if (typeof bad !== "string") return; // added (the form is gone), or another action was running
     const field = ADD_FIELDS.includes(bad) ? bad : "save";
     setInvalid({ field });
-    own.focusAfterRender(field);
+    if (form.hasFocus()) own.focusAfterRender(field);
   };
   return (
-    <form aria-label={text.doctors.newTitle} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
+    <form ref={form.ref} aria-label={text.doctors.newTitle} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3 text-sm">
       <h2 className="font-semibold">{text.doctors.newTitle}</h2>
       <Field label={text.doctors.fieldName} value={values.display_name} onChange={set("display_name")} {...mark("display_name")} />
       <Select id="add-doctor-branch" label={text.doctors.fieldBranch} empty={text.doctors.chooseBranch} options={branches.map((b) => ({ id: b.id, label: b.name }))} value={values.branch_id} onChange={set("branch_id")} {...mark("branch_id")} />
@@ -161,20 +162,22 @@ function PriceForm({ link, onSave, onCancel }) {
 }
 
 // Offering another service. This form stays open, so the answer can come after the admin has gone on:
-// only the service and price it is about are emptied, not another choice made meanwhile.
+// only the service and price it is about are emptied, not another choice made meanwhile, and focus moves
+// only if it is still where the offer was sent from, with nothing typed there since, or nowhere.
 function OfferService({ doctor, choices, onOffer }) {
   const [offer, setOffer] = useState({ serviceId: "", price: "" });
-  const form = useFormHandle();
   const { pending } = useAdmin();
   if (choices.length === 0) return <p>{text.doctors.noMoreServices}</p>;
   return (
     <form
-      ref={form.ref}
       aria-label={text.doctors.addTitle}
       onSubmit={async (event) => {
         event.preventDefault();
-        if (await onOffer(offer.serviceId, offer.price.trim(), form))
-          setOffer((now) => (now.serviceId === offer.serviceId ? { serviceId: "", price: now.price === offer.price ? "" : now.price } : now));
+        const from = document.activeElement;
+        const held = from.value;
+        const hasFocus = () => [from, document.body].includes(document.activeElement) && from.value === held;
+        if (await onOffer(offer.serviceId, offer.price.trim(), hasFocus))
+          setOffer((now) => ({ serviceId: now.serviceId === offer.serviceId ? "" : now.serviceId, price: now.price === offer.price ? "" : now.price }));
       }}
       className="space-y-3 rounded border border-slate-300 bg-slate-50 p-3"
     >
@@ -519,7 +522,7 @@ export default function Doctors() {
 
   // Answers the field a refusal is about, "save" for one about no field, null once added. The
   // choices are checked in the form's order before anything is sent.
-  const create = (values) =>
+  const create = (values, form) =>
     run(async () => {
       const choices = [
         ["branch_id", text.doctors.branchFirst],
@@ -547,9 +550,8 @@ export default function Doctors() {
       try {
         const created = await call("/admin/doctors", { method: "POST", body });
         setDoctors((list) => [...list, created].sort(byDisplayName));
-        setAdding(false);
+        focus.closeTo(form, `h:${created.id}`, () => setAdding(false));
         notify("saved", fill(text.doctors.created, { name: created.display_name }));
-        focus.focusAfterRender(`h:${created.id}`);
         return null;
       } catch (error) {
         const { field, message } = explainCreate(error, { not_found: text.create.missing });
@@ -772,7 +774,7 @@ export default function Doctors() {
           notify("error", explain(error, { has_upcoming_appointments: text.doctors.unassignUpcoming }));
         }
       }),
-    offer: async (serviceId, price, form) => {
+    offer: async (serviceId, price, hasFocus) => {
       if (serviceId === "") {
         notify("error", text.doctors.chooseFirst);
         return false;
@@ -782,7 +784,7 @@ export default function Doctors() {
         try {
           const saved = await call(`/admin/doctors/${doctor.id}/services/${service.id}`, { method: "PUT", body: { price_override: price === "" ? null : price } });
           const link = { service_id: service.id, name: service.name, price: service.price, price_override: saved.price_override };
-          if (form.hasFocus()) focus.focusAfterRender(`row:${doctor.id}:${service.id}`);
+          if (hasFocus()) focus.focusAfterRender(`row:${doctor.id}:${service.id}`);
           setLinks(doctor.id, (links) => [...links.filter((l) => l.service_id !== service.id), link].sort(byName));
           notify("saved", fill(text.doctors.serviceAdded, { doctor: doctor.display_name, service: service.name }));
           return true;
