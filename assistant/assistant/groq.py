@@ -557,6 +557,7 @@ class GroqModel:
             raise QuotaStop(
                 "Groq daily quota used up (tokens or requests per day); not retried: "
                 + redact(_error_text(exc), self._redact)[:160],
+                status=status,
                 reset_s=server_retry_delay_s(exc),
                 attempts=attempt, backoff_s=backoff_s, timeouts=timeouts,
                 timeout_wait_s=timeout_wait_s, timed_out=timed_out,

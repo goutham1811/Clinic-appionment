@@ -193,6 +193,34 @@ What to expect from the free endpoint:
   Over the limit, the chat gives the clinic phone; try again a minute later.
 - **Free credits run out.** Then every answer is the clinic phone message.
 
+### Why a model call failed
+
+When the chat gives the clinic phone or shows emergency guidance on an ordinary message, look in the
+terminal where `uvicorn` runs. Each failed model call prints one line there:
+
+```
+model_call_failed caller=orchestrator failure=timeout elapsed_s=30.0
+```
+
+`caller` is the agent that asked (`orchestrator`, `booking`, `reschedule`, `cancellation` or `faq`),
+or `classifier` for the urgent check. `elapsed_s` is how long the call took, in seconds. The line
+never holds the message, the key or the provider's own error text. `failure` is one of:
+
+| `failure` | What it means | What to do |
+|---|---|---|
+| `timeout` | The model did not answer in time (30 seconds for an agent, 2 for the urgent check) | Expected on the free endpoint; try again |
+| `connection_error` | The backend could not reach NVIDIA | Check the internet connection, proxy or firewall |
+| `http_401` or `http_403` | NVIDIA refused the key | Set a valid key in the shell and restart |
+| `http_402` | The free credits are used up | See your account on build.nvidia.com |
+| `http_404` or `http_410` | NVIDIA does not serve the model name | Report it: the name is `DEFAULT_NVIDIA_MODEL` in `assistant/assistant/nvidia.py` |
+| `http_429` | Too many requests | Wait a minute |
+| `http_500` and above | A problem on NVIDIA's side | Try again later |
+| Any other name, such as `JSONDecodeError` | The reply could not be used, or the request was refused before it was sent | Report the line |
+
+After three urgent-check failures in a row the check is not asked for 60 seconds, so emergency guidance
+can appear with no new line. The same happens if the model answers the urgent check without a clear yes
+or no.
+
 ## 8. Tests
 
 ```bash

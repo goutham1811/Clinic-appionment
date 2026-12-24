@@ -80,8 +80,9 @@ def test_the_window_keeps_under_forty_requests_a_minute():
 
 def test_spent_free_credits_stop_the_run_cleanly_and_are_not_retried():
     model, client, _ = make([APIError(402, "payment required")])
-    with pytest.raises(QuotaStop):
+    with pytest.raises(QuotaStop) as info:
         model.create(REQUEST)
+    assert info.value.status == 402
     assert len(client.calls) == 1
 
 
