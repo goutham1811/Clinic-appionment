@@ -15,14 +15,16 @@
   "overrideFields": ["doctor_id", "service_id", "price_override"],
   "unassignFields": ["doctor_id", "service_id", "assigned"],
   "policyFields": ["key", "title", "body", "value", "version", "updated_by"],
-  "_retention": "GET /admin/retention: how many days each data class is kept; keep_days is null for a class that is never deleted by age. The answer to a change also says whether the period was shortened, with a message when it was and null when it was not.",
+  "_retention": "GET /admin/retention: how many days each data class is kept; keep_days is null for a class that is never deleted by age. editable is false for a class that takes no period: one kept until the patient deletes it, or one the retention job does not delete. The answer to a change also says whether the period was shortened, with a message when it was and null when it was not.",
   "_retentionClasses": "The data classes a new database starts with, in the order they are listed, and their periods.",
   "retentionClasses": {
     "chat_transcript": 90, "memory_fact": null, "appointment_record": 1095, "audit_log": 1095,
     "handoff_text": 90, "handoff_metadata": 1095, "otp_request_log": 30, "operational_record": 1095,
     "expired_pending_action": 1, "expired_waitlist_entry": 30
   },
-  "retentionFields": ["data_class", "keep_days"],
+  "_retentionNotEditable": "The classes of a new database whose period cannot be changed.",
+  "retentionNotEditable": ["memory_fact"],
+  "retentionFields": ["data_class", "keep_days", "editable"],
   "retentionChangeFields": ["data_class", "keep_days", "shortened", "message"],
   "specialtyFields": ["id", "name"],
   "_users": "A user row names a staff account, never a patient. The answer to a create is the only one that carries the TOTP secret; an alert carries ids only.",

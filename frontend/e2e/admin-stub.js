@@ -578,11 +578,13 @@ function configRoute(state, method, path, body, query) {
     if (changed.length) Object.assign(row, Object.fromEntries(changed), { version: row.version + 1, updated_by: 1 });
     return { json: row };
   }
-  if (path === "/admin/retention" && method === "GET") return { json: { retention: state.retention.map((row) => pick(CONTRACT.retentionFields, row)) } };
+  if (path === "/admin/retention" && method === "GET") return { json: { retention: state.retention.map((row) => pick(CONTRACT.retentionFields, { ...row, editable: !notEditable(state, row.data_class) })) } };
   const retention = /^\/admin\/retention\/([a-z0-9_]+)$/.exec(path);
   if (retention && method === "PUT") return setRetention(state, retention[1], body);
   return null;
 }
+
+const notEditable = (state, dataClass) => CONTRACT.retentionNotEditable.includes(dataClass) || state.retentionWithoutPurger.has(dataClass);
 
 // PUT /admin/retention/{data_class}: the model's check of the number, then the refusals in the
 // backend's order (set_retention in app/admin_config.py).

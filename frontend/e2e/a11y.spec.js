@@ -442,6 +442,15 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
     });
 
+    test(`admin: retention with a kind of record that is fixed from the start${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const api = await stubAdmin(page);
+      api.retentionWithoutPurger.add("audit_log");
+      await signInAdmin(page, "retention");
+      await expect(page.getByText(T.retention.fixed, { exact: true })).toBeVisible();
+      await scan(page);
+    });
+
     test(`admin: retention, its form, a period out of range, the confirm step, one refused, one saved, and a failed load${where}`, async ({ page }) => {
       if (viewport) await page.setViewportSize(viewport);
       const R = T.retention;

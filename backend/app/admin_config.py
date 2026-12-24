@@ -932,8 +932,16 @@ HANDOFF_CLASSES = ("handoff_text", "handoff_metadata")
 
 
 def list_retention(conn: Connection) -> list[dict[str, Any]]:
+    """Every data class with its period; `editable` is false if `set_retention` never takes one."""
     rows = conn.execute(text("SELECT data_class, keep_days FROM retention ORDER BY id"))
-    return [dict(r) for r in rows.mappings()]
+    return [
+        {
+            **r,
+            "editable": r["data_class"] in retention.PURGERS
+            and r["data_class"] not in KEPT_UNTIL_DELETED,
+        }
+        for r in rows.mappings()
+    ]
 
 
 def set_retention(

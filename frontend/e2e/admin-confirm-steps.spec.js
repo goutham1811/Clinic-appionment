@@ -275,8 +275,9 @@ for (const step of STEPS) {
 
     test("a refusal shows none of the extra fields the API might send", async ({ page }) => {
       const api = await start(page, step, { leak: true });
-      step.refuse(api);
       await button(page, step.ask).click();
+      await expect(question(page, step)).toBeVisible();
+      step.refuse(api); // after the question: a page that checks before asking would see it then
       await button(page, step.yes).click();
       await expect(alert(page)).not.toHaveText("");
       await expectNoLeak(page);

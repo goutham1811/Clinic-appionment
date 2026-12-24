@@ -115,9 +115,32 @@ test.describe("the list", () => {
     await expect(page.getByRole("main")).not.toContainText(/[a-z]_[a-z]/); // no raw class name
   });
 
+  test("a class the retention job does not delete is fixed from the start, with no button or input and nothing sent", async ({ page }) => {
+    const api = await stubAdmin(page);
+    api.retentionWithoutPurger.add("audit_log");
+    await signIn(page, "retention");
+    await expect(card(page, "audit_log")).toContainText(kept("audit_log", 1095));
+    await expect(card(page, "audit_log")).toContainText(R.fixed);
+    await expect(card(page, "audit_log").locator("button, input")).toHaveCount(0);
+    await expect(edit(page, "chat_transcript")).toBeVisible();
+    await expect(page.locator("main input")).toHaveCount(0);
+    await edit(page, "appointment_record").focus(); // real keys: Tab goes past the fixed one, both ways
+    await tab(page, fill(R.editButton, { name: nameOf("handoff_text") }));
+    await tab(page, fill(R.editButton, { name: nameOf("appointment_record") }), "Shift+Tab");
+    expect(api.bodies).toEqual([]);
+  });
+
+  test("a row without the flag is shown as fixed", async ({ page }) => {
+    await stubAdmin(page);
+    await page.route(LIST, (route) => route.fulfill({ json: { retention: [{ data_class: "audit_log", keep_days: 1095 }] } }));
+    await signIn(page, "retention");
+    await expect(card(page, "audit_log")).toContainText(R.fixed);
+    await expect(card(page, "audit_log").locator("button, input")).toHaveCount(0);
+  });
+
   test("a kind of record the page has no words for is shown as fixed, without its raw name", async ({ page }) => {
     const api = await stubAdmin(page);
-    api.retention.push({ data_class: "future_class", keep_days: 9 });
+    api.retention.push({ data_class: "future_class", keep_days: 9 }); // editable, but the page cannot name it
     await signIn(page, "retention");
     const other = page.getByRole("listitem").filter({ has: heading(page, R.classes.other.name, 2) });
     await expect(other).toContainText(fill(R.keptFor, { period: period(9) }));
@@ -218,19 +241,42 @@ test.describe("changing a period", () => {
   });
 
   for (const code of ["retention_not_enforced", "kept_until_deleted"])
-    test(`a class refused as ${code} is said in words and shown as fixed from then on`, async ({ page }) => {
-      const api = await start(page);
-      if (code === "retention_not_enforced") api.retentionWithoutPurger.add("audit_log");
-      else
-        await page.route(/\/admin\/retention\/audit_log$/, (route) =>
-          route.fulfill({ status: CONTRACT.refusals[code].status, json: { detail: { code, message: "raw audit_log" } } }),
-        );
+    test(`a class listed as editable but refused as ${code} when saved is said in words and shown as fixed`, async ({ page }) => {
+      await start(page);
+      await page.route(/\/admin\/retention\/audit_log$/, (route) =>
+        route.fulfill({ status: CONTRACT.refusals[code].status, json: { detail: { code, message: "raw audit_log" } } }),
+      );
       await submit(page, "audit_log", 2000);
       await expect(alert(page)).toHaveText(T.errors[code]);
       await expect(card(page, "audit_log")).toContainText(R.fixed);
       await expect(card(page, "audit_log").locator("button, input")).toHaveCount(0);
       await expect(heading(page, nameOf("audit_log"), 2)).toBeFocused();
     });
+
+  test("a class that became fixed since the page was loaded is said in words by the check, and nothing is sent", async ({ page }) => {
+    const api = await start(page);
+    await edit(page, "audit_log").click();
+    api.retentionWithoutPurger.add("audit_log");
+    await submit(page, "audit_log", 30);
+    await expect(alert(page)).toHaveText(T.errors.retention_not_enforced);
+    await expect(card(page, "audit_log")).toContainText(R.fixed);
+    await expect(card(page, "audit_log").locator("button, input")).toHaveCount(0);
+    await expect(heading(page, nameOf("audit_log"), 2)).toBeFocused();
+    expect(calls(api, put("audit_log"))).toBe(0);
+  });
+
+  test("a class that became fixed after a save with no answer is said in words on Cancel, and focus is not lost", async ({ page }) => {
+    const api = await start(page);
+    await loseSaves(page, api, "audit_log", FAILURES["no answer"]);
+    await submit(page, "audit_log", 2000);
+    await expect(alert(page)).toHaveText(unsure("audit_log"));
+    api.retentionWithoutPurger.add("audit_log");
+    await button(form(page, "audit_log"), T.common.cancel).click();
+    await expect(alert(page)).toHaveText(T.errors.retention_not_enforced);
+    await expect(card(page, "audit_log")).toContainText(kept("audit_log", 2000));
+    await expect(card(page, "audit_log").locator("button, input")).toHaveCount(0);
+    await expect(heading(page, nameOf("audit_log"), 2)).toBeFocused();
+  });
 
   test("a class with no limit can be given one, which is shorter than none", async ({ page }) => {
     const api = await stubAdmin(page);
@@ -533,8 +579,8 @@ test.describe("session end and late answers", () => {
   for (const refused of [false, true])
     test(`a save ${refused ? "refused" : "accepted"} after the admin went to another page announces nothing there`, async ({ page }) => {
       const api = await start(page);
-      if (refused) api.retentionWithoutPurger.add("chat_transcript");
       await ask(page, "chat_transcript", 30);
+      if (refused) api.retentionWithoutPurger.add("chat_transcript");
       const held = holdNext(api, put("chat_transcript"));
       await yes(page).click();
       await held.arrived();
@@ -559,8 +605,8 @@ test.describe("session end and late answers", () => {
   for (const refused of [false, true])
     test(`a save that is ${refused ? "refused" : "accepted"} leaves focus in the form opened meanwhile`, async ({ page }) => {
       const api = await start(page);
-      if (refused) api.retentionWithoutPurger.add("chat_transcript");
       await ask(page, "chat_transcript", 30);
+      if (refused) api.retentionWithoutPurger.add("chat_transcript");
       const held = holdNext(api, put("chat_transcript"));
       await yes(page).click();
       await held.arrived();

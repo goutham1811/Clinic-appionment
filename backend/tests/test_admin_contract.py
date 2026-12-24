@@ -348,6 +348,9 @@ def test_retention_payloads_carry_exactly_the_contract_fields(client, admin):
     assert all(set(row) == set(CONTRACT["retentionFields"]) for row in listed)
     seeded = [(row["data_class"], row["keep_days"]) for row in listed]
     assert seeded == list(CONTRACT["retentionClasses"].items())
+    fixed = [row["data_class"] for row in listed if row["editable"] is False]
+    assert fixed == CONTRACT["retentionNotEditable"]
+    assert all(row["editable"] is True for row in listed if row["data_class"] not in fixed)
     path = "/admin/retention/chat_transcript"
     for days, shortened in ((120, False), (30, True)):
         changed = ok(call(client, admin, "PUT", path, {"keep_days": days}))
@@ -370,6 +373,8 @@ def test_a_period_for_a_class_with_no_purger_is_retention_not_enforced(client, d
         conn.execute(
             text("INSERT INTO retention (data_class, keep_days) VALUES ('future_class', 9)")
         )
+    listed = ok(call(client, admin, "GET", "/admin/retention"))["retention"]
+    assert listed[-1] == {"data_class": "future_class", "keep_days": 9, "editable": False}
     refused = call(client, admin, "PUT", "/admin/retention/future_class", {"keep_days": 30})
     detail(refused, "retention_not_enforced")
 
