@@ -11,6 +11,7 @@ import threading
 
 import httpx
 import pytest
+from assistant.model import ModelCallFailed
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import text
@@ -269,13 +270,15 @@ def raises(exc):
     return step
 
 
-FAILURES = {
-    "timeout": raises(httpx.ReadTimeout("slow")),
-    "connection": raises(httpx.ConnectError("down")),
+FAILURES = {  # the text of each one holds the key and the message, so a leak would show
+    "timeout": raises(httpx.ReadTimeout(f"{KEY} {QUESTION}")),
+    "connection": raises(httpx.ConnectError(f"{KEY} {QUESTION}")),
     "http 500": lambda: httpx.Response(500, json={"error": {"message": f"{KEY} {QUESTION}"}}),
     "http 401": lambda: httpx.Response(401, json={"error": {"message": f"{KEY} {QUESTION}"}}),
     "http 402": lambda: httpx.Response(402, json={"error": {"message": "credits"}}),
-    "http 429": lambda: httpx.Response(429, json={"error": {"message": "slow down"}}),
+    "http 404": lambda: httpx.Response(404, json={"error": {"message": f"{KEY} {QUESTION}"}}),
+    "http 429": lambda: httpx.Response(429, json={"error": {"message": f"{KEY} {QUESTION}"}}),
+    "http 429 daily": lambda: httpx.Response(429, json={"error": {"message": "per day"}}),
     "not json": lambda: httpx.Response(
         200, content=b"{broken", headers={"content-type": "application/json"}
     ),
@@ -338,6 +341,63 @@ def test_two_patients_can_be_answered_at_the_same_time(endpoint):
     assert (replies, errors) == (["ok", "ok"], [])
 
 
+# ------------------------------------------------------------- why a call failed (issue #213)
+
+
+LOGGED_AS = {
+    "timeout": "timeout",
+    "connection": "connection_error",
+    "http 401": "http_401",
+    "http 402": "http_402",
+    "http 404": "http_404",
+    "http 429": "http_429",
+    "http 429 daily": "http_429",
+    "http 500": "http_500",
+    "not json": "JSONDecodeError",
+}
+
+
+def failure_lines(caplog) -> list[str]:
+    found = [r for r in caplog.records if r.name == "app.nvidia_assistant"]
+    assert all(r.levelno == logging.WARNING and not r.exc_info for r in found)
+    return [r.getMessage() for r in found]
+
+
+@pytest.mark.parametrize("failing", LOGGED_AS)
+@pytest.mark.parametrize("caller", ["orchestrator", "classifier"])
+def test_a_failed_call_logs_one_line_with_caller_type_and_seconds(
+    endpoint, caplog, monkeypatch, caller, failing
+):
+    endpoint.chat = endpoint.classify = FAILURES[failing]
+    ticks = iter([100.0, 102.34])
+    monkeypatch.setattr(nvidia_assistant, "perf_counter", lambda: next(ticks))
+    model, classifier = nvidia_assistant.build(KEY)
+    with pytest.raises(ModelCallFailed):
+        if caller == "classifier":
+            classifier.is_urgent(QUESTION)
+        else:
+            model.create(request_for(QUESTION))
+    assert failure_lines(caplog) == [
+        f"model_call_failed caller={caller} failure={LOGGED_AS[failing]} elapsed_s=2.3"
+    ]
+
+
+def test_a_turn_logs_each_failed_call_once(chat, endpoint, caplog):
+    endpoint.classify = FAILURES["timeout"]
+    endpoint.chat = FAILURES["http 401"]
+    assert UNAVAILABLE in said(chat())
+    lines = [line.rsplit(" ", 1)[0] for line in failure_lines(caplog)]
+    assert lines == [
+        "model_call_failed caller=classifier failure=timeout",
+        "model_call_failed caller=orchestrator failure=http_401",
+    ]
+
+
+def test_a_call_that_works_logs_no_failure(chat, endpoint, caplog):
+    chat()
+    assert failure_lines(caplog) == []
+
+
 # ------------------------------------------------------------------------------ privacy
 
 
@@ -352,7 +412,7 @@ def database_dump(engine) -> str:
         )
 
 
-@pytest.mark.parametrize("failing", [None, "http 401", "http 500", "not json"])
+@pytest.mark.parametrize("failing", [None, *FAILURES])
 def test_the_key_and_the_message_reach_no_log_response_or_table(
     chat, endpoint, db, caplog, capfd, failing
 ):
@@ -362,6 +422,7 @@ def test_the_key_and_the_message_reach_no_log_response_or_table(
     response = chat(signed_in=True)
     assert response.status_code == 200
     assert endpoint.requests
+    assert bool(failure_lines(caplog)) == bool(failing)
     printed = "".join(capfd.readouterr())
     logs = caplog.text + "".join(str(r.__dict__) for r in caplog.records) + printed
     stored = database_dump(db)

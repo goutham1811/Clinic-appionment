@@ -6,7 +6,7 @@ it adds is what a server needs and a one-at-a-time measuring run does not: patie
 at the same time, nobody waits through long retries, and every failure is a ``ModelCallFailed``,
 which the callers already handle. The turn endpoint answers with the clinic phone, except that a
 specialist's timeout becomes an error result, which can lead to a retry offer or a staff handoff.
-A classifier failure shows the emergency guidance.
+A classifier failure shows the emergency guidance. Each failed call logs one warning that says why.
 
 Patient text must not go to this endpoint until NVIDIA's terms are approved (plan D55, D56), so
 Settings refuses this mode outside ENVIRONMENT=local. Lifting that needs the owner's approval.
@@ -14,20 +14,46 @@ Settings refuses this mode outside ENVIRONMENT=local. Lifting that needs the own
 
 import logging
 from collections.abc import Callable
+from time import perf_counter
 from typing import Any
 
 import openai
 from assistant import nvidia
 from assistant.groq import GroqModel
 from assistant.model import ModelCallFailed, ModelReply, ModelRequest
-from assistant.prescreen.classifier import ModelClassifier
+from assistant.prescreen.classifier import CLASSIFIER_ROLE, ModelClassifier
 from assistant.prescreen.screen import PrescreenConfig
 
 CHAT_TIMEOUT_S = 30.0  # one model call; what a timeout leads to is in the module docstring
 MAX_OUTPUT_TOKENS = 2048  # the model reasons before it answers, and reasoning counts
 
+log = logging.getLogger(__name__)
+
 # At debug level the SDK logs whole requests, and those hold the patient's message.
 logging.getLogger("openai").setLevel(logging.WARNING)
+
+
+def _failure_type(exc: Exception) -> str:
+    """Why a call failed, from the status number and the kind of error only. The error's text is
+    never used: it can hold the provider's words, part of the message or the key."""
+    if isinstance(exc, ModelCallFailed):
+        if exc.status:
+            return f"http_{exc.status}"
+        if exc.timed_out:
+            return "timeout"
+        if exc.retryable:  # no status and no timeout: the connection failed
+            return "connection_error"
+    return type(exc).__name__
+
+
+def _log_failure(request: ModelRequest, exc: Exception, started: float) -> None:
+    caller = "classifier" if request.role == CLASSIFIER_ROLE else request.role
+    log.warning(
+        "model_call_failed caller=%s failure=%s elapsed_s=%.1f",
+        caller,
+        _failure_type(exc),
+        perf_counter() - started,
+    )
 
 
 class NvidiaModel:
@@ -41,11 +67,14 @@ class NvidiaModel:
         self._new_adapter = new_adapter
 
     def create(self, request: ModelRequest) -> ModelReply:
+        started = perf_counter()
         try:
             return self._new_adapter().create(request)
-        except ModelCallFailed:
+        except ModelCallFailed as exc:
+            _log_failure(request, exc, started)
             raise
         except Exception as exc:  # noqa: BLE001  (such as a reply that is not JSON)
+            _log_failure(request, exc, started)
             # The type only: the text of an unexpected error could hold part of the message.
             raise ModelCallFailed(f"model call failed: {type(exc).__name__}") from None
 
