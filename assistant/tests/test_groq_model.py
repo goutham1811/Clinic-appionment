@@ -338,6 +338,26 @@ def test_a_server_error_is_retried_a_bounded_number_of_times_then_fails():
     assert clock.sleeps == [1.0, 2.0, 4.0, 8.0]
 
 
+@pytest.mark.parametrize("place", ["response", "choice"])
+@pytest.mark.parametrize(("code", "status"), [(502, 502), ("502", None), (True, None)])
+def test_an_error_beside_a_reply_fails_the_call_without_the_providers_text(place, code, status):
+    body = completion("partial", calls=[("c1", "find", {})])
+    target = body if place == "response" else body.choices[0]
+    target.error = {"code": code, "message": "provider words"}
+    model, client, _ = make([reply(body)])
+    with pytest.raises(ModelCallFailed) as info:
+        model.create(REQUEST)
+    assert len(client.calls) == 1 and info.value.status == status
+    assert "provider words" not in str(info.value)
+
+
+def test_a_null_error_field_is_not_an_error():
+    body = completion("ok")
+    body.error = body.choices[0].error = None
+    model, _, _ = make([reply(body)])
+    assert model.create(REQUEST).text == "ok"
+
+
 def test_a_bad_request_is_not_retried():
     model, client, _ = make([APIError(400, "unsupported field")])
     with pytest.raises(ModelCallFailed) as info:

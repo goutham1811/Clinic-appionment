@@ -233,12 +233,52 @@ def test_a_failed_call_logs_the_same_one_line(endpoint, caplog, monkeypatch, cal
     ]
 
 
-def error_in_a_200():
-    error = {"code": 429, "message": f"{KEY} {QUESTION}"}
-    return httpx.Response(200, json={"error": error})
+PARTIAL = "The clinic is open from"
 
 
-@pytest.mark.parametrize("failure", [*FAILURES.values(), error_in_a_200], ids=[*FAILURES, "200"])
+def error_in_a_200(code=429, *, top=False, **reply):
+    """OpenRouter's documented errors inside a 200: in place of a reply, or beside part of one."""
+    error = {"code": code, "message": f"{KEY} {QUESTION}"}
+    if top:
+        return httpx.Response(200, json={"error": error})
+    body = json.loads(completion(**reply).content)
+    body["choices"][0] |= {"finish_reason": "error"} | ({"error": error} if code else {})
+    return httpx.Response(200, json=body)
+
+
+VERDICT = ("report_urgency", {"urgent": False})
+ERRORS_IN_A_200 = {
+    "top level": (lambda: error_in_a_200(top=True), "http_429"),
+    "partial text": (lambda: error_in_a_200(502, content=PARTIAL), "http_502"),
+    "no text": (lambda: error_in_a_200(502, content=""), "http_502"),
+    "tool call": (lambda: error_in_a_200(502, tool=VERDICT), "http_502"),
+    "finish reason only": (lambda: error_in_a_200(None, tool=VERDICT), "ModelCallFailed"),
+    "code is text": (lambda: error_in_a_200(KEY, content=PARTIAL), "ModelCallFailed"),
+}
+
+
+@pytest.mark.parametrize("shape", ERRORS_IN_A_200)
+@pytest.mark.parametrize("caller", ["orchestrator", "classifier"])
+def test_an_error_inside_a_200_is_a_failed_call_and_logs_its_code(endpoint, caplog, caller, shape):
+    failure, logged_as = ERRORS_IN_A_200[shape]
+    endpoint.chat = endpoint.classify = failure
+    model, classifier = openrouter_assistant.build(KEY, DEFAULT_MODEL)
+    with pytest.raises(ModelCallFailed) as err:
+        if caller == "classifier":
+            classifier.is_urgent(QUESTION)
+        else:
+            model.create(request_for(QUESTION))
+    assert KEY not in str(err.value) and QUESTION not in str(err.value)
+    (line,) = failure_lines(caplog)
+    assert line.startswith(f"model_call_failed caller={caller} failure={logged_as} elapsed_s=")
+    assert len(endpoint.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [*FAILURES.values(), *(failure for failure, _ in ERRORS_IN_A_200.values())],
+    ids=[*FAILURES, *ERRORS_IN_A_200],
+)
 def test_a_failure_is_safe_and_leaks_neither_key_nor_message(
     ask, endpoint, db, caplog, capfd, failure
 ):
@@ -246,7 +286,7 @@ def test_a_failure_is_safe_and_leaks_neither_key_nor_message(
     endpoint.chat = endpoint.classify = failure
     response = ask()
     assert response.status_code == 200
-    assert UNAVAILABLE in said(response)
+    assert UNAVAILABLE in said(response) and PARTIAL not in said(response)
     assert any(e["type"] == "emergency" for e in events(response))
     assert len(failure_lines(caplog)) == 2  # the urgent check and the chat
     printed = "".join(capfd.readouterr())

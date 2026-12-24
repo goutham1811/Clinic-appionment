@@ -628,9 +628,10 @@ class GroqModel:
         timeouts: int,
         timeout_wait_s: float,
     ) -> ModelReply:
-        def failed(reason: str) -> ModelCallFailed:
+        def failed(reason: str, status: int | None = None) -> ModelCallFailed:
             return ModelCallFailed(
                 f"Groq call failed: {reason}",
+                status=status,
                 attempts=attempts,
                 backoff_s=backoff_s,
                 timeouts=timeouts,
@@ -638,6 +639,13 @@ class GroqModel:
             )
 
         choices = getattr(response, "choices", None) or []
+        for part in (response, *choices[:1]):
+            error = getattr(part, "error", None)
+            if error is not None or getattr(part, "finish_reason", None) == "error":
+                code = error.get("code") if isinstance(error, dict) else None
+                raise failed(
+                    "the reply carried an error", status=code if type(code) is int else None
+                )
         message = getattr(choices[0], "message", None) if choices else None
         if message is None:
             raise failed("the reply had no content")
