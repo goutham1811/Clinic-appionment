@@ -1,6 +1,7 @@
 """Settings come from environment variables (see ``.env.example``). No secrets in the repo."""
 
 import os
+import re
 from ipaddress import ip_network
 from typing import Literal
 
@@ -16,26 +17,25 @@ DEV_AUTH_SECRET = "dev-only-secret-not-for-hosted-use"
 DEV_MFA_ENCRYPTION_KEY = "dev-only-mfa-key-not-for-hosted-use"
 
 
-def nvidia_api_key() -> str:
-    """The model key, from the environment of the person who runs the server, only.
+def model_api_key(mode: str, name: str) -> str:
+    """A model key, from the environment of the person who runs the server, only.
 
     It is not a setting: a setting could also be read from ``.env`` and shown with the others.
     """
-    from assistant import nvidia
-    from assistant.groq import GroqKeyUnusable
+    from assistant.nvidia import MAX_KEY_LENGTH
 
-    name = nvidia.NVIDIA_KEY_ENV
-    value = os.environ.get(name, "").strip()
-    if not value:  # checked here, so the client's own key file is never looked at
+    key = os.environ.get(name, "").strip()
+    if not key:
         raise ValueError(
-            f"assistant_mode nvidia needs {name}: set it in the shell that starts the server "
+            f"assistant_mode {mode} needs {name}: set it in the shell that starts the server "
             "(not in .env), then start again"
         )
-    try:
-        key = nvidia.load_nvidia_key({name: value})
-    except GroqKeyUnusable:
-        key = ""
-    if not key.isascii() or not key.isprintable() or not key:
+    if (
+        len(key) > MAX_KEY_LENGTH
+        or any(ch.isspace() for ch in key)
+        or not key.isascii()
+        or not key.isprintable()
+    ):
         raise ValueError(f"{name} does not look like a single API key: set only the key itself")
     return key
 
@@ -57,7 +57,11 @@ class Settings(BaseSettings):
     # "nvidia": the real model (app/nvidia_assistant.py). Also local only, until NVIDIA's terms are
     # approved (plan D55, D56); lifting that needs the owner's approval. The server needs
     # NVIDIA_API_KEY in its shell (create_app checks it); the worker and the scripts do not.
-    assistant_mode: Literal["", "local-scripted", "nvidia"] = ""
+    # "openrouter": a free model for testing the chat (app/openrouter_assistant.py). Local only. The
+    # server needs OPENROUTER_API_KEY in its shell, in the same way.
+    assistant_mode: Literal["", "local-scripted", "nvidia", "openrouter"] = ""
+    # The model of the "openrouter" mode. Its page lists it as free, with tool calling (2026-12-24).
+    openrouter_model: str = "nvidia/nemotron-3.5-lightning:free"
     # MSG91 (sms_provider="msg91"). All three come from the environment, never the repo. The auth
     # key is a secret. Template ids are the DLT-approved ids, keyed by catalog key
     # (app/notifications/templates.py), e.g. MSG91_TEMPLATE_IDS='{"login_otp": "..."}'.
@@ -116,6 +120,18 @@ class Settings(BaseSettings):
     def assistant_modes_are_local_only(self) -> "Settings":
         if self.assistant_mode and self.environment != "local":
             raise ValueError(f"assistant_mode {self.assistant_mode} is for ENVIRONMENT=local only")
+        return self
+
+    @model_validator(mode="after")
+    def openrouter_uses_free_models_only(self) -> "Settings":
+        # One model id with one variant, ":free": "x:online:free" or a preset could add paid extras.
+        if self.assistant_mode == "openrouter" and not re.fullmatch(
+            r"[^\s:@,]+:free", self.openrouter_model
+        ):
+            raise ValueError(
+                "OPENROUTER_MODEL must be one model id that ends in ':free': "
+                "this mode uses free models only"
+            )
         return self
 
     @model_validator(mode="after")

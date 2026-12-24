@@ -79,9 +79,17 @@ class NvidiaModel:
             raise ModelCallFailed(f"model call failed: {type(exc).__name__}") from None
 
 
-def build(key: str) -> tuple[NvidiaModel, ModelClassifier]:
-    """The agents' model and the pre-screen's classifier. Nothing is sent here."""
-    client = openai.OpenAI(api_key=key, base_url=nvidia.NVIDIA_BASE_URL, max_retries=0)
+def build(
+    key: str,
+    *,
+    base_url: str = nvidia.NVIDIA_BASE_URL,
+    model_name: str = nvidia.DEFAULT_NVIDIA_MODEL,
+) -> tuple[NvidiaModel, ModelClassifier]:
+    """The agents' model and the pre-screen's classifier. Nothing is sent here.
+
+    ``app/openrouter_assistant.py`` passes its own address and model.
+    """
+    client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0)
 
     def model(timeout_s: float) -> NvidiaModel:
         settings: dict[str, Any] = {
@@ -93,7 +101,7 @@ def build(key: str) -> tuple[NvidiaModel, ModelClassifier]:
             "timeout_s": timeout_s,
             "secrets": [key],
         }
-        return NvidiaModel(lambda: GroqModel(client, nvidia.DEFAULT_NVIDIA_MODEL, **settings))
+        return NvidiaModel(lambda: GroqModel(client, model_name, **settings))
 
     # The pre-screen gives up on the classifier after this long (D50), so its request does too.
     return model(CHAT_TIMEOUT_S), ModelClassifier(model(PrescreenConfig().classifier_timeout_s))
