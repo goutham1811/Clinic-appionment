@@ -222,8 +222,9 @@ test.describe("offering a service, slowly", () => {
   const service = (page) => offerForm(page).getByLabel(D.fieldService, { exact: true });
   const price = (page) => offerForm(page).getByLabel(D.fieldNewPrice, { exact: true });
   const added = fill(D.serviceAdded, { doctor: IYER, service: GENERAL });
-  const start = async (page, submit = () => button(offerForm(page), D.addButton).click()) => {
+  const start = async (page, submit = () => button(offerForm(page), D.addButton).click(), offered = []) => {
     const api = await stubAdmin(page);
+    api.links[2] = offered;
     await signIn(page, "doctors");
     await openDetails(page, IYER); // Dr. Rao already offers every service on sale
     await service(page).selectOption({ label: GENERAL });
@@ -309,6 +310,41 @@ test.describe("offering a service, slowly", () => {
     await expect(status(page)).toHaveText(added);
     await expect(price(page)).toHaveValue("275.00");
     await expect(price(page)).toBeFocused();
+  });
+
+  // The last service the doctor did not have: the form goes away with the answer.
+  const startLast = (page) => start(page, undefined, [{ service_id: 2, price_override: null }]);
+  const nowhere = (page) => page.evaluate(() => document.activeElement.blur());
+  for (const [where, move] of [
+    ["the price", (page) => price(page).fill("275.00")],
+    ["the service", (page) => service(page).focus()],
+    ["nothing", nowhere],
+    [
+      "the form shown again",
+      async (page) => {
+        await button(page, fill(D.hideDetails, { name: IYER })).click();
+        await openDetails(page, IYER);
+        await price(page).fill("275.00");
+      },
+    ],
+  ])
+    test(`the last one: moves focus to the new row from ${where}`, async ({ page }) => {
+      const { held } = await startLast(page);
+      await move(page);
+      held.release();
+      await expect(status(page)).toHaveText(added);
+      await expect(offerForm(page)).toHaveCount(0);
+      await expect(heading(page, GENERAL, 4)).toBeFocused();
+    });
+
+  test("the last one: leaves focus on a control outside the form", async ({ page }) => {
+    const { held } = await startLast(page);
+    const outside = button(page, fill(D.setPrice, { name: FOLLOW_UP }));
+    await outside.focus();
+    held.release();
+    await expect(status(page)).toHaveText(added);
+    await expect(offerForm(page)).toHaveCount(0);
+    await expect(outside).toBeFocused();
   });
 });
 

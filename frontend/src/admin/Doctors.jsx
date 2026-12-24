@@ -163,13 +163,15 @@ function PriceForm({ link, onSave, onCancel }) {
 
 // Offering another service. This form stays open, so the answer can come after the admin has gone on:
 // only the service and price it is about are emptied, not another choice made meanwhile, and focus moves
-// only if it is still where the offer was sent from, with nothing typed there since, or nowhere.
-function OfferService({ doctor, choices, onOffer }) {
+// only if it is still where the offer was sent from, with nothing typed there since, or nowhere. With the
+// last service left the form goes away: `formRef` lets the page move focus from anywhere in it.
+function OfferService({ doctor, choices, onOffer, formRef }) {
   const [offer, setOffer] = useState({ serviceId: "", price: "" });
   const { pending } = useAdmin();
   if (choices.length === 0) return <p>{text.doctors.noMoreServices}</p>;
   return (
     <form
+      ref={formRef}
       aria-label={text.doctors.addTitle}
       onSubmit={async (event) => {
         event.preventDefault();
@@ -483,7 +485,7 @@ function DoctorDetails({ doctor, details, shifts, specialties, services, focus, 
           ))}
         </ul>
       )}
-      <OfferService doctor={doctor} choices={choices} onOffer={actions.offer} />
+      <OfferService doctor={doctor} choices={choices} onOffer={actions.offer} formRef={choices.length === 1 ? focus.register(key("last", choices[0].id)) : null} />
     </div>
   );
 }
@@ -784,7 +786,7 @@ export default function Doctors() {
         try {
           const saved = await call(`/admin/doctors/${doctor.id}/services/${service.id}`, { method: "PUT", body: { price_override: price === "" ? null : price } });
           const link = { service_id: service.id, name: service.name, price: service.price, price_override: saved.price_override };
-          if (hasFocus()) focus.focusAfterRender(`row:${doctor.id}:${service.id}`);
+          if (hasFocus() || focus.holds(`last:${doctor.id}:${service.id}`)) focus.focusAfterRender(`row:${doctor.id}:${service.id}`);
           setLinks(doctor.id, (links) => [...links.filter((l) => l.service_id !== service.id), link].sort(byName));
           notify("saved", fill(text.doctors.serviceAdded, { doctor: doctor.display_name, service: service.name }));
           return true;
