@@ -35,6 +35,7 @@ from app.bookings import (
     _load,
     _load_locked,
     _lock_account,
+    _still_offers,
 )
 from app.catalog import policy_value
 from app.slot_tokens import verify_slot_token
@@ -238,7 +239,8 @@ def confirm_change(
     """The Confirm button for a staged reschedule or cancel (host-only, in no agent's tool list).
 
     Pressing it twice gives the same answer. A request that lapsed, or whose appointment has
-    started or whose new time was taken, changes nothing. Raises ``PendingActionNotFound``.
+    started or whose new time is no longer available, changes nothing. Raises
+    ``PendingActionNotFound``.
     """
     with engine.begin() as conn:
         _lock_account(conn, account_id)
@@ -350,8 +352,11 @@ def _apply_cancel(
 def _apply_reschedule(
     conn: Connection, pending: Any, appointment: Any, account_id: int, now: datetime
 ) -> bool:
-    """Move the appointment to the staged time. False, with nothing changed, if the database
-    refuses the new time; the savepoint then leaves the original appointment as it was."""
+    """Move the appointment to the staged time. False, with nothing changed, if the new doctor no
+    longer offers the service or the database refuses the new time; the savepoint then leaves the
+    original appointment as it was."""
+    if not _still_offers(conn, pending.doctor_id, appointment.service_id):
+        return False
     try:
         with conn.begin_nested():
             conn.execute(

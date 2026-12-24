@@ -528,7 +528,8 @@ def confirm_booking(
                     pending,
                     appointment_id=appointment_id,
                 )
-            # Someone else's booking got in first: the hold is void.
+            # Someone else's booking got in first, or the doctor stopped offering the service:
+            # the hold is void.
 
         conn.execute(
             text(
@@ -556,8 +557,29 @@ def confirm_booking(
         return Confirmation(kind, _message(kind, pending), pending)
 
 
+def _still_offers(conn: Connection, doctor_id: int, service_id: int) -> bool:
+    """Whether the doctor is active and still offers the service.
+
+    The caller holds the doctor lock, which every admin change to the doctor also takes, so the
+    answer stays true until the caller commits.
+    """
+    return (
+        conn.execute(
+            text(
+                "SELECT 1 FROM doctors d JOIN doctor_services ds ON ds.doctor_id = d.id "
+                "WHERE d.id = :d AND d.active AND ds.service_id = :s"
+            ),
+            {"d": doctor_id, "s": service_id},
+        ).one_or_none()
+        is not None
+    )
+
+
 def _book(conn: Connection, hold: Any, account_id: int, now: datetime) -> int | None:
-    """Turn a live hold into a confirmed appointment. None if the database refuses the time."""
+    """Turn a live hold into a confirmed appointment. None if the doctor no longer offers the
+    service or the database refuses the time."""
+    if not _still_offers(conn, hold.doctor_id, hold.service_id):
+        return None
     try:
         with conn.begin_nested():
             appointment_id = conn.execute(
