@@ -31,7 +31,7 @@ from app.auth.otp import OtpService
 from app.auth.staff import StaffAuthService
 from app.cache import make_redis
 from app.clock import Clock, SystemClock
-from app.config import Settings
+from app.config import Settings, nvidia_api_key
 from app.db import make_engine
 from app.dev_routes import dev_routes_enabled, register_dev_routes
 from app.metrics import Metrics
@@ -94,6 +94,12 @@ def create_app(
 
         assistant_model = LocalScriptedModel(app.state.engine, clock)
         assistant_classifier = assistant_classifier or LocalKeywordClassifier()
+    elif settings.assistant_mode == "nvidia" and assistant_model is None:
+        # Local only too, until NVIDIA's terms are approved. It refuses to start without a key.
+        from app import nvidia_assistant
+
+        assistant_model, classifier = nvidia_assistant.build(nvidia_api_key())
+        assistant_classifier = assistant_classifier or classifier
     app.state.assistant_model = assistant_model
     app.state.assistant_classifier = assistant_classifier
     # The pre-screen's breaker, full-card list and outage record, shared by every worker (#118).

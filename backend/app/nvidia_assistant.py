@@ -1,0 +1,70 @@
+"""The real model for a local backend: ``ASSISTANT_MODE=nvidia`` (issue #211, plan D56).
+
+It joins the assistant package's NVIDIA settings and its OpenAI-compatible adapter to the two
+places the backend needs a model: the agents, and the classifier of the urgent pre-screen. What
+it adds is what a server needs and a one-at-a-time measuring run does not: patients are answered
+at the same time, nobody waits through long retries, and every failure is a ``ModelCallFailed``,
+which the callers already handle. The turn endpoint answers with the clinic phone, except that a
+specialist's timeout becomes an error result, which can lead to a retry offer or a staff handoff.
+A classifier failure shows the emergency guidance.
+
+Patient text must not go to this endpoint until NVIDIA's terms are approved (plan D55, D56), so
+Settings refuses this mode outside ENVIRONMENT=local. Lifting that needs the owner's approval.
+"""
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+import openai
+from assistant import nvidia
+from assistant.groq import GroqModel
+from assistant.model import ModelCallFailed, ModelReply, ModelRequest
+from assistant.prescreen.classifier import ModelClassifier
+from assistant.prescreen.screen import PrescreenConfig
+
+CHAT_TIMEOUT_S = 30.0  # one model call; what a timeout leads to is in the module docstring
+MAX_OUTPUT_TOKENS = 2048  # the model reasons before it answers, and reasoning counts
+
+# At debug level the SDK logs whole requests, and those hold the patient's message.
+logging.getLogger("openai").setLevel(logging.WARNING)
+
+
+class NvidiaModel:
+    """The ``Model`` seam for concurrent turns: one attempt per call, and it never waits.
+
+    ``GroqModel`` takes one request at a time, so each call gets its own; they share the client's
+    connections.
+    """
+
+    def __init__(self, new_adapter: Callable[[], GroqModel]):
+        self._new_adapter = new_adapter
+
+    def create(self, request: ModelRequest) -> ModelReply:
+        try:
+            return self._new_adapter().create(request)
+        except ModelCallFailed:
+            raise
+        except Exception as exc:  # noqa: BLE001  (such as a reply that is not JSON)
+            # The type only: the text of an unexpected error could hold part of the message.
+            raise ModelCallFailed(f"model call failed: {type(exc).__name__}") from None
+
+
+def build(key: str) -> tuple[NvidiaModel, ModelClassifier]:
+    """The agents' model and the pre-screen's classifier. Nothing is sent here."""
+    client = openai.OpenAI(api_key=key, base_url=nvidia.NVIDIA_BASE_URL, max_retries=0)
+
+    def model(timeout_s: float) -> NvidiaModel:
+        settings: dict[str, Any] = {
+            "reasoning_effort": None,
+            "hide_reasoning": False,
+            "max_attempts": 1,
+            "max_request_tokens": nvidia.MAX_REQUEST_TOKENS,
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
+            "timeout_s": timeout_s,
+            "secrets": [key],
+        }
+        return NvidiaModel(lambda: GroqModel(client, nvidia.DEFAULT_NVIDIA_MODEL, **settings))
+
+    # The pre-screen gives up on the classifier after this long (D50), so its request does too.
+    return model(CHAT_TIMEOUT_S), ModelClassifier(model(PrescreenConfig().classifier_timeout_s))

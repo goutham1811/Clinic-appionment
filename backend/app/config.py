@@ -1,5 +1,6 @@
 """Settings come from environment variables (see ``.env.example``). No secrets in the repo."""
 
+import os
 from ipaddress import ip_network
 from typing import Literal
 
@@ -15,8 +16,34 @@ DEV_AUTH_SECRET = "dev-only-secret-not-for-hosted-use"
 DEV_MFA_ENCRYPTION_KEY = "dev-only-mfa-key-not-for-hosted-use"
 
 
+def nvidia_api_key() -> str:
+    """The model key, from the environment of the person who runs the server, only.
+
+    It is not a setting: a setting could also be read from ``.env`` and shown with the others.
+    """
+    from assistant import nvidia
+    from assistant.groq import GroqKeyUnusable
+
+    name = nvidia.NVIDIA_KEY_ENV
+    value = os.environ.get(name, "").strip()
+    if not value:  # checked here, so the client's own key file is never looked at
+        raise ValueError(
+            f"assistant_mode nvidia needs {name}: set it in the shell that starts the server "
+            "(not in .env), then start again"
+        )
+    try:
+        key = nvidia.load_nvidia_key({name: value})
+    except GroqKeyUnusable:
+        key = ""
+    if not key.isascii() or not key.isprintable() or not key:
+        raise ValueError(f"{name} does not look like a single API key: set only the key itself")
+    return key
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: a startup error names the setting and never prints the values, which
+    # could be a key or another secret from .env.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     environment: str = "local"  # local | test | staging | production
     database_url: str = "postgresql+psycopg://clinic:clinic@localhost:5432/clinic"
@@ -27,7 +54,10 @@ class Settings(BaseSettings):
     sms_provider: str = "fake"
     # "local-scripted": a fixed script stands in for the model so the chat answers without a key.
     # Local only: Settings refuses it anywhere else (app/local_assistant.py).
-    assistant_mode: Literal["", "local-scripted"] = ""
+    # "nvidia": the real model (app/nvidia_assistant.py). Also local only, until NVIDIA's terms are
+    # approved (plan D55, D56); lifting that needs the owner's approval. The server needs
+    # NVIDIA_API_KEY in its shell (create_app checks it); the worker and the scripts do not.
+    assistant_mode: Literal["", "local-scripted", "nvidia"] = ""
     # MSG91 (sms_provider="msg91"). All three come from the environment, never the repo. The auth
     # key is a secret. Template ids are the DLT-approved ids, keyed by catalog key
     # (app/notifications/templates.py), e.g. MSG91_TEMPLATE_IDS='{"login_otp": "..."}'.
@@ -83,12 +113,9 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def local_scripted_assistant_is_local_only(self) -> "Settings":
-        if self.assistant_mode == "local-scripted" and self.environment != "local":
-            raise ValueError(
-                "assistant_mode local-scripted is for ENVIRONMENT=local only "
-                f"(this is {self.environment})"
-            )
+    def assistant_modes_are_local_only(self) -> "Settings":
+        if self.assistant_mode and self.environment != "local":
+            raise ValueError(f"assistant_mode {self.assistant_mode} is for ENVIRONMENT=local only")
         return self
 
     @model_validator(mode="after")
