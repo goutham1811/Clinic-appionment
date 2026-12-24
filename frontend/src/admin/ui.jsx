@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAdmin } from "./context.js";
 import text from "./text.js";
 
@@ -59,6 +59,27 @@ export const holdsFocus = (el) => {
   return at === null || at === document.body || el?.contains(at) === true;
 };
 
+// What an inline form hands its page with a save, for an answer that comes late: whether this very form
+// is still open (not the same one opened again), and whether focus is still in it, or nowhere.
+export function useFormHandle() {
+  const ref = useRef(null);
+  return { ref, isOpen: () => ref.current !== null, hasFocus: () => holdsFocus(ref.current) };
+}
+
+// What the fields of an edit form hold; `row` is what the row holds now, by field. A field left as it
+// was follows the row when a late save changes it, so a form opened again never sends old values back.
+export function useRowValues(row) {
+  const [values, setValues] = useState(row);
+  const [was, setWas] = useState(row); // the row the fields were last in step with
+  const same = (a, b) => String(a) === String(b); // a list by its items
+  const moved = Object.keys(row).filter((name) => !same(row[name], was[name]));
+  if (moved.length > 0) {
+    setWas(row);
+    setValues((v) => ({ ...v, ...Object.fromEntries(moved.filter((name) => same(v[name], was[name])).map((name) => [name, row[name]])) }));
+  }
+  return [values, setValues];
+}
+
 // Registers the controls a page may need to focus, and moves focus to one after the render that
 // follows an action. A control that an action removes or replaces hands focus to a named neighbour
 // instead of dropping it on the page body. A target whose control is not there by the render after
@@ -75,16 +96,22 @@ export function useFocusTargets(initial = null) {
       el.focus();
     } else if ((waited.current += 1) > 1) wanted.current = null;
   });
+  const focusAfterRender = (key) => {
+    wanted.current = key;
+    waited.current = 0;
+  };
   return {
     register: (key) => (el) => {
       if (el) elements.current.set(key, el);
       else elements.current.delete(key);
     },
-    focusAfterRender: (key) => {
-      wanted.current = key;
-      waited.current = 0;
-    },
+    focusAfterRender,
     holds: (key) => holdsFocus(elements.current.get(key)),
+    // Ends a save: closes `form` (see useFormHandle) only if it is still open, and moves focus only from it.
+    closeTo: (form, key, close) => {
+      if (form.hasFocus()) focusAfterRender(key);
+      if (form.isOpen()) close();
+    },
   };
 }
 

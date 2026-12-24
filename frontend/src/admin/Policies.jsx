@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { explain } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Field, TextArea, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Field, TextArea, primary, secondary, useFocusTargets, useFormHandle, useRowValues } from "./ui.jsx";
 
 // A policy the backend reads a value from carries a number; any other policy is text only. Which
 // keys take a value, and their limits, are the backend's (POLICY_RULES): the page only shows them.
@@ -18,16 +18,18 @@ function typedValue(typed) {
 
 function PolicyForm({ policy, title, onSave, onCancel }) {
   const typed = isTyped(policy);
-  const [values, setValues] = useState({ title: policy.title, value: typed ? String(policy.value) : "", body: policy.body ?? "" });
+  const [values, setValues] = useRowValues({ title: policy.title, value: typed ? String(policy.value) : "", body: policy.body ?? "" });
   const { pending } = useAdmin();
   const own = useFocusTargets("title");
+  const form = useFormHandle();
   const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
   return (
     <form
+      ref={form.ref}
       aria-label={title}
       onSubmit={(event) => {
         event.preventDefault();
-        onSave(values);
+        onSave(values, form);
       }}
       className="space-y-3 rounded border border-slate-300 bg-white p-3"
     >
@@ -72,21 +74,20 @@ export default function Policies() {
       .catch(() => setLoadFailed(true));
   }, [call]);
 
-  const save = (policy, values) =>
+  const save = (policy, values, form) =>
     run(async () => {
       const body = changesFrom(policy, values);
+      const done = () => focus.closeTo(form, `h:${policy.key}`, () => setEditing(null));
       if (Object.keys(body).length === 0) {
-        setEditing(null);
-        focus.focusAfterRender(`h:${policy.key}`);
+        done();
         return notify("saved", text.common.nothingChanged);
       }
       try {
         const updated = await call(`/admin/policies/${policy.key}`, { method: "PUT", body });
         setPolicies((list) => list.map((p) => (p.key === policy.key ? updated : p)));
-        setEditing(null);
+        done();
         // The backend keeps each change as a new version; the page says which one this is.
         notify("saved", fill(text.policies.saved, { title: updated.title, version: updated.version }));
-        focus.focusAfterRender(`h:${policy.key}`);
       } catch (error) {
         notify("error", explain(error)); // the form stays open with what was typed
       }
@@ -116,7 +117,7 @@ export default function Policies() {
             {policy.body && <p className="whitespace-pre-line break-words">{policy.body}</p>}
             <p className="text-slate-700">{fill(text.policies.version, { version: policy.version })}</p>
             {editing === policy.key ? (
-              <PolicyForm policy={policy} title={fill(text.policies.editTitle, { name: policy.title })} onSave={(values) => save(policy, values)} onCancel={() => close(policy.key)} />
+              <PolicyForm policy={policy} title={fill(text.policies.editTitle, { name: policy.title })} onSave={(values, form) => save(policy, values, form)} onCancel={() => close(policy.key)} />
             ) : (
               <button ref={focus.register(`edit:${policy.key}`)} onClick={() => setEditing(policy.key)} className={secondary}>
                 {fill(text.policies.editButton, { name: policy.title })}

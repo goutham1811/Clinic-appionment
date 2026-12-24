@@ -3,7 +3,7 @@ import { ApiError } from "../api.js";
 import { useAdmin } from "./context.js";
 import { explain } from "./errors.js";
 import text, { fill } from "./text.js";
-import { Confirm, Field, TryAgain, holdsFocus, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, TryAgain, marks, primary, secondary, useFocusTargets, useFormHandle } from "./ui.jsx";
 
 const UNTIL_DELETED = "memory_fact"; // with no period: kept until the patient deletes it
 const NEVER_EDITED = ["kept_until_deleted", "retention_not_enforced"]; // refusals no other period can get past
@@ -33,11 +33,7 @@ function PeriodForm({ row, onSubmit, onSave, onCancel }) {
     if (days.trim() === "" ? was === null : Number(days) === was) setDays(inField(row.keep_days));
   }
   const own = useFocusTargets("keep_days");
-  const box = useRef(null);
-  const form = {
-    isOpen: () => box.current !== null,
-    hasFocus: () => holdsFocus(box.current),
-  };
+  const form = useFormHandle();
   const { name } = wordsOf(row.data_class);
   const title = fill(text.retention.editTitle, { name });
   const change = (value) => {
@@ -76,7 +72,7 @@ function PeriodForm({ row, onSubmit, onSave, onCancel }) {
     if (form.hasFocus()) own.focusAfterRender("keep_days");
   };
   return (
-    <div ref={box} className="space-y-3 rounded border border-slate-300 bg-slate-50 p-3 break-words">
+    <div ref={form.ref} className="space-y-3 rounded border border-slate-300 bg-slate-50 p-3 break-words">
       <form aria-label={title} onSubmit={submit} className="space-y-3">
         <p className="font-semibold">{title}</p>
         <Field label={text.retention.field} value={days} onChange={change} inputRef={own.register("keep_days")} inputMode="numeric" autoComplete="off" aria-disabled={pending} {...marks(invalid, "keep_days")} />

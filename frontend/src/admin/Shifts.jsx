@@ -2,19 +2,21 @@ import { useEffect, useState } from "react";
 import { explain } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Field, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Field, primary, secondary, useFocusTargets, useFormHandle, useRowValues } from "./ui.jsx";
 
 function ShiftForm({ shift, title, onSave, onCancel }) {
-  const [values, setValues] = useState({ name: shift?.name ?? "", start_time: shift?.start_time ?? "", end_time: shift?.end_time ?? "" });
+  const [values, setValues] = useRowValues({ name: shift?.name ?? "", start_time: shift?.start_time ?? "", end_time: shift?.end_time ?? "" });
   const { pending } = useAdmin();
   const own = useFocusTargets("name");
+  const form = useFormHandle();
   const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
   return (
     <form
+      ref={form.ref}
       aria-label={title}
       onSubmit={(event) => {
         event.preventDefault();
-        onSave(values);
+        onSave(values, form);
       }}
       className="space-y-3 rounded border border-slate-300 bg-white p-3"
     >
@@ -50,27 +52,25 @@ export default function Shifts() {
   const put = (shift) => setShifts((list) => [...list.filter((s) => s.id !== shift.id), shift].sort((a, b) => a.start_time.localeCompare(b.start_time) || a.id - b.id));
 
   // The API decides whether a shift is valid or in use; a refusal is shown and the form stays open.
-  const save = (existing, values) =>
+  const save = (existing, values, form) =>
     run(async () => {
+      const done = (id) => focus.closeTo(form, `h:${id}`, () => setMode(null));
       try {
         if (!existing) {
           const created = await call("/admin/shifts", { method: "POST", body: values });
           put(created);
-          setMode(null);
-          notify("saved", fill(text.shifts.created, { name: created.name }));
-          return focus.focusAfterRender(`h:${created.id}`);
+          done(created.id);
+          return notify("saved", fill(text.shifts.created, { name: created.name }));
         }
         const body = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== existing[key]));
         if (Object.keys(body).length === 0) {
-          setMode(null);
-          focus.focusAfterRender(`h:${existing.id}`);
+          done(existing.id);
           return notify("saved", text.common.nothingChanged);
         }
         const updated = await call(`/admin/shifts/${existing.id}`, { method: "PATCH", body });
         put(updated);
-        setMode(null);
+        done(existing.id);
         notify("saved", fill(text.shifts.updated, { name: updated.name }));
-        focus.focusAfterRender(`h:${existing.id}`);
       } catch (error) {
         notify("error", explain(error));
       }
@@ -88,7 +88,7 @@ export default function Shifts() {
       </h1>
       <p className="text-sm text-slate-700">{text.shifts.intro}</p>
       {mode?.type === "add" ? (
-        <ShiftForm title={text.shifts.addTitle} onSave={(values) => save(null, values)} onCancel={() => close("add")} />
+        <ShiftForm title={text.shifts.addTitle} onSave={(values, form) => save(null, values, form)} onCancel={() => close("add")} />
       ) : (
         <button ref={focus.register("add")} onClick={() => setMode({ type: "add" })} aria-disabled={pending} className={primary}>
           {text.shifts.add}
@@ -110,7 +110,7 @@ export default function Shifts() {
                 {shift.crosses_midnight ? ` ${text.shifts.overnight}` : ""}
               </p>
               {editing ? (
-                <ShiftForm shift={shift} title={fill(text.shifts.editTitle, { name: shift.name })} onSave={(values) => save(shift, values)} onCancel={() => close(`edit:${shift.id}`)} />
+                <ShiftForm shift={shift} title={fill(text.shifts.editTitle, { name: shift.name })} onSave={(values, form) => save(shift, values, form)} onCancel={() => close(`edit:${shift.id}`)} />
               ) : (
                 <button ref={focus.register(`edit:${shift.id}`)} onClick={() => setMode({ type: "edit", id: shift.id })} className={secondary}>
                   {fill(text.shifts.editButton, { name: shift.name })}
