@@ -101,7 +101,8 @@ class Confirmation:
 
     ``confirmed``    the appointment exists (``already_confirmed`` when it was pressed twice);
     ``hold_expired`` the hold lapsed but the same time is still open, so "Hold again" is offered;
-    ``slot_taken``   the time is gone; nothing was booked and no other time is offered;
+    ``slot_taken``   the time is gone, or the doctor or service is no longer on offer; nothing
+                     was booked and no other time is offered;
     ``discarded``    the patient had already discarded the hold.
 
     ``message`` is server-authored text; the model never paraphrases it (gate 7).
@@ -528,7 +529,8 @@ def confirm_booking(
                     pending,
                     appointment_id=appointment_id,
                 )
-            # Someone else's booking got in first: the hold is void.
+            # Someone else's booking got in first, or the service is no longer offered by the
+            # doctor: the hold is void.
 
         conn.execute(
             text(
@@ -556,8 +558,31 @@ def confirm_booking(
         return Confirmation(kind, _message(kind, pending), pending)
 
 
+def _still_offers(conn: Connection, doctor_id: int, service_id: int) -> bool:
+    """Whether the doctor and the service are active and the doctor still offers the service.
+
+    The caller holds the doctor lock, which every admin change to the doctor also takes, so that
+    part of the answer stays true until the caller commits. The lock does not cover a change to
+    the service row: a service retired at the same moment can still be booked.
+    """
+    return (
+        conn.execute(
+            text(
+                "SELECT 1 FROM doctors d JOIN doctor_services ds ON ds.doctor_id = d.id "
+                "JOIN services s ON s.id = ds.service_id "
+                "WHERE d.id = :d AND d.active AND s.id = :s AND s.active"
+            ),
+            {"d": doctor_id, "s": service_id},
+        ).one_or_none()
+        is not None
+    )
+
+
 def _book(conn: Connection, hold: Any, account_id: int, now: datetime) -> int | None:
-    """Turn a live hold into a confirmed appointment. None if the database refuses the time."""
+    """Turn a live hold into a confirmed appointment. None if the service is no longer offered by
+    the doctor or the database refuses the time."""
+    if not _still_offers(conn, hold.doctor_id, hold.service_id):
+        return None
     try:
         with conn.begin_nested():
             appointment_id = conn.execute(
