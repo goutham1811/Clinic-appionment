@@ -42,7 +42,8 @@ SMS_PROVIDER=fake
 ASSISTANT_MODE=local-scripted      # uncomment to chat without a model key (section 6)
 ```
 
-No key is needed for anything in this guide. Leave `ANTHROPIC_API_KEY` unset.
+No key is needed for anything in this guide except the optional
+[chat with the real model](#7-chat-with-the-real-model). Leave `ANTHROPIC_API_KEY` unset.
 
 ## 3. Schema, demo clinic and demo logins
 
@@ -141,10 +142,49 @@ The chat answers on a normal start only if a model is wired. For a local run wit
 every reply says "Local scripted mode", it books the first open time when a signed-in patient says
 "book an appointment", it answers everything else with a one-line hint, and the urgent
 pre-screen still runs on every message (with a keyword check instead of a model). The backend
-refuses to start with it outside `ENVIRONMENT=local`. Without it, `/assistant/turn` returns 503
+refuses to start with it outside `ENVIRONMENT=local`. With no mode set, `/assistant/turn` returns 503
 `assistant_unavailable`, as designed. The Confirm button still books, and typed words never do.
 
-## 7. Tests
+## 7. Chat with the real model
+
+Optional. This sends what you type in the chat to NVIDIA's hosted endpoint, using the model named in
+plan D56. **Use invented text only. Patient text must not be sent until the legal terms are
+approved** (plan D55, D56).
+
+1. Get your own key from build.nvidia.com.
+2. Set it in the shell that will run the backend. Typed this way it stays out of the shell history:
+
+   ```bash
+   read -rs NVIDIA_API_KEY && export NVIDIA_API_KEY      # paste the key, then press Enter
+   ```
+
+   Never put the key in `.env` or any other file in the repository. The backend does not read it
+   from there.
+3. In the same shell, choose the mode and restart the backend:
+
+   ```bash
+   export ASSISTANT_MODE=nvidia
+   uvicorn app.main:app_factory --factory --reload
+   ```
+
+Without a usable key the backend refuses to start and says that `NVIDIA_API_KEY` is needed. The key
+is never logged, stored or returned. To go back, run `unset ASSISTANT_MODE NVIDIA_API_KEY` and
+restart. Docker Compose does not pass these two variables on, so run the backend as shown here.
+
+What to expect from the free endpoint:
+
+- **It is slow.** A turn took about 26 seconds at the median and 64 seconds at the 95th percentile
+  when it was measured (see [Agents](agents.md)). One model call may take 30 seconds. After that, or
+  on any error, the chat says the assistant is not available and gives the clinic phone.
+- **The urgent check often runs out of time.** It has 2 seconds (plan D50), so expect emergency
+  guidance on ordinary messages. After three failures in a row it is not asked for 60 seconds. This
+  is the safe behaviour; urgent keywords are still caught without the model.
+- **It takes about 40 requests a minute.** The backend stops at 38, counting the urgent check, and a
+  chat message uses several. Over the limit, the chat gives the clinic phone; try again a minute
+  later. The count is per backend process.
+- **Free credits run out.** Then every answer is the clinic phone message.
+
+## 8. Tests
 
 ```bash
 # backend: real PostgreSQL and Redis (the suite recreates the test database schema)
@@ -169,5 +209,5 @@ The image check CI runs, locally: from the repository root,
   reminder) cannot be read with `/__dev/last-sms`, which reads the backend process only. Login
   codes are sent by the backend, so those work.
 - The fake SMS memory is cleared when the backend restarts (`--reload` restarts it on a code change).
-- Local scripted mode books only the first open time of the first doctor in the demo data. A real
-  model needs `ANTHROPIC_API_KEY`, which this guide deliberately does not use.
+- Local scripted mode books only the first open time of the first doctor in the demo data. For real
+  answers, see [Chat with the real model](#7-chat-with-the-real-model).
