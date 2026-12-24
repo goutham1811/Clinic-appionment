@@ -92,6 +92,43 @@ def test_the_list_holds_every_data_class_with_its_period_or_null(client, admin):
     assert periods(client, admin) == DEFAULTS
 
 
+def editable(client, admin) -> dict[str, bool]:
+    listed = client.get(PATH, headers=admin.headers).json()["retention"]
+    return {row["data_class"]: row["editable"] for row in listed}
+
+
+def test_the_list_says_which_classes_can_be_given_a_period(client, admin):
+    assert editable(client, admin) == {c: c != "memory_fact" for c in DEFAULTS}
+
+
+def test_a_class_the_job_has_no_purger_for_is_listed_as_not_editable(client, admin, monkeypatch):
+    monkeypatch.delitem(retention.PURGERS, "chat_transcript")
+    fixed = {"chat_transcript", "memory_fact"}
+    assert editable(client, admin) == {c: c not in fixed for c in DEFAULTS}
+
+
+def test_a_class_kept_until_deleted_is_not_editable_even_with_a_period_in_the_table(
+    client, db, admin
+):
+    set_keep_days(db, "memory_fact", 30)
+    assert editable(client, admin)["memory_fact"] is False
+
+
+def test_a_class_with_no_limit_yet_is_still_editable(client, db, admin):
+    set_keep_days(db, "operational_record", None)
+    assert editable(client, admin)["operational_record"] is True
+
+
+def test_the_flag_agrees_with_what_a_change_is_answered(client, admin, monkeypatch):
+    monkeypatch.delitem(retention.PURGERS, "audit_log")
+    current = {**DEFAULTS, "memory_fact": 30}  # the period it has: an accepted one changes nothing
+    accepted = {
+        c: put(client, admin, c, {"keep_days": days}).status_code == 200
+        for c, days in current.items()
+    }
+    assert accepted == editable(client, admin)
+
+
 def test_a_longer_period_is_saved_and_not_flagged_as_shortened(client, db, admin):
     changed = change(client, admin, "chat_transcript", 120)
     assert changed == {

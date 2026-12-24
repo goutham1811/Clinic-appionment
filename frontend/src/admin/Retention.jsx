@@ -5,7 +5,7 @@ import { explain } from "./errors.js";
 import text, { fill } from "./text.js";
 import { Confirm, Field, TryAgain, holdsFocus, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
 
-const UNTIL_DELETED = "memory_fact"; // kept until the patient deletes it: no period to change
+const UNTIL_DELETED = "memory_fact"; // with no period: kept until the patient deletes it
 const NEVER_EDITED = ["kept_until_deleted", "retention_not_enforced"]; // refusals no other period can get past
 const isKnown = (id) => id !== "other" && Object.hasOwn(text.retention.classes, id);
 const wordsOf = (id) => text.retention.classes[isKnown(id) ? id : "other"]; // never the raw name
@@ -112,7 +112,6 @@ export default function Retention() {
   const [rows, setRows] = useState(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [editing, setEditing] = useState(null); // the class whose form is open
-  const [fixed, setFixed] = useState([UNTIL_DELETED]); // with the classes the API said cannot be changed
   const gone = useRef(false);
   const lost = useRef(null); // the last save that got no answer, { id, form }, until the periods are read again
   const cards = useRef({});
@@ -172,6 +171,14 @@ export default function Retention() {
     setRows((list) => list.filter((r) => r.data_class !== id));
   };
 
+  // The class stopped being editable after the page was loaded.
+  const fixRow = (id, form, reason) => {
+    refusal(id, form, reason);
+    if (inCard(id, form)) focus.focusAfterRender(`h:${id}`);
+    close(id);
+    setRows((list) => list.map((r) => (r.data_class === id ? { ...r, editable: false } : r)));
+  };
+
   // After a save that got no answer, when its form closes or is closed already: says what the period is.
   const recheck = async ({ id, form }) => {
     const { name } = wordsOf(id);
@@ -184,6 +191,7 @@ export default function Retention() {
     }
     if (gone.current) return;
     if (!now) return dropRow(id, form);
+    if (!now.editable) return fixRow(id, form, text.errors.retention_not_enforced);
     closeTo(id, form, `edit:${id}`);
     notify("saved", fill(text.retention.checked, { name, period: period(now.keep_days) }));
   };
@@ -219,10 +227,7 @@ export default function Retention() {
         return "closed";
       }
       if (NEVER_EDITED.includes(code)) {
-        refusal(id, form, explain(error));
-        if (inCard(id, form)) focus.focusAfterRender(`h:${id}`);
-        close(id);
-        setFixed((list) => [...list, id]);
+        fixRow(id, form, explain(error));
         return "closed";
       }
       const handoff = id === "handoff_text" ? text.retention.textTooLong : text.retention.recordTooShort;
@@ -253,6 +258,10 @@ export default function Retention() {
         dropRow(id, form);
         return "closed";
       }
+      if (!now.editable) {
+        fixRow(id, form, text.errors.retention_not_enforced);
+        return "closed";
+      }
       if (now.keep_days === days) {
         closeTo(id, form, `edit:${id}`);
         notify("saved", fill(text.retention.alreadyKept, { name: wordsOf(id).name, period: period(days) }));
@@ -280,7 +289,7 @@ export default function Retention() {
             const id = row.data_class;
             const { name, about } = wordsOf(id);
             const untilDeleted = id === UNTIL_DELETED && row.keep_days === null;
-            const canEdit = isKnown(id) && !fixed.includes(id);
+            const canEdit = row.editable === true && isKnown(id);
             return (
               <li key={id} ref={(el) => (cards.current[id] = el)} className="space-y-2 rounded border border-slate-300 bg-white p-3 text-sm">
                 <h2 ref={focus.register(`h:${id}`)} tabIndex={-1} className="text-base font-semibold focus:outline-none">

@@ -36,9 +36,8 @@ plain words) and Shifts have screens, and so do:
   older records are deleted for good at the next retention run, and the saved notice says so again. When
   a save gets no answer or a 5xx, the page says that it may or may not be saved, and reads the periods
   again on the next Save, on Cancel, or when another form is opened. What the assistant remembers is
-  kept until the patient deletes it, so it is shown as fixed. `GET /admin/retention` does not say which
-  other classes cannot be changed: one is shown as fixed once the API has refused it
-  (`retention_not_enforced`), as is a class the wording file does not know.
+  kept until the patient deletes it, so it is shown as fixed. So is every other class the API lists with
+  `editable` `false`, and a class the wording file does not know: they have no button and no input.
 - Users: the accounts with role, branch, last sign-in, whether each is turned on and whether it is
   locked; add a staff or admin account; unlock a locked account (with a confirm step; the API
   refuses your own). The TOTP secret and setup link of a new account are hidden until asked for and
@@ -85,7 +84,7 @@ All the wording on the pages is in
 | Per-doctor price | `PUT /admin/doctors/{doctor_id}/services/{service_id}` | `{"price_override": "900.00"}` sets it, `null` clears it. Also offers the service from that doctor. |
 | Unassign a service | `DELETE /admin/doctors/{doctor_id}/services/{service_id}` | Stops offering it from that doctor and clears their override. `404` if they do not offer it; refused (`409`, a count only) while that doctor has confirmed appointments for the service that have not ended. Audited as `admin.doctor_service.unassign`. |
 | Policies | `GET /admin/policies`, `PUT /admin/policies/{key}` | Typed values for the keys the backend reads (`POLICY_RULES`), text for any other key. Gates read the table on every request, so a new value applies at once. Saving the current value changes nothing. |
-| Retention | `GET /admin/retention`, `PUT /admin/retention/{data_class}` | How many days each data class is kept (`keep_days`, `null` for never deleted by age). `{"keep_days": 60}` changes one. See below. |
+| Retention | `GET /admin/retention`, `PUT /admin/retention/{data_class}` | How many days each data class is kept (`keep_days`, `null` for never deleted by age) and whether that can be changed (`editable`). `{"keep_days": 60}` changes one. See below. |
 | Accounts | `GET/POST /admin/users` | Staff (one branch) or admin. The response carries the TOTP secret and `otpauth://` link once; nothing returns them again. A second branch means a second account. The list gives `active` for each account. |
 | Change an account | `PATCH /admin/users/{id}` | `role` (`staff` or `admin`), `active`, or both, for a staff or admin account. Any other account or an unknown id is `404`. The answer is the account's row as the list gives it. See below. |
 | Reports | `GET /admin/reports` | `start` and `end` (branch-local dates, end excluded, 366 days at most; `422` otherwise) and an optional `branch_id`. Counts and rates per branch and overall; `backend/app/reports.py` defines each figure. Read-only. |
@@ -98,13 +97,16 @@ author. The audit log records who changed what.
 
 ## Retention periods
 
-`GET /admin/retention` lists every row of the `retention` table. `PUT /admin/retention/{data_class}`
-takes `keep_days`, a whole number from 1 to 3650, and answers with the class, its period, `shortened`
-and a `message`. The change deletes nothing; the next retention run follows the new value (PRV-04).
-When the new period is shorter than the old one, or the class had none, `shortened` is `true` and the
-`message` says that the next run deletes what is past the new period; otherwise it is `null`. Saving
-the current value changes nothing. A change is audited as `admin.retention.update`, with `keep_days`
-before and after.
+`GET /admin/retention` lists every row of the `retention` table. `editable` is `true` only for a class
+the retention job deletes by age; it is `false` for a class the job does not delete and for one kept
+until the patient deletes it, and `PUT` refuses both (`409`, see below).
+
+`PUT /admin/retention/{data_class}` takes `keep_days`, a whole number from 1 to 3650, and answers with
+the class, its period, `shortened` and a `message`. The change deletes nothing; the next retention run
+follows the new value (PRV-04). When the new period is shorter than the old one, or the class had
+none, `shortened` is `true` and the `message` says that the next run deletes what is past the new
+period; otherwise it is `null`. Saving the current value changes nothing. A change is audited as
+`admin.retention.update`, with `keep_days` before and after.
 
 | Refusal | Status | When |
 |---|---|---|
