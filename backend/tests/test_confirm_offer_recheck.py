@@ -1,10 +1,11 @@
 # ruff: noqa: F811  (the imported fixtures are used by name as test arguments)
-"""Issue 190: Confirm re-checks that the doctor and service are active and still go together.
+"""Issues 190 and 208: Confirm re-checks that the doctor, their branch and the service are active
+and that the doctor still offers the service.
 
 A hold (or a staged reschedule) reserves a time, but the admin side counts only confirmed
 appointments, so an admin can unassign or retire the service, change the doctor's specialty or
-deactivate the doctor while a patient is about to press Confirm. Confirm then refuses with the
-usual "no longer available" answer and changes nothing.
+deactivate the doctor or the branch while a patient is about to press Confirm. Confirm then
+refuses with the usual "no longer available" answer and changes nothing.
 
 Same clinic and clock as ``test_bookings``. The admin changes go through the admin API.
 """
@@ -19,7 +20,7 @@ import pytest
 from sqlalchemy import text
 
 from app import admin_config
-from tests.factories import make_doctor, make_shift, make_specialty
+from tests.factories import make_branch, make_doctor, make_shift, make_specialty
 from tests.staff_helpers import bearer, login, make_staff
 from tests.test_admin_config import call, ok
 from tests.test_bookings import (  # noqa: F401  (fixtures)
@@ -58,6 +59,29 @@ def other_doctor(clinic):
             service_ids=[clinic.service],
             name="Dr. Other",
         )
+
+
+@pytest.fixture
+def other_branch(clinic):
+    """A second branch whose own doctor offers the same service, on the afternoon shift."""
+    with clinic.db.begin() as conn:
+        specialty = conn.execute(
+            text("SELECT specialty_id FROM doctors WHERE id = :d"), {"d": clinic.doctor}
+        ).scalar_one()
+        branch = make_branch(conn, "Other Branch")
+        doctor = make_doctor(
+            conn,
+            branch_id=branch,
+            specialty_id=specialty,
+            shift_id=make_shift(conn, "Afternoon", time(14, 0), time(22, 0)),
+            service_ids=[clinic.service],
+            name="Dr. Elsewhere",
+        )
+    return SimpleNamespace(db=clinic.db, branch=branch, service=clinic.service, doctor=doctor)
+
+
+def deactivate_branch(client, admin, branch_id: int) -> None:
+    ok(call(client, admin, "POST", f"/admin/branches/{branch_id}/deactivate"))
 
 
 def stop_offering(client, admin, clinic, doctor_id: int, change: str) -> None:
@@ -203,6 +227,101 @@ def test_a_confirm_that_meets_an_unfinished_unassign_waits_and_is_refused(
             while not rows(clinic.db, "SELECT 1 FROM pg_locks WHERE NOT granted"):
                 assert not pressed.done(), "Confirm did not wait for the admin's change"
                 assert real_time.monotonic() < deadline, "Confirm never reached the doctor lock"
+                real_time.sleep(0.01)
+        response = pressed.result(timeout=30)
+    assert (response.status_code, response.json()["detail"]["code"]) == (409, "slot_taken")
+    assert appointments(clinic.db) == []
+
+
+def test_a_hold_is_refused_once_the_branch_is_deactivated(
+    client, clinic, alice, admin, other_branch, sms
+):
+    hold = alice.hold_at(clinic, 10)
+    sent = len(sms.sent)
+    deactivate_branch(client, admin, clinic.branch)
+
+    for _ in range(2):  # pressing Confirm again gives the same answer
+        response = alice.confirm(hold["id"])
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert detail["code"] == "slot_taken"
+        assert detail["message"] == (
+            "Sorry, Tuesday 3 March 2026, 10:00 IST is no longer available and nothing has been "
+            "booked. Please choose another time."
+        )
+        assert detail["hold_again_available"] is False
+        assert appointments(clinic.db) == []
+
+    assert pending_status(clinic.db, hold["id"]) == "expired"
+    assert audits(clinic.db, "booking.confirmed") == []
+    assert rows(clinic.db, "SELECT * FROM notifications") == []
+    assert len(sms.sent) == sent
+
+    # The patient can still book at a branch that is open.
+    another = alice.hold_at(other_branch, 15)
+    assert alice.confirm(another["id"]).status_code == 200
+    assert [row.branch_id for row in appointments(clinic.db)] == [other_branch.branch]
+
+
+def test_a_hold_still_confirms_when_another_branch_is_deactivated(
+    client, clinic, alice, admin, other_branch
+):
+    hold = alice.hold_at(clinic, 10)
+    deactivate_branch(client, admin, other_branch.branch)
+    response = alice.confirm(hold["id"])
+    assert response.status_code == 200, response.text
+    assert [row.branch_id for row in appointments(clinic.db)] == [clinic.branch]
+
+
+def test_a_staged_reschedule_into_a_deactivated_branch_is_refused(
+    client, clinic, alice, admin, other_branch
+):
+    appointment_id = book(alice, clinic, 10)
+    before = appointment(clinic.db, appointment_id)
+    reminders = rows(clinic.db, "SELECT * FROM notifications ORDER BY id")
+    pending = stage_reschedule(alice, other_branch, appointment_id, 15)
+    assert pending["doctor_id"] == other_branch.doctor
+    deactivate_branch(client, admin, other_branch.branch)
+
+    response = confirm(alice, pending["id"])
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "request_slot_taken"
+    assert detail["message"] == (
+        "Sorry, Tuesday 3 March 2026, 15:00 IST is no longer available. Your appointment has not "
+        "been changed. Please choose another time."
+    )
+
+    assert appointment(clinic.db, appointment_id) == before
+    assert rows(clinic.db, "SELECT * FROM notifications ORDER BY id") == reminders
+    assert pending_status(clinic.db, pending["id"]) == "expired"
+    assert audits(clinic.db, "appointment.rescheduled") == []
+
+
+def test_a_staged_reschedule_into_an_active_branch_still_applies(
+    client, clinic, alice, other_branch
+):
+    appointment_id = book(alice, clinic, 10)
+    pending = stage_reschedule(alice, other_branch, appointment_id, 15)
+    response = confirm(alice, pending["id"])
+    assert response.status_code == 200, response.text
+    moved = appointment(clinic.db, appointment_id)
+    assert (moved.branch_id, moved.doctor_id) == (other_branch.branch, other_branch.doctor)
+
+
+def test_a_confirm_that_meets_an_unfinished_branch_deactivation_waits_and_is_refused(
+    client, clinic, alice, admin, clock
+):
+    """Both sides lock the branch, so Confirm sees the deactivation once it commits."""
+    hold = alice.hold_at(clinic, 10)
+    with ThreadPoolExecutor(1) as pool:
+        with clinic.db.begin() as conn:
+            admin_config.deactivate_branch(conn, admin.user.id, clock.now(), clinic.branch)
+            pressed = pool.submit(alice.confirm, hold["id"])
+            deadline = real_time.monotonic() + 10
+            while not rows(clinic.db, "SELECT 1 FROM pg_locks WHERE NOT granted"):
+                assert not pressed.done(), "Confirm did not wait for the deactivation"
+                assert real_time.monotonic() < deadline, "Confirm never reached the branch lock"
                 real_time.sleep(0.01)
         response = pressed.result(timeout=30)
     assert (response.status_code, response.json()["detail"]["code"]) == (409, "slot_taken")

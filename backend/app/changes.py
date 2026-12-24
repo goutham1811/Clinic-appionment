@@ -353,8 +353,8 @@ def _apply_reschedule(
     conn: Connection, pending: Any, appointment: Any, account_id: int, now: datetime
 ) -> bool:
     """Move the appointment to the staged time. False, with nothing changed, if the new doctor no
-    longer offers the service or the database refuses the new time; the savepoint then leaves the
-    original appointment as it was."""
+    longer offers the service, their branch is no longer active or the database refuses the new
+    time; the savepoint then leaves the original appointment as it was."""
     if not _still_offers(conn, pending.doctor_id, appointment.service_id):
         return False
     try:
