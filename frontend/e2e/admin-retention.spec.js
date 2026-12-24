@@ -357,7 +357,7 @@ test.describe("another admin changed it meanwhile", () => {
       await edit(page, id).click();
       await expect(field(page, id)).toHaveValue(String(before));
       elsewhere(api, id, now);
-      await field(page, id).press("Enter");
+      await save(page, id).click(); // focus is on Save, so the page has to bring it back to the field
       await expect(alert(page)).toHaveText(fill(R.moved, { name: nameOf(id), period: period(now) }));
       await expect(field(page, id)).toHaveValue(String(now));
       await expect(field(page, id)).toBeFocused();
@@ -369,6 +369,21 @@ test.describe("another admin changed it meanwhile", () => {
       await expect(status(page)).toHaveText(saved(id, 210));
       expect(calls(api, put(id))).toBe(1);
     });
+
+  test("an untouched form overtaken by another admin's change leaves focus where the admin went meanwhile", async ({ page }) => {
+    const api = await start(page);
+    await edit(page, "chat_transcript").click();
+    elsewhere(api, "chat_transcript", 30);
+    const held = holdNext(api, GET);
+    await save(page, "chat_transcript").click();
+    await held.arrived();
+    const policies = page.getByRole("link", { name: T.nav.policies, exact: true });
+    await policies.focus();
+    held.release();
+    await expect(alert(page)).toHaveText(fill(R.moved, { name: nameOf("chat_transcript"), period: period(30) }));
+    await expect(field(page, "chat_transcript")).toHaveValue("30");
+    await expect(policies).toBeFocused();
+  });
 
   test("a double click on Save of an untouched form does not put the old period back either", async ({ page }) => {
     const api = await start(page);

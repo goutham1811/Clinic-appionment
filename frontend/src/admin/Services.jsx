@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import { explain, explainCreate } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Confirm, Field, Select, TextArea, danger, holdsFocus, marks, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, Select, TextArea, danger, holdsFocus, marks, primary, secondary, useFocusTargets, useFormHandle, useRowValues } from "./ui.jsx";
 
 // Minutes typed as digits are sent as a number; anything else is sent as typed, so the API refuses it
 // with its own validation and the page explains that.
 const minutes = (typed) => (/^\d+$/.test(typed.trim()) ? Number(typed.trim()) : typed);
 
 function ServiceForm({ service, title, onSave, onCancel }) {
-  const [values, setValues] = useState({
+  const [values, setValues] = useRowValues({
     name: service.name,
     appointment_type: service.appointment_type,
     duration_min: String(service.duration_min),
@@ -19,13 +19,15 @@ function ServiceForm({ service, title, onSave, onCancel }) {
   });
   const { pending } = useAdmin();
   const own = useFocusTargets("name");
+  const form = useFormHandle();
   const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
   return (
     <form
+      ref={form.ref}
       aria-label={title}
       onSubmit={(event) => {
         event.preventDefault();
-        onSave(values);
+        onSave(values, form);
       }}
       className="space-y-3 rounded border border-slate-300 bg-white p-3"
     >
@@ -166,21 +168,20 @@ export default function Services() {
 
   const put = (service) => setServices((list) => list.map((s) => (s.id === service.id ? service : s)));
 
-  const save = (service, values) =>
+  const save = (service, values, form) =>
     run(async () => {
       const body = changesFrom(service, values);
+      const done = () => focus.closeTo(form, `h:${service.id}`, () => setEditing(null));
       if (Object.keys(body).length === 0) {
-        setEditing(null);
-        focus.focusAfterRender(`h:${service.id}`);
+        done();
         return notify("saved", text.common.nothingChanged);
       }
       try {
         const updated = await call(`/admin/services/${service.id}`, { method: "PATCH", body });
         put(updated);
-        setEditing(null);
+        done();
         // The price as the API saved and formatted it, not as it was typed (STF-18).
         notify("saved", fill(text.services.updated, { name: updated.name, price: updated.price }));
-        focus.focusAfterRender(`h:${service.id}`);
       } catch (error) {
         notify("error", explain(error)); // the form stays open with what was typed
       }
@@ -251,7 +252,7 @@ export default function Services() {
             <p>{fill(text.services.length, { duration: service.duration_min, buffer: service.buffer_min })}</p>
             {service.prep_instructions && <p className="break-words">{fill(text.services.prep, { text: service.prep_instructions })}</p>}
             {editing === service.id ? (
-              <ServiceForm service={service} title={fill(text.services.editTitle, { name: service.name })} onSave={(values) => save(service, values)} onCancel={() => close(`edit:${service.id}`)} />
+              <ServiceForm service={service} title={fill(text.services.editTitle, { name: service.name })} onSave={(values, form) => save(service, values, form)} onCancel={() => close(`edit:${service.id}`)} />
             ) : (
               <div className="flex flex-wrap gap-2">
                 <button ref={focus.register(`edit:${service.id}`)} onClick={() => open(service.id)} className={secondary}>

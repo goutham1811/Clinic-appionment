@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { explain } from "./errors.js";
 import { useAdmin } from "./context.js";
 import text, { fill } from "./text.js";
-import { Confirm, Field, danger, holdsFocus, primary, secondary, useFocusTargets } from "./ui.jsx";
+import { Confirm, Field, danger, holdsFocus, primary, secondary, useFocusTargets, useFormHandle, useRowValues } from "./ui.jsx";
 
 const DAYS = Object.keys(text.weekdays); // mon to sun, the backend's order
 
@@ -28,7 +28,7 @@ function storedHours(days, from, to) {
 
 function BranchForm({ branch, title, onSave, onCancel }) {
   const existing = branch ? hoursOf(branch) : {};
-  const [values, setValues] = useState({
+  const [values, setValues] = useRowValues({
     name: branch?.name ?? "",
     address: branch?.address ?? "",
     phone: branch?.phone ?? "",
@@ -36,19 +36,20 @@ function BranchForm({ branch, title, onSave, onCancel }) {
     timezone: branch?.timezone ?? "Asia/Kolkata",
     from: existing.from ?? "",
     to: existing.to ?? "",
+    days: existing.days === undefined || existing.days === "daily" ? DAYS : existing.days,
   });
-  const [days, setDays] = useState(existing.days === undefined || existing.days === "daily" ? DAYS : existing.days);
   const { pending } = useAdmin();
   const first = useFocusTargets("name");
+  const form = useFormHandle();
   const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
 
-  const toggle = (day) => setDays((current) => (current.includes(day) ? current.filter((d) => d !== day) : [...current, day]));
+  const toggle = (day) => setValues((v) => ({ ...v, days: v.days.includes(day) ? v.days.filter((d) => d !== day) : [...v.days, day] }));
   const submit = (event) => {
     event.preventDefault();
-    onSave({ ...values, days });
+    onSave(values, form);
   };
   return (
-    <form aria-label={title} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3">
+    <form ref={form.ref} aria-label={title} onSubmit={submit} className="space-y-3 rounded border border-slate-300 bg-white p-3">
       <h2 className="font-semibold">{title}</h2>
       <Field label={text.branches.fieldName} value={values.name} onChange={set("name")} inputRef={first.register("name")} required />
       <Field label={text.branches.fieldAddress} value={values.address} onChange={set("address")} required />
@@ -61,7 +62,7 @@ function BranchForm({ branch, title, onSave, onCancel }) {
         <div role="group" aria-label={text.branches.hoursDays} className="flex flex-wrap gap-2">
           {DAYS.map((day) => (
             <label key={day} className="inline-flex min-h-11 items-center gap-1 text-sm">
-              <input type="checkbox" className="h-5 w-5" checked={days.includes(day)} onChange={() => toggle(day)} />
+              <input type="checkbox" className="h-5 w-5" checked={values.days.includes(day)} onChange={() => toggle(day)} />
               {text.weekdays[day]}
             </label>
           ))}
@@ -102,8 +103,9 @@ export default function Branches() {
     if (focusKey) focus.focusAfterRender(focusKey);
   };
 
-  const save = (existing, values) =>
+  const save = (existing, values, form) =>
     run(async () => {
+      const done = (id) => focus.closeTo(form, `h:${id}`, () => setMode(null));
       const hoursGiven = values.from.trim() !== "" || values.to.trim() !== "";
       if (hoursGiven && (values.from.trim() === "" || values.to.trim() === "")) return notify("error", text.branches.hoursBoth);
       if (hoursGiven && values.days.length === 0) return notify("error", text.branches.hoursNoDays);
@@ -113,22 +115,19 @@ export default function Branches() {
         if (!existing) {
           const created = await call("/admin/branches", { method: "POST", body: { ...fields, ...(hours ? { staffed_hours: hours } : {}) } });
           put(created);
-          setMode(null);
-          notify("saved", fill(text.branches.created, { name: created.name }));
-          return focus.focusAfterRender(`h:${created.id}`);
+          done(created.id);
+          return notify("saved", fill(text.branches.created, { name: created.name }));
         }
         const body = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== existing[key]));
         if (hours && !sameHours(hours, hoursOf(existing))) body.staffed_hours = hours;
         if (Object.keys(body).length === 0) {
-          setMode(null);
-          focus.focusAfterRender(`h:${existing.id}`);
+          done(existing.id);
           return notify("saved", text.common.nothingChanged);
         }
         const updated = await call(`/admin/branches/${existing.id}`, { method: "PATCH", body });
         put(updated);
-        setMode(null);
+        done(existing.id);
         notify("saved", fill(text.branches.updated, { name: updated.name }));
-        focus.focusAfterRender(`h:${existing.id}`);
       } catch (error) {
         fail(error); // the form stays open with what was typed; focus stays on Save
       }
@@ -182,7 +181,7 @@ export default function Branches() {
       </h1>
       <p className="text-sm text-slate-700">{text.branches.intro}</p>
       {mode?.type === "add" ? (
-        <BranchForm title={text.branches.addTitle} onSave={(values) => save(null, values)} onCancel={() => closeForm("add")} />
+        <BranchForm title={text.branches.addTitle} onSave={(values, form) => save(null, values, form)} onCancel={() => closeForm("add")} />
       ) : (
         <button ref={focus.register("add")} onClick={() => setMode({ type: "add" })} aria-disabled={pending} className={primary}>
           {text.branches.add}
@@ -206,7 +205,7 @@ export default function Branches() {
               <p>{text.branches.timezone} {branch.timezone}</p>
               <p>{text.branches.hours} {describeHours(branch)}</p>
               {editing ? (
-                <BranchForm branch={branch} title={fill(text.branches.editTitle, { name: branch.name })} onSave={(values) => save(branch, values)} onCancel={() => closeForm(`edit:${branch.id}`)} />
+                <BranchForm branch={branch} title={fill(text.branches.editTitle, { name: branch.name })} onSave={(values, form) => save(branch, values, form)} onCancel={() => closeForm(`edit:${branch.id}`)} />
               ) : (
                 <div className="flex flex-wrap gap-2">
                   <button ref={focus.register(`edit:${branch.id}`)} onClick={() => { setConfirming(null); setMode({ type: "edit", id: branch.id }); }} className={secondary}>

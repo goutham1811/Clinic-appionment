@@ -500,6 +500,35 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
     });
 
+    test(`admin: untouched price, shift, specialty and retention forms that another admin's change overtook${where}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      const [D, R] = [T.doctors, T.retention];
+      const [doctor, service] = ["Dr. Test Rao", "Follow-up visit"];
+      const { name } = R.classes.chat_transcript;
+      const api = await stubAdmin(page);
+      await signInAdmin(page, "doctors");
+      const press = (label) => page.getByRole("button", { name: label, exact: true }).click();
+      // Saves the open form as it is after the change, and scans what the page then says.
+      const overtake = async (title, change, message) => {
+        change();
+        const form = page.getByRole("form", { name: title, exact: true });
+        await form.getByRole("button", { name: T.common.save, exact: true }).click();
+        await expect(page.getByRole("alert")).toHaveText(message);
+        await expect(form).toBeVisible();
+        await scan(page);
+      };
+      await press(fill(D.showDetails, { name: doctor }));
+      await press(fill(D.setPrice, { name: service }));
+      await overtake(fill(D.priceTitle, { name: service }), () => (api.links[1].find((l) => l.service_id === 2).price_override = "600.00"), fill(D.priceMoved, { doctor, service, price: "600.00" }));
+      await press(fill(D.changeShift, { name: doctor }));
+      await overtake(fill(D.shiftTitle, { name: doctor }), () => (api.doctors[0].shift_id = 2), fill(D.shiftMoved, { doctor, shift: "Overnight" }));
+      await press(fill(D.changeSpecialty, { name: doctor }));
+      await overtake(fill(D.specialtyTitle, { name: doctor }), () => (api.doctors[0].specialty_id = 3), fill(D.specialtyMoved, { doctor, specialty: "Paediatrics" }));
+      await page.getByRole("link", { name: T.nav.retention, exact: true }).click();
+      await press(fill(R.editButton, { name }));
+      await overtake(fill(R.editTitle, { name }), () => (api.retention.find((r) => r.data_class === "chat_transcript").keep_days = 30), fill(R.moved, { name, period: fill(R.days, { count: 30 }) }));
+    });
+
     test(`admin: an account's role and turning it off and on: no branch chosen, each confirm step, a refusal, turned off${where}`, async ({ page }) => {
       if (viewport) await page.setViewportSize(viewport);
       await stubAdmin(page);
