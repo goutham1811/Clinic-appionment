@@ -175,9 +175,17 @@ restart. Docker Compose does not pass these two variables on, so run the backend
 
 What to expect from the free endpoint:
 
-- **It is slow.** A turn took about 26 seconds at the median and 64 seconds at the 95th percentile
-  when it was measured (see [Agents](agents.md)). One model call may take 30 seconds. After that, or
-  on any error, the chat says the assistant is not available and gives the clinic phone.
+- **It is slow.** One model call took about 24 seconds when it was measured, and a chat message can
+  need several. Handing a message to a specialist agent added about 26 seconds at the median and 64
+  seconds at the 95th percentile, compared with a single agent (see [Agents](agents.md)).
+- **Slow calls are cut off.** One model call may take 30 seconds, and a specialist agent starts no new
+  call once its calls add up to more than 30 seconds. If the orchestrator's call times out, or any
+  chat call fails for another reason, the chat says the assistant is not available and gives the
+  clinic phone. If a specialist runs out of time, the chat can offer to try again or to pass you to
+  staff, and two specialist failures in a row hand the chat to staff.
+- **Booking mostly does not finish.** Direct answers and short FAQ replies work. Booking needs several
+  calls, so it mostly runs out of time and may hand the chat to staff. To try booking, use
+  `ASSISTANT_MODE=local-scripted` (section 6), which books reliably.
 - **The urgent check often runs out of time.** It has 2 seconds (plan D50), so expect emergency
   guidance on ordinary messages. After three failures in a row it is not asked for 60 seconds. This
   is the safe behaviour; urgent keywords are still caught without the model.

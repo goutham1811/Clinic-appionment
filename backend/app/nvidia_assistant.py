@@ -4,7 +4,9 @@ It joins the assistant package's NVIDIA settings and its OpenAI-compatible adapt
 places the backend needs a model: the agents, and the classifier of the urgent pre-screen. What
 it adds is what a server needs and a one-at-a-time measuring run does not: patients are answered
 at the same time, nobody waits through long retries, and every failure is a ``ModelCallFailed``,
-which the turn endpoint already answers with the clinic phone.
+which the callers already handle. The turn endpoint answers with the clinic phone, except that a
+specialist's timeout becomes an error result, which can lead to a retry offer or a staff handoff.
+A classifier failure shows the emergency guidance.
 
 Patient text must not go to this endpoint until NVIDIA's terms are approved (plan D55, D56), so
 Settings refuses this mode outside ENVIRONMENT=local. Lifting that needs the owner's approval.
@@ -21,7 +23,7 @@ from assistant.model import ModelCallFailed, ModelReply, ModelRequest
 from assistant.prescreen.classifier import ModelClassifier
 from assistant.prescreen.screen import PrescreenConfig
 
-CHAT_TIMEOUT_S = 30.0  # one model call; then the patient gets the clinic phone
+CHAT_TIMEOUT_S = 30.0  # one model call; what a timeout leads to is in the module docstring
 MAX_OUTPUT_TOKENS = 2048  # the model reasons before it answers, and reasoning counts
 
 # At debug level the SDK logs whole requests, and those hold the patient's message.
