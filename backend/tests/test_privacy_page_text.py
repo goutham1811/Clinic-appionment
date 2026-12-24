@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
-from app.defaults import RETENTION
 from app.privacy import (
     DELETED_NOW,
     DONE_MESSAGE,
@@ -117,19 +116,23 @@ def test_a_deletion_with_nothing_upcoming_returns_the_done_wording_and_no_ticket
 
 
 DRAFT_TAG = " [DRAFT, pending legal review]"
-YEARS = dict(RETENTION)["appointment_record"] // 365
 
 
 def _expected(constants, tagged):
-    return [
-        c.format(years=YEARS) + (DRAFT_TAG if n in tagged else "") for n, c in enumerate(constants)
-    ]
+    return [c + (DRAFT_TAG if n in tagged else "") for n, c in enumerate(constants)]
 
 
 def test_the_pre_delete_explanation_equals_the_backends_own_lists():
     assert DELETION["deletedNow"] == _expected(DELETED_NOW, set())
     assert DELETION["kept"] == _expected(KEPT_RECORDS, {2})
     assert DELETION["next"] == _expected(NEXT_STEPS, {0})
+
+
+def test_the_kept_appointment_records_sentence_states_no_period_an_admin_can_change():
+    [sentence] = [s for s in DELETION["kept"] if s.startswith("Appointment records")]
+    assert "kept until their retention period ends, then removed" in sentence
+    assert "set by the clinic and the legal advisor" in sentence
+    assert not re.search(r"\d|\b(days?|weeks?|months?|years?)\b", sentence, re.IGNORECASE)
 
 
 def test_the_page_promises_no_deadline_the_plan_does_not_set():

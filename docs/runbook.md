@@ -118,4 +118,4 @@ that could not reach Redis; treat it as that process's own outage.
 - The owner approves each change, and every value must match what the legal advisor has signed off under #23.
 - The legal advisor's final retention values (#23) must be set in the table before launch. Until then the 30-day waitlist period (D58) and the other defaults in plan section 12 are provisional.
 - The next retention run follows the new value (PRV-04). Shortening a period removes older data at that run, so check the value twice. The page asks first when a period gets shorter, and says so again once it is saved.
-- The deletion page tells patients that appointment records are kept 3 years (`frontend/src/legal-text.json`). That text does not follow the table: change it in the same release as `appointment_record`.
+- The deletion page tells patients that appointment records are kept until their retention period ends (`frontend/src/legal-text.json`). It states no number, so it need not change when `appointment_record` does.
