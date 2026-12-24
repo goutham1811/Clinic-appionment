@@ -26,7 +26,8 @@ Rules the module keeps (the same as ``gemini.py`` where they overlap):
   (6,000 estimated tokens by default, against the account's 8,000 a minute) is refused before
   anything is sent, and the error names the prompt and tool set that is too large.
 - The key is never printed, logged, stored on a record or put in an error.
-- The SDK is imported by the caller (``spike.py``), not here, so tests need no SDK or key.
+- The SDK is imported by the caller (``spike.py``, and the backend's ``app/nvidia_assistant.py``),
+  not here, so tests need no SDK or key.
 
 The client seam is ``client.chat.completions.with_raw_response.create(**kwargs)``, which the
 ``openai`` SDK offers: the result has ``.headers`` and ``.parse()``.
