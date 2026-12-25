@@ -31,7 +31,7 @@ from app.auth.otp import OtpService
 from app.auth.staff import StaffAuthService
 from app.cache import make_redis
 from app.clock import Clock, SystemClock
-from app.config import Settings, nvidia_api_key
+from app.config import Settings, model_api_key
 from app.db import make_engine
 from app.dev_routes import dev_routes_enabled, register_dev_routes
 from app.metrics import Metrics
@@ -98,7 +98,17 @@ def create_app(
         # Local only too, until NVIDIA's terms are approved. It refuses to start without a key.
         from app import nvidia_assistant
 
-        assistant_model, classifier = nvidia_assistant.build(nvidia_api_key())
+        assistant_model, classifier = nvidia_assistant.build(
+            model_api_key("nvidia", "NVIDIA_API_KEY")
+        )
+        assistant_classifier = assistant_classifier or classifier
+    elif settings.assistant_mode == "openrouter" and assistant_model is None:
+        # Local only, free models only (Settings checks both). It refuses to start without a key.
+        from app import openrouter_assistant
+
+        assistant_model, classifier = openrouter_assistant.build(
+            model_api_key("openrouter", "OPENROUTER_API_KEY"), settings.openrouter_model
+        )
         assistant_classifier = assistant_classifier or classifier
     app.state.assistant_model = assistant_model
     app.state.assistant_classifier = assistant_classifier

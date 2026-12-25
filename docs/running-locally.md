@@ -43,7 +43,8 @@ ASSISTANT_MODE=local-scripted      # uncomment to chat without a model key (sect
 ```
 
 No key is needed for anything in this guide except the optional
-[chat with the real model](#7-chat-with-the-real-model). Leave `ANTHROPIC_API_KEY` unset.
+[chat with the real model](#7-chat-with-the-real-model) and
+[chat with a free model through OpenRouter](#8-chat-with-a-free-model-through-openrouter). Leave `ANTHROPIC_API_KEY` unset.
 
 ## 3. Schema, demo clinic and demo logins
 
@@ -221,7 +222,63 @@ After three urgent-check failures in a row the check is not asked for 60 seconds
 can appear with no new line. The same happens if the model answers the urgent check without a clear yes
 or no.
 
-## 8. Tests
+## 8. Chat with a free model through OpenRouter
+
+Optional, for testing the chat with a real model when NVIDIA's free endpoint is too slow. It is not
+the production model (plan D56) and it is not part of the launch gates.
+
+**Use invented text only, never patient text.** What you type goes to OpenRouter and to the company
+that hosts the model. Hosts of free models may log it and use it: the page of the default model says
+that use is logged.
+
+The mode is **local only** (the backend refuses it outside `ENVIRONMENT=local`) and **free models
+only** (the backend refuses to start with a model id that does not end in `:free`).
+
+1. Make your own account and API key on openrouter.ai. You do not need to buy credits, and without
+   credits there is nothing to spend. Leave paid extras such as web search off in the account.
+2. Set the key in the shell that will run the backend. Typed this way it stays out of the shell
+   history:
+
+   ```bash
+   read -rs OPENROUTER_API_KEY && export OPENROUTER_API_KEY      # paste the key, then press Enter
+   ```
+
+   Never put the key in `.env` or any other file in the repository. The backend does not read it
+   from there.
+3. In the same shell, choose the mode and restart the backend:
+
+   ```bash
+   export ASSISTANT_MODE=openrouter
+   uvicorn app.main:app_factory --factory --reload
+   ```
+
+Without a usable key the backend refuses to start and says that `OPENROUTER_API_KEY` is needed. The
+key is never logged, stored or returned. To go back, run
+`unset ASSISTANT_MODE OPENROUTER_API_KEY OPENROUTER_MODEL` and restart. Docker Compose does not pass
+these variables on, so run the backend as shown here.
+
+The default model is `nvidia/nemotron-3.5-lightning:free`. To try another, set `OPENROUTER_MODEL`
+before you start the backend. Pick one whose id ends in `:free` and whose page on openrouter.ai says
+that it accepts `tools` and `tool_choice`; the agents cannot work without tool calling.
+
+What to expect:
+
+- **Free models may be slow or busy.** The time limits are the same as in section 7: 30 seconds for
+  a model call and 2 seconds for the urgent check. A slow or failed urgent check shows emergency
+  guidance on an ordinary message, which is the safe behaviour.
+- **There is a request limit.** OpenRouter's documentation gives free models 20 requests a minute and
+  50 a day (1,000 a day for an account that has bought at least 10 credits). Failed requests count,
+  the urgent check counts, and a chat message uses several. Over the limit, the chat gives the clinic
+  phone.
+- **Free models come and go.** If the default is withdrawn, choose another with `OPENROUTER_MODEL`.
+
+A failed model call prints the same line as in
+[Why a model call failed](#why-a-model-call-failed), with OpenRouter in place of NVIDIA. Three causes
+differ: `http_402` means that the account's balance is below zero, `http_404` means that the model id
+in `OPENROUTER_MODEL` is wrong or no longer served, and `http_429` means that the limit for the
+minute or the day is used up, or that the model is busy.
+
+## 9. Tests
 
 ```bash
 # backend: real PostgreSQL and Redis (the suite recreates the test database schema)
@@ -247,4 +304,5 @@ The image check CI runs, locally: from the repository root,
   codes are sent by the backend, so those work.
 - The fake SMS memory is cleared when the backend restarts (`--reload` restarts it on a code change).
 - Local scripted mode books only the first open time of the first doctor in the demo data. For real
-  answers, see [Chat with the real model](#7-chat-with-the-real-model).
+  answers, see [Chat with the real model](#7-chat-with-the-real-model) or
+  [Chat with a free model through OpenRouter](#8-chat-with-a-free-model-through-openrouter).
