@@ -1,0 +1,325 @@
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, api, getToken, setToken } from "../api.js";
+import adminText from "../admin/admin-text.json";
+import legal from "../legal-text.json";
+import text from "./app-text.json";
+import { MENUS, homeOf, resolve } from "./menu.js";
+import { AreaBoundary, ComingSoon, Heading, Message, PatientChat, PatientSignIn, SignInPage, SwitchUser } from "./Screens.jsx";
+import StaffSignIn from "./StaffSignIn.jsx";
+
+const StaffArea = lazy(() => import("./StaffArea.jsx"));
+const AdminArea = lazy(() => import("./AdminArea.jsx"));
+
+const HOME = "#/";
+const STAFF_SIGN_IN = "#/sign-in/staff";
+const DESKTOP = "(min-width: 64rem)"; // Tailwind's `lg`, where the sidebar is always shown
+const headerButton =
+  "inline-flex min-h-11 items-center rounded border border-slate-400 px-3 text-sm font-medium text-nav focus:outline-2 focus:outline-offset-2 focus:outline-accent";
+
+// Ends one session on the server. The request takes its token at once, so whoever is signed in keeps theirs.
+function logout(token) {
+  const before = getToken();
+  setToken(token);
+  const answer = api("/staff/auth/logout", { method: "POST" });
+  setToken(before);
+  return answer;
+}
+
+// The one signed-in user of this page, in memory only: a reload signs out. `session` is what is on
+// screen; `current` is the same, known at once to an answer that arrives late.
+function useSession({ go, setNotice }) {
+  const [session, setSession] = useState(null);
+  const current = useRef(null);
+  const lastId = useRef(0);
+
+  const end = useCallback(
+    (message, target) => {
+      clearTimeout(current.current?.timer);
+      current.current = null;
+      setToken(null);
+      setSession(null);
+      go(target);
+      setNotice(message);
+    },
+    [go, setNotice],
+  );
+
+  // The server ends a staff session after the idle time it gave at sign-in; each request restarts it.
+  const armIdle = useCallback(() => {
+    const mine = current.current;
+    clearTimeout(mine.timer);
+    if (mine.idleSeconds) mine.timer = setTimeout(() => end(adminText.session.idle, STAFF_SIGN_IN), mine.idleSeconds * 1000);
+  }, [end]);
+
+  const start = useCallback(
+    ({ role, token, branchId, idleSeconds }) => {
+      lastId.current += 1;
+      current.current = { id: lastId.current, token, idleSeconds };
+      setToken(token);
+      setSession({ id: lastId.current, role, branchId });
+      go(homeOf(role));
+      setNotice("");
+      armIdle();
+    },
+    [armIdle, go, setNotice],
+  );
+
+  const signOut = useCallback(
+    (target) => {
+      const { token } = current.current;
+      // Patients have no sign-out route on the server: their session ends here and expires there.
+      if (session.role !== "patient") {
+        logout(token).catch((e) => {
+          if (e.status !== 401 && !current.current) setNotice(adminText.session.signOutFailed);
+        });
+      }
+      end("", target);
+    },
+    [end, session, setNotice],
+  );
+
+  // Bound to its session. After that session ends it sends nothing, and what was still on its way is
+  // dropped, so no screen ever asks with, or shows, another user's session.
+  const id = session?.id;
+  const call = useMemo(() => {
+    const checkCurrent = () => {
+      if (current.current?.id !== id) throw new ApiError(0, { code: "session_over" });
+    };
+    return async (path, options) => {
+      checkCurrent();
+      let result;
+      try {
+        result = await api(path, options);
+      } catch (e) {
+        checkCurrent();
+        if (e instanceof ApiError && e.status === 401) end(adminText.session.expired, STAFF_SIGN_IN);
+        else armIdle();
+        throw e;
+      }
+      checkCurrent();
+      armIdle();
+      return result;
+    };
+  }, [id, armIdle, end]);
+
+  return { session, start, signOut, call };
+}
+
+function Sections({ item, screen }) {
+  if (item.screens.length < 2) return null;
+  return (
+    <nav aria-label={text.shell.sectionsLabel.replace("{name}", item.label)} className="mx-auto mb-4 flex max-w-5xl flex-wrap gap-2">
+      {item.screens.map((s) => (
+        <a
+          key={s.path}
+          href={`#/${s.path}`}
+          aria-current={s === screen ? "page" : undefined}
+          className={`inline-flex min-h-11 items-center rounded border px-3 text-sm focus:outline-2 focus:outline-offset-2 focus:outline-accent ${
+            s === screen ? "border-nav bg-nav font-semibold text-white underline" : "border-slate-400 bg-white text-nav"
+          }`}
+        >
+          {s.title}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+export default function App() {
+  const [hash, setHash] = useState(window.location.hash);
+  const shownHash = useRef(hash);
+  const [notice, setNotice] = useState("");
+  const [open, setOpen] = useState(false); // the phone drawer
+  const main = useRef(null);
+  const nav = useRef(null);
+  const menuButton = useRef(null);
+  const signOutButton = useRef(null);
+  const signOutGuard = useRef(null); // set by the admin area while it has something to lose
+  const arrived = useRef(false);
+
+  // A notice belongs to the screen it was raised on.
+  const show = useCallback((next) => {
+    if (next === shownHash.current) return;
+    shownHash.current = next;
+    setHash(next);
+    setNotice("");
+    setOpen(false);
+  }, []);
+  const go = useCallback(
+    (next) => {
+      window.location.hash = next;
+      show(next);
+    },
+    [show],
+  );
+  useEffect(() => {
+    const onHash = () => show(window.location.hash);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [show]);
+
+  const { session, start, signOut, call } = useSession({ go, setNotice });
+  const role = session?.role ?? "visitor";
+  const route = resolve(role, hash);
+  const { item, screen } = route;
+  const title =
+    {
+      screen: screen?.title,
+      "sign-in": session ? text.switchUser.title : text.signIn[route.who],
+      denied: text.denied.title,
+    }[route.kind] ?? text.notFound.title;
+
+  const askSignOut = (target) => {
+    setOpen(false);
+    if (!signOutGuard.current?.(target)) signOut(target);
+  };
+
+  useEffect(() => {
+    document.title = `${title} · ${text.shell.name}`;
+  }, [title]);
+
+  // After a move the keyboard and screen-reader user starts at the new content; not on page load.
+  useEffect(() => {
+    if (arrived.current) main.current.focus();
+    arrived.current = true;
+  }, [hash, session?.id]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    nav.current.querySelector("a").focus();
+    const desktop = window.matchMedia(DESKTOP);
+    const close = () => setOpen(false);
+    const onKey = (event) => {
+      if (event.key !== "Escape") return;
+      close();
+      menuButton.current.focus();
+    };
+    desktop.addEventListener("change", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      desktop.removeEventListener("change", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const view = screen?.view ?? null;
+  const areaTitle = view && title;
+  return (
+    <div className="flex h-dvh flex-col lg:pl-64">
+      <a
+        href="#main"
+        onClick={(event) => {
+          event.preventDefault(); // the address holds the screen, so the link must not change it
+          setOpen(false);
+          main.current.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-40 focus:rounded focus:bg-white focus:p-3 focus:text-nav focus:outline-2 focus:outline-accent"
+      >
+        {text.shell.skip}
+      </a>
+
+      <div className="relative z-20 shrink-0">
+        <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-white px-4 py-2">
+          <button
+            ref={menuButton}
+            aria-expanded={open}
+            aria-controls="main-menu"
+            onClick={() => setOpen(!open)}
+            className={`${headerButton} lg:hidden`}
+          >
+            {text.shell.menu}
+          </button>
+          <p className="font-semibold text-nav">{text.shell.name}</p>
+          {/* Mounted before any change, so a screen reader announces what is put into it. */}
+          <section aria-label={text.shell.notifications} className={`text-sm lg:ml-auto ${notice ? "max-lg:order-last max-lg:w-full" : "max-lg:sr-only"}`}>
+            <p role="alert" className={notice ? "rounded border border-red-300 bg-red-50 p-2 text-red-800" : ""}>
+              {notice}
+            </p>
+            {!notice && <p className="text-slate-600">{text.shell.noNotifications}</p>}
+          </section>
+          <p className="text-sm max-lg:ml-auto">{text.profile[role]}</p>
+          {session && (
+            <button ref={signOutButton} onClick={() => askSignOut(HOME)} className={headerButton}>
+              {text.shell.signOut}
+            </button>
+          )}
+        </header>
+        <p className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-900">{legal.site.emergency}</p>
+        <nav
+          ref={nav}
+          id="main-menu"
+          aria-label={text.shell.navLabel}
+          className={`absolute left-0 top-full h-[calc(100dvh-100%)] w-72 max-w-full flex-col gap-1 overflow-y-auto bg-nav p-3 lg:fixed lg:top-0 lg:flex lg:h-dvh lg:w-64 ${open ? "flex" : "hidden"}`}
+        >
+          {MENUS[role].map((entry) => (
+            <a
+              key={entry.label}
+              href={`#/${entry.screens[0].path}`}
+              aria-current={entry === item ? "page" : undefined}
+              onClick={() => {
+                setOpen(false);
+                main.current.removeAttribute("inert"); // still set until the next render, and it refuses focus
+                main.current.focus();
+              }}
+              className={`flex min-h-11 items-center rounded border-l-4 px-3 text-white focus:outline-2 focus:-outline-offset-2 focus:outline-white ${
+                entry === item ? "border-white bg-nav-active font-bold" : "border-transparent hover:bg-nav-active"
+              }`}
+            >
+              {entry.label}
+            </a>
+          ))}
+        </nav>
+      </div>
+      {open && <div className="fixed inset-0 z-10 bg-slate-900/50 lg:hidden" onClick={() => setOpen(false)} />}
+
+      <main
+        ref={main}
+        id="main"
+        tabIndex={-1}
+        aria-label={title}
+        inert={open ? "" : undefined}
+        className="relative min-h-72 flex-1 overflow-y-auto p-4 focus:outline-none"
+      >
+        {screen && <Sections item={item} screen={screen} />}
+        {route.kind === "denied" && <Message title={title}>{session ? text.denied.body : text.denied.visitor}</Message>}
+        {route.kind === "not-found" && <Message title={title}>{text.notFound.body}</Message>}
+        {route.kind === "sign-in" && session && <SwitchUser role={role} onSwitch={() => askSignOut(hash)} />}
+        {route.kind === "sign-in" && !session && (
+          <SignInPage title={title}>
+            {route.who === "staff" ? (
+              <StaffSignIn
+                onSignedIn={(s) => start({ role: s.role, token: s.session_token, branchId: s.branch_id, idleSeconds: s.idle_timeout_seconds })}
+                onRefused={(s) => logout(s.session_token).catch(() => {})}
+              />
+            ) : (
+              <PatientSignIn onSignedIn={() => start({ role: "patient", token: getToken() })} />
+            )}
+          </SignInPage>
+        )}
+        {screen?.path === "patient/chat" && <PatientChat title={title} signedIn={Boolean(session)} />}
+        {screen && !view && screen.path !== "patient/chat" && <ComingSoon screen={screen} />}
+        {/* The signed-in role's own screens, mounted for the whole session and never for another role. */}
+        {(role === "staff" || role === "admin") && (
+          <AreaBoundary key={session.id} title={areaTitle}>
+            <Suspense
+              fallback={
+                areaTitle && (
+                  <>
+                    <Heading>{title}</Heading>
+                    <p role="status">{text.shell.loading}</p>
+                  </>
+                )
+              }
+            >
+              {role === "staff" ? (
+                <StaffArea view={view} call={call} branchId={session.branchId} />
+              ) : (
+                <AdminArea view={view} call={call} signOutGuard={signOutGuard} onSignOut={signOut} onStay={() => signOutButton.current?.focus()} />
+              )}
+            </Suspense>
+          </AreaBoundary>
+        )}
+      </main>
+    </div>
+  );
+}

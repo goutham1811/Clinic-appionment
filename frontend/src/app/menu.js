@@ -1,0 +1,59 @@
+import adminText from "../admin/admin-text.json";
+
+// The one role-to-menu table. A menu entry has one or more screens, and its link opens the first. A
+// screen with a `view` is an existing one, mounted by that role's area; one without is "coming soon".
+// This is presentation only: the server checks the role on every request (plan section 11).
+const entry = (label, path) => ({ label, screens: [{ path, title: label }] });
+const group = (label, area, views, titles) => ({
+  label,
+  screens: views.map((view) => ({ path: `${area}/${view}`, title: titles[view], view })),
+});
+const staff = (label, views, titles) => group(label, "staff", views, titles);
+const admin = (label, views) => group(label, "admin", views, adminText.nav);
+
+export const MENUS = {
+  visitor: [entry("Patient Chat", "patient/chat"), entry("Patient sign-in", "sign-in/patient"), entry("Staff sign-in", "sign-in/staff")],
+  patient: [
+    entry("Dashboard", "patient/dashboard"),
+    entry("Patient Chat", "patient/chat"),
+    entry("My Appointments", "patient/appointments"),
+    entry("Privacy", "patient/privacy"),
+  ],
+  staff: [
+    entry("Dashboard", "staff/dashboard"),
+    entry("Appointments", "staff/appointments"),
+    entry("Patient Management", "staff/patients"),
+    staff("Staff Schedule", ["schedule", "inbox"], { schedule: "Schedule", inbox: "Inbox" }),
+    entry("Privacy", "staff/privacy"),
+  ],
+  admin: [
+    entry("Dashboard", "admin/dashboard"),
+    entry("Appointments", "admin/appointments"),
+    admin("Staff Management", ["users", "alerts"]),
+    admin("Doctor Management", ["doctors", "shifts"]),
+    admin("Services and Pricing", ["services"]),
+    admin("Reports", ["reports", "monitoring", "audit"]),
+    admin("Privacy Management", ["retention"]),
+    admin("Settings", ["branches", "policies"]),
+  ],
+};
+
+export const homeOf = (role) => `#/${MENUS[role][0].screens[0].path}`;
+
+const find = (role, path) => {
+  for (const item of MENUS[role]) {
+    const screen = item.screens.find((s) => s.path === path);
+    if (screen) return { item, screen };
+  }
+  return null;
+};
+
+// What an address shows to a role: a screen of its own menu, a sign-in form, a refusal for a screen of
+// another role's menu, or nothing known.
+export function resolve(role, hash) {
+  const path = hash.replace(/^#?\/?/, "") || MENUS[role][0].screens[0].path;
+  const own = find(role, path);
+  if (path.startsWith("sign-in/") && find("visitor", path)) return { kind: "sign-in", who: path.slice("sign-in/".length), item: own?.item };
+  if (own) return { kind: "screen", ...own };
+  return { kind: Object.keys(MENUS).some((other) => find(other, path)) ? "denied" : "not-found" };
+}

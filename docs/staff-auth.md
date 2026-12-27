@@ -21,7 +21,7 @@ exists, is locked or is inactive.
 - A session ends after 30 idle minutes. There is no remembered device.
 - `POST /staff/auth/logout` ends the caller's own session on the server at once, so its token stops
   working. Other sessions of the same account stay open. It is written to `audit_log`
-  (`staff.logout`) with the account id and no token. The portal's "Sign out" button calls it and
+  (`staff.logout`) with the account id and no token. The "Sign out" button in the portals and in the unified app calls it and
   signs the browser out at once. If the call fails, the sign-in form says the sign-out could not be
   confirmed, because the session may still be open on the server. A `401` shows no notice: the
   session had already ended.

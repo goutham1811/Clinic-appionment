@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError } from "./api.js";
+import { ApiError } from "./api.js";
+import { useApi } from "./api-context.js";
 
 // The server stores UTC and sends full-date labels. Times staff type are wall-clock times in the
 // branch's own timezone, which comes from GET /branches/{id}.
@@ -56,6 +57,7 @@ function ConflictList({ conflicts }) {
 }
 
 function TimeOffForm({ doctor, timeZone, onChanged }) {
+  const api = useApi();
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [reason, setReason] = useState("");
@@ -110,6 +112,7 @@ function TimeOffForm({ doctor, timeZone, onChanged }) {
 }
 
 function WalkInBooking({ doctors, timeZone, onBooked }) {
+  const api = useApi();
   const [services, setServices] = useState([]);
   const [form, setForm] = useState({ name: "", date_of_birth: "", doctor_id: "", service_id: "", start: "" });
   const [message, setMessage] = useState("");
@@ -119,7 +122,7 @@ function WalkInBooking({ doctors, timeZone, onBooked }) {
 
   useEffect(() => {
     api("/services").then((data) => setServices(data.services ?? data)).catch(() => {});
-  }, []);
+  }, [api]);
 
   async function submit(event) {
     event.preventDefault();
@@ -176,7 +179,9 @@ function WalkInBooking({ doctors, timeZone, onBooked }) {
   );
 }
 
-export default function Schedule({ timeZone, branchError }) {
+// `as` is the element around the screen: the unified shell has its own <main>.
+export default function Schedule({ timeZone, branchError, as: Wrapper = "main" }) {
+  const api = useApi();
   const [doctors, setDoctors] = useState([]);
   const [appointments, setAppointments] = useState([]);
   const [error, setError] = useState("");
@@ -196,7 +201,7 @@ export default function Schedule({ timeZone, branchError }) {
     } catch (e) {
       setError(e.message);
     }
-  }, [from, to]);
+  }, [api, from, to]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -210,7 +215,7 @@ export default function Schedule({ timeZone, branchError }) {
   }
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 p-4">
+    <Wrapper className="mx-auto max-w-5xl space-y-6 p-4">
       <header>
         <h1 className="text-xl font-semibold">Branch schedule</h1>
       </header>
@@ -222,31 +227,34 @@ export default function Schedule({ timeZone, branchError }) {
           <label>From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="rounded border px-1" /></label>
           <label>To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="rounded border px-1" /></label>
         </div>
-        <table className="w-full bg-white text-left text-sm shadow">
-          <thead>
-            <tr><th className="p-2">When</th><th>Doctor</th><th>Service</th><th>Status</th><th>Booked</th><th /></tr>
-          </thead>
-          <tbody>
-            {appointments.length === 0 && <tr><td className="p-2" colSpan={6}>No appointments in this range.</td></tr>}
-            {appointments.map((a) => (
-              <tr key={a.appointment_id} className="border-t">
-                <td className="p-2">{a.label}</td>
-                <td>{a.doctor_name}</td>
-                <td>{a.service_name}</td>
-                <td>{a.status}</td>
-                <td>{a.created_via === "portal" ? "Portal" : "Assistant"}</td>
-                <td className="space-x-2">
-                  {a.status === "confirmed" && (
-                    <>
-                      <button onClick={() => act(a.appointment_id, "no-show")} className="underline">No-show</button>
-                      <button onClick={() => act(a.appointment_id, "cancel")} className="underline">Cancel</button>
-                    </>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {/* On a phone the table scrolls inside its own box, which the keyboard can reach. */}
+        <div role="region" aria-label="Appointments" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full bg-white text-left text-sm shadow">
+            <thead>
+              <tr><th className="p-2">When</th><th>Doctor</th><th>Service</th><th>Status</th><th>Booked</th><th /></tr>
+            </thead>
+            <tbody>
+              {appointments.length === 0 && <tr><td className="p-2" colSpan={6}>No appointments in this range.</td></tr>}
+              {appointments.map((a) => (
+                <tr key={a.appointment_id} className="border-t">
+                  <td className="p-2">{a.label}</td>
+                  <td>{a.doctor_name}</td>
+                  <td>{a.service_name}</td>
+                  <td>{a.status}</td>
+                  <td>{a.created_via === "portal" ? "Portal" : "Assistant"}</td>
+                  <td className="space-x-2">
+                    {a.status === "confirmed" && (
+                      <>
+                        <button onClick={() => act(a.appointment_id, "no-show")} className="underline">No-show</button>
+                        <button onClick={() => act(a.appointment_id, "cancel")} className="underline">Cancel</button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section aria-label="Walk-in" className="space-y-2">
@@ -263,6 +271,6 @@ export default function Schedule({ timeZone, branchError }) {
           </div>
         ))}
       </section>
-    </main>
+    </Wrapper>
   );
 }

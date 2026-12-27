@@ -9,6 +9,10 @@ Every change runs in one transaction with its audit entry (`admin.<thing>.<verb>
 `user:<id>`, `before` and `after`). A refused change leaves nothing behind. Audit entries never
 hold passwords, TOTP secrets, or an account's name or email address.
 
+The admin screens below also open inside the unified app, `frontend/app.html` (`/app.html`, issue #217), under
+addresses such as `#/admin/users`. There staff and admins share one sign-in form and the role the
+server returns chooses the menu.
+
 Screens (issue #171): the admin portal is `frontend/admin.html` (`/admin.html` in the dev server). It
 signs in through `POST /staff/auth/login` with the authenticator code and takes only the `admin`
 role. Branches (add, edit, staffed hours, activate and deactivate, with the `missing` reasons in

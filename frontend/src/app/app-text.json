@@ -1,0 +1,59 @@
+{
+  "shell": {
+    "name": "Clinic Management System",
+    "skip": "Skip to content",
+    "menu": "Menu",
+    "navLabel": "Main menu",
+    "sectionsLabel": "{name} sections",
+    "notifications": "Notifications",
+    "noNotifications": "No notices",
+    "signOut": "Sign out",
+    "loading": "Loading…",
+    "loadFailed": "This part of the application could not be loaded. Reload the page and sign in again."
+  },
+  "profile": {
+    "visitor": "Not signed in",
+    "patient": "Signed in as patient",
+    "staff": "Signed in as front-desk staff",
+    "admin": "Signed in as administrator"
+  },
+  "signIn": {
+    "patient": "Patient sign-in",
+    "staff": "Staff sign-in",
+    "patientPrompt": "Enter your phone number. We will send you a code.",
+    "staffPrompt": "For front-desk staff and administrators.",
+    "unsupported": "This account has no screens in this application."
+  },
+  "switchUser": {
+    "title": "You are already signed in",
+    "body": "To sign in as someone else, sign out first. Anything you have not saved is cleared.",
+    "submit": "Sign out and continue"
+  },
+  "chat": {
+    "body": "Book, move or cancel an appointment, or ask about the clinic. You can start without signing in.",
+    "open": "Open the patient chat",
+    "again": "The chat page asks you to verify your phone number again before it changes an appointment.",
+    "account": "Have an account? Sign in here."
+  },
+  "soon": {
+    "title": "Coming soon",
+    "body": "This screen is not ready yet."
+  },
+  "links": {
+    "newTab": "It opens in a new tab.",
+    "chat": "Until then, use the patient chat page.",
+    "chatLink": "Open the patient chat",
+    "privacy": "Until then, use the privacy page.",
+    "privacyLink": "Open the privacy page"
+  },
+  "denied": {
+    "title": "You cannot open this page",
+    "body": "Your account does not have access to this screen. Choose a screen from the menu.",
+    "visitor": "Sign in with an account that has access to this screen."
+  },
+  "notFound": {
+    "title": "Page not found",
+    "body": "There is no screen at this address. Choose one from the menu."
+  },
+  "branchError": "We could not load the branch timezone. Reload the page before booking or blocking time."
+}
