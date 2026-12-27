@@ -297,7 +297,7 @@ export default function App() {
           </SignInPage>
         )}
         {screen?.path === "patient/chat" && <PatientChat title={title} signedIn={Boolean(session)} />}
-        {screen && !view && screen.path !== "patient/chat" && <ComingSoon screen={screen} />}
+        {screen && !view && screen.path !== "patient/chat" && <ComingSoon title={screen.title} />}
         {/* The signed-in role's own screens, mounted for the whole session and never for another role. */}
         {(role === "staff" || role === "admin") && (
           <AreaBoundary key={session.id} title={areaTitle}>

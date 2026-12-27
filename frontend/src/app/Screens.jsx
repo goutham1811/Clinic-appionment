@@ -58,30 +58,14 @@ export const PatientChat = ({ title, signedIn }) => (
   </Page>
 );
 
-// Where the work can be done today, for the screens whose own page already exists.
-const UNTIL_THEN = {
-  "patient/appointments": { words: text.links.chat, href: "/chat.html", label: text.links.chatLink },
-  "patient/privacy": { words: text.links.privacy, href: "/privacy.html", label: text.links.privacyLink },
-  "staff/privacy": { words: text.links.privacy, href: "/privacy.html#/notice", label: text.links.privacyLink },
-};
-
-export function ComingSoon({ screen }) {
-  const old = UNTIL_THEN[screen.path];
-  return (
-    <Page title={screen.title}>
-      <div className={card}>
-        <p className="font-semibold">{text.soon.title}</p>
-        <p>{text.soon.body}</p>
-        {old && (
-          <>
-            <p>{old.words}</p>
-            <OldPage href={old.href}>{old.label}</OldPage>
-          </>
-        )}
-      </div>
-    </Page>
-  );
-}
+export const ComingSoon = ({ title }) => (
+  <Page title={title}>
+    <div className={card}>
+      <p className="font-semibold">{text.soon.title}</p>
+      <p>{text.soon.body}</p>
+    </div>
+  </Page>
+);
 
 export const SwitchUser = ({ role, onSwitch }) => (
   <Page title={text.switchUser.title}>

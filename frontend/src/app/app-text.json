@@ -40,11 +40,7 @@
     "body": "This screen is not ready yet."
   },
   "links": {
-    "newTab": "It opens in a new tab.",
-    "chat": "Until then, use the patient chat page.",
-    "chatLink": "Open the patient chat",
-    "privacy": "Until then, use the privacy page.",
-    "privacyLink": "Open the privacy page"
+    "newTab": "It opens in a new tab."
   },
   "denied": {
     "title": "You cannot open this page",
