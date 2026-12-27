@@ -1,6 +1,6 @@
 # Patient chat (frontend)
 
-The patient chat is a second page of the front-end app: `frontend/chat.html`, code in `frontend/src/chat/`. Run it with `npm run dev` and open `/chat.html`.
+The patient chat is its own page of the front-end app: `frontend/chat.html`, code in `frontend/src/chat/`. Run it with `npm run dev` and open `/chat.html`. The unified app (`/app.html`) links to it from its Patient Chat screen.
 
 ## What the page does
 

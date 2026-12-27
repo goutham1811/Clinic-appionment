@@ -2,7 +2,7 @@ import adminText from "../admin/admin-text.json";
 
 // The one role-to-menu table. A menu entry has one or more screens, and its link opens the first. A
 // screen with a `view` is an existing one, mounted by that role's area; one without is "coming soon".
-// This is presentation only: the server checks the role on every request (plan section 11).
+// This is presentation only: the server checks the role on every request (plan section 12).
 const entry = (label, path) => ({ label, screens: [{ path, title: label }] });
 const group = (label, area, views, titles) => ({
   label,
