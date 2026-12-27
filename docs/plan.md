@@ -194,7 +194,7 @@ The generic core (config, fencing, memory, executor, delegation runner, gates fr
 | Backend API | FastAPI | Typed, async, easy streaming |
 | Database | PostgreSQL (managed, India region) | Relational integrity; exclusion constraints stop double-booking; authoritative store for holds and staged actions |
 | Cache | Redis (managed) | Task state cache, rate limiting, Celery broker; disposable, never the only copy of anything |
-| Frontend | Vite + React + Tailwind; one workspace with three apps (chat, staff, admin) sharing a component library; deployed as static files | Authenticated SPAs with no SEO needs; no Node server in production |
+| Frontend | Vite + React + Tailwind; one workspace, one unified app with a shared layout and role-based navigation (decision 59; the earlier separate pages stay until the switch-over); deployed as static files | Authenticated SPAs with no SEO needs; no Node server in production |
 | Auth | OTP for patients; email, password and mandatory TOTP MFA for staff and admin | See section 12 |
 | Notifications | SMS provider behind an interface (DLT-registered); WhatsApp later | Swappable |
 | Jobs | Celery with Redis | Reminders, hold and pending-action cleanup, retention deletion, reports; must survive restarts and run on several workers |
@@ -573,7 +573,7 @@ clinic-platform/
 │   │   └── jobs/              # Celery: reminders, expiry cleanup, retention deletion
 │   ├── migrations/
 │   └── tests/
-├── web/                       # one Vite workspace, three static apps, shared components
+├── web/                       # one Vite workspace, one unified app (decision 59), shared components
 │   ├── chat/                  # the single patient chatbot UI
 │   ├── staff/                 # staff portal
 │   ├── admin/                 # admin portal
@@ -869,7 +869,7 @@ A compressed path to a working pilot, treated as an optimistic stretch goal, not
 
 ---
 
-## 17. Decision log (v3 to v5, with amendments 39 to 58)
+## 17. Decision log (v3 to v5, with amendments 39 to 59)
 
 Each entry lists the decision and the sections it changed.
 
@@ -900,7 +900,7 @@ Each entry lists the decision and the sections it changed.
 | 23 | Recycled numbers: minimal appointment display, in-person phone changes, notice on a number dormant 12 months | 6, 8.4, 12, 15 |
 | 24 | One India-region provider, managed Postgres and Redis, Celery for jobs | 2 (A9), 5, 10, 13 |
 | 25 | Replies in English; best-effort understanding of other languages with fallback to phone number or handoff | 2 (A3), 8.1, 9.10, 11 |
-| 26 | Vite, React and Tailwind; three apps in one workspace; static deployment | 5, 10 |
+| 26 | Vite, React and Tailwind; three apps in one workspace (amended by decision 59: one unified app); static deployment | 5, 10 |
 | 27 | Decisions folded into the revised plan (v4) with this log | all |
 | 28 | Structured names and phone never sent to the model; profile labels used; dependent profiles created through a host form; free text redacted best-effort; notice says so | 8.5 (gate 19), 12, 15 |
 | 29 | One `pending_actions` table for all pending writes; booking and reschedule reserve a time; one overlap constraint and one per-account limit; slot tokens live 10 minutes | 6, 7 |
@@ -933,6 +933,7 @@ Each entry lists the decision and the sections it changed.
 | 56 | Recorded 2026-12-17 (closes the model choice left open by D55 and issue #42): the owner chose NVIDIA-hosted MiniMax as the production model, `minimaxai/minimax-m3.1-flash` through the NVIDIA provider (`--provider nvidia`), for the orchestrator, the specialists and the urgent classifier; these are the ids `assistant/assistant/nvidia.py` already uses. The model seam (the Model Gateway, `assistant/assistant/model.py`) stays provider-agnostic: the provider and model are configuration (D55), so a later switch is a configuration change, not a code change. D55 is unchanged and still binds: no real patient text goes to this model until the provider's terms and data handling are confirmed (no training on inputs, retention, and the cross-border ruling that A9 and D2 require, which now apply to this provider in place of the Claude API) and the owner approves any charge; this is open, and NVIDIA's free endpoint is a free tier that may never receive real patient text. Choosing the model does not make the system launch-ready. Before readiness (issue #56): the required live launch gates are validated; the clinician-reviewed urgent set (#24) exists and meets 99% urgent recall; the safety, permission, injection, routing and core-flow gates are met; and the clinic team's accessibility review is done. No spend without the owner's explicit approval. Open: the production service for `minimaxai/minimax-m3.1-flash` is undecided. The options are (a) paid NVIDIA-hosted API, (b) self-hosted in India if the licence allows, (c) another provider. The choice is made after the legal advisor's answer under #23 and is recorded here before #56 can close. D55 still applies: no free tier receives real patient text. | 2 (A9), 5, 12, 14 (Phase 0), 15, 17 (D2) |
 | 57 | Recorded 2026-12-18 (amends decision 7 and A10): the owner decided to remove the admin-editable `cancel_until_start` policy and not to wire it in. The backend never read it; the rule is fixed in `backend/app/changes.py`, where a cancel or reschedule is refused once the appointment has started (`start_at <= now`) and allowed before it. Cancellation and rescheduling behave exactly as before (BKG-18, BKG-19, BKG-24). The setting is gone from the admin policy rules and the seeded defaults. No migration: a `cancel_until_start` row already in a database is ignored by the backend, and the admin API treats it as a text-only key (a value edit is refused with 422). | 2 (A10), 17 (decision 7) |
 | 58 | Recorded 2026-12-18 (fills a gap in section 12, which set no period for the waitlist): the captain decided that a waitlist entry is kept 30 days after its window ends and is then removed by the retention job (new `retention` class `expired_waitlist_entry`, default 30 days). Matching already ignores expired entries; entries inside their window or inside the 30 days are untouched. The legal advisor may still want to sign off on the period (issue #23). No migration: the row comes from `app/defaults.py`, which migration 0001 installs on fresh databases. An already-migrated database gets the row only when the defaults install is re-run: call `install_defaults(conn)` from `app.defaults` inside an `engine.begin()` block (idempotent, `ON CONFLICT DO NOTHING`) | 12 |
+| 59 | Recorded 2026-12-27 (amends decision 26, issue #217): the product is one unified app with a shared layout, not three separate apps. One entry (`frontend/app.html`) holds a sidebar, a top bar and role-based navigation, and its areas load on demand. The patient chat is open without sign-in and stays open to anonymous visitors; beside it are a "Patient sign-in" (phone and code) and a "Staff sign-in" (email, password and authenticator code). Staff and admins sign in on one form, and the role the server returns chooses the menu. The menu is presentation only: the backend checks the role on every request, as before. The session stays in memory only, so a reload signs the user out. An admin still sees no patient-level data (decision 34), and staff screens still show no patient identity. Vite, React, Tailwind and static deployment are unchanged. The move is made in steps: the old pages (`/`, `/admin.html`, `/chat.html`, `/privacy.html`) keep working until a later switch-over | 5, 10 |
 
 ---
 
@@ -1473,7 +1474,7 @@ The pre-screen runs in the Assistant API before the orchestrator. Tests run agai
 | D23 Recycled numbers | ACC-11, AUTH-16, AUTH-17, E2E-11 |
 | D24 India-region provider | Deployment review, not a functional test |
 | D25 English replies | LNG-01 to LNG-04 |
-| D26 Vite static apps | Deployment review, not a functional test |
+| D26 Vite static app (amended by D59) | Deployment review, not a functional test |
 | D28 Names kept from the model | PII-01 to PII-07 |
 | D29 Single `pending_actions` table | BKG-01, BKG-16, BKG-20, BKG-09 |
 | D30 Walk-in phone read-back | ACC-07 to ACC-09 |

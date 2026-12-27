@@ -1,0 +1,494 @@
+import { readFileSync } from "node:fs";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import { CREDENTIALS, ENROLMENT, T, stubAdmin } from "./admin-stub.js";
+
+// The unified shell (issue #217, decision 59): one page, one sidebar per role, the existing staff and
+// admin screens inside it. The backend is stubbed with synthetic data; that the API itself refuses the
+// wrong role is proved in backend/tests/test_shell_role_access.py.
+const A = JSON.parse(readFileSync(new URL("../src/app/app-text.json", import.meta.url), "utf8"));
+const EMERGENCY = "If this is a medical emergency, call 112 or 108 now.";
+const PHONE = { width: 390, height: 844 };
+const DESKTOP = { width: 1280, height: 800 };
+const MENU = {
+  visitor: ["Patient Chat", "Patient sign-in", "Staff sign-in"],
+  patient: ["Dashboard", "Patient Chat", "My Appointments", "Privacy"],
+  staff: ["Dashboard", "Appointments", "Patient Management", "Staff Schedule", "Privacy"],
+  admin: ["Dashboard", "Appointments", "Staff Management", "Doctor Management", "Services and Pricing", "Reports", "Privacy Management", "Settings"],
+};
+const PATIENT_ROW = "Wednesday 4 March 2026, 10:00 IST"; // the one appointment on the stubbed schedule
+
+const menu = (page) => page.getByRole("navigation", { name: A.shell.navLabel });
+const sections = (page, name) => page.getByRole("navigation", { name: A.shell.sectionsLabel.replace("{name}", name) });
+const h1 = (page, name) => page.getByRole("heading", { level: 1, name, exact: true });
+const signOut = (page) => page.getByRole("button", { name: A.shell.signOut, exact: true });
+const notes = (page) => page.getByRole("region", { name: A.shell.notifications });
+
+// Staff routes. Every request to the API is kept, so a test can say that nothing was asked.
+async function stubStaff(page, { idle = 1800 } = {}) {
+  const state = { calls: [], auth: [], logouts: [], hold: null, expire: false };
+  const answer = (url, method, status, json) =>
+    page.route(url, async (route) => {
+      const request = route.request();
+      if (request.method() !== method) return route.fallback();
+      state.calls.push(`${method} ${new URL(request.url()).pathname}`);
+      state.auth.push(request.headers().authorization);
+      if (state.expire) return route.fulfill({ status: 401, json: { detail: { code: "session_expired", message: "Your session has ended." } } });
+      await state.hold?.(`${method} ${new URL(request.url()).pathname}`);
+      return route.fulfill(status === 204 ? { status } : { status, json });
+    });
+  await page.route("**/staff/auth/login", (route) =>
+    route.fulfill({ json: { session_token: "staff-token-1", session_id: 1, user_id: 2, role: "staff", branch_id: 1, idle_timeout_seconds: idle } }),
+  );
+  await page.route("**/staff/auth/logout", (route) => {
+    state.logouts.push(route.request().headers().authorization);
+    return route.fulfill({ status: 204 });
+  });
+  await answer("**/branches/1", "GET", 200, { id: 1, name: "Test branch", timezone: "Asia/Kolkata" });
+  await answer("**/staff/doctors", "GET", 200, { doctors: [{ id: 7, display_name: "Dr. Test Rao", shift_name: "Morning", working_hours: [] }] });
+  await answer("**/staff/calendar**", "GET", 200, {
+    appointments: [{ appointment_id: 41, doctor_id: 7, doctor_name: "Dr. Test Rao", service_name: "Consultation", label: PATIENT_ROW, status: "confirmed" }],
+  });
+  await answer("**/staff/appointments/41/no-show", "POST", 200, {});
+  await answer("**/services", "GET", 200, { services: [] });
+  await answer("**/staff/handoffs", "GET", 200, {
+    handoffs: [{ id: 3, status: "open", priority: "urgent", reason_code: "urgent", source_agent: "orchestrator", opened_at: "2026-03-04T17:00:00Z" }],
+  });
+  await answer("**/staff/handoffs/3", "GET", 200, {
+    handoff: { id: 3, status: "open", priority: "urgent", reason_code: "urgent", summary: "Synthetic summary", urgent_acknowledged: true },
+    messages: [],
+  });
+  return state;
+}
+
+async function fillStaffForm(page) {
+  await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
+  await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
+  await page.getByLabel(T.login.code).fill(CREDENTIALS.code);
+  await page.getByRole("button", { name: T.login.submit, exact: true }).click();
+}
+
+async function signInOnStaffForm(page) {
+  await page.goto("/app.html#/sign-in/staff");
+  await fillStaffForm(page);
+  await expect(h1(page, "Dashboard")).toBeVisible();
+}
+
+async function signInPatient(page) {
+  await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
+  await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
+  await page.goto("/app.html#/sign-in/patient");
+  await page.getByLabel("Phone number").fill("+910000000000");
+  await page.getByRole("button", { name: "Send code" }).click();
+  await page.getByLabel("Code", { exact: true }).fill("000000");
+  await page.getByRole("button", { name: "Verify" }).click();
+  await expect(h1(page, "Dashboard")).toBeVisible();
+}
+
+const signInAs = {
+  visitor: (page) => page.goto("/app.html"),
+  patient: signInPatient,
+  staff: async (page) => {
+    await stubStaff(page);
+    await signInOnStaffForm(page);
+  },
+  admin: async (page) => {
+    await stubAdmin(page);
+    await signInOnStaffForm(page);
+  },
+};
+
+// Moves inside the page, as a typed or pasted link does. A page load would sign the user out.
+const follow = (page, hash) => page.evaluate((to) => { window.location.hash = to; }, hash);
+
+async function oneMainOneHeading(page) {
+  await expect(page.locator("main:visible")).toHaveCount(1);
+  await expect(page.locator("h1:visible")).toHaveCount(1);
+}
+
+async function scan(page) {
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+}
+
+test.describe("menus", () => {
+  for (const role of Object.keys(MENU)) {
+    test(`${role} sees that role's menu and nothing else`, async ({ page }) => {
+      await signInAs[role](page);
+      await expect(menu(page).getByRole("link")).toHaveText(MENU[role]);
+      await expect(page.getByText(A.profile[role], { exact: true })).toBeVisible();
+      await expect(signOut(page)).toHaveCount(role === "visitor" ? 0 : 1);
+    });
+
+    test(`every ${role} menu entry opens a screen with one main and one h1`, async ({ page }) => {
+      await signInAs[role](page);
+      for (const label of MENU[role]) {
+        await menu(page).getByRole("link", { name: label, exact: true }).click();
+        await expect(menu(page).locator("[aria-current]")).toHaveText([label]);
+        await expect(page.getByRole("main")).toBeFocused();
+        await oneMainOneHeading(page);
+      }
+    });
+  }
+
+  test("the chat is the first screen, open without sign-in, with both sign-in entries", async ({ page }) => {
+    await page.goto("/app.html");
+    const main = page.getByRole("main");
+    await expect(h1(page, "Patient Chat")).toBeVisible();
+    await expect(main.getByRole("link", { name: A.chat.open })).toHaveAttribute("href", "/chat.html");
+    await main.getByRole("link", { name: "Staff sign-in" }).click();
+    await expect(h1(page, "Staff sign-in")).toBeVisible();
+    await page.goBack();
+    await main.getByRole("link", { name: "Patient sign-in" }).click();
+    await expect(h1(page, "Patient sign-in")).toBeVisible();
+  });
+
+  test("a screen that is not built says so and asks the API for nothing", async ({ page }) => {
+    const state = await stubStaff(page);
+    await signInOnStaffForm(page);
+    await expect.poll(() => state.calls).toEqual(["GET /branches/1"]);
+    await menu(page).getByRole("link", { name: "Patient Management" }).click();
+    await expect(page.getByText(A.soon.title)).toBeVisible();
+    expect(state.calls).toEqual(["GET /branches/1"]);
+  });
+
+  test("the admin screens are reached from their menu entries", async ({ page }) => {
+    await signInAs.admin(page);
+    for (const [entry, names] of Object.entries({
+      "Staff Management": ["users", "alerts"],
+      "Doctor Management": ["doctors", "shifts"],
+      Reports: ["reports", "monitoring", "audit"],
+      Settings: ["branches", "policies"],
+    })) {
+      await menu(page).getByRole("link", { name: entry, exact: true }).click();
+      await expect(sections(page, entry).getByRole("link")).toHaveText(names.map((n) => T.nav[n]));
+      for (const name of names) {
+        await sections(page, entry).getByRole("link", { name: T.nav[name], exact: true }).click();
+        await expect(sections(page, entry).locator('[aria-current="page"]')).toHaveText(T.nav[name]);
+        await expect(page).toHaveURL(new RegExp(`#/admin/${name}$`));
+        await oneMainOneHeading(page);
+        await expect(page.getByText(A.soon.title)).toHaveCount(0);
+      }
+    }
+  });
+});
+
+test.describe("a direct link to a screen of another role", () => {
+  test("staff opening an admin screen see an access message and no data (STF-05)", async ({ page }) => {
+    const admin = await stubAdmin(page);
+    const staff = await stubStaff(page); // registered last, so its sign-in answers
+    await signInOnStaffForm(page);
+    for (const id of Object.keys(T.nav)) {
+      await follow(page, `#/admin/${id}`);
+      await expect(h1(page, A.denied.title)).toBeVisible();
+      await oneMainOneHeading(page);
+    }
+    await expect(page.getByText("Clinic North")).toHaveCount(0);
+    expect(admin.calls).toEqual([]);
+    expect(staff.calls).toEqual(["GET /branches/1"]);
+  });
+
+  test("an admin opening a staff screen sees an access message and no appointment (STF-08)", async ({ page }) => {
+    const staff = await stubStaff(page);
+    await stubAdmin(page);
+    await signInOnStaffForm(page);
+    for (const id of ["schedule", "inbox"]) {
+      await follow(page, `#/staff/${id}`);
+      await expect(h1(page, A.denied.title)).toBeVisible();
+    }
+    await expect(page.getByText(PATIENT_ROW)).toHaveCount(0);
+    expect(staff.calls).toEqual([]);
+  });
+
+  test("a patient and a visitor get no staff or admin screen", async ({ page }) => {
+    const admin = await stubAdmin(page);
+    const staff = await stubStaff(page);
+    await page.goto("/app.html#/admin/users");
+    await expect(h1(page, A.denied.title)).toBeVisible();
+    await expect(page.getByText(A.denied.visitor)).toBeVisible();
+    await signInPatient(page);
+    for (const hash of ["#/admin/users", "#/staff/schedule"]) {
+      await follow(page, hash);
+      await expect(h1(page, A.denied.title)).toBeVisible();
+    }
+    expect([...admin.calls, ...staff.calls]).toEqual([]);
+  });
+
+  test("an address that is no screen says so", async ({ page }) => {
+    for (const hash of ["#/nowhere", "#/admin/constructor", "#/__proto__"]) {
+      await page.goto(`/app.html${hash}`);
+      await expect(h1(page, A.notFound.title)).toBeVisible();
+    }
+  });
+});
+
+test.describe("sessions", () => {
+  test("sign-out clears the screens and ends the server session", async ({ page }) => {
+    const state = await stubStaff(page);
+    await signInOnStaffForm(page);
+    await follow(page, "#/staff/schedule");
+    await expect(page.getByText(PATIENT_ROW)).toBeVisible();
+    await signOut(page).click();
+    await expect(h1(page, "Patient Chat")).toBeVisible();
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+    await expect(page.getByText(PATIENT_ROW)).toHaveCount(0);
+    expect(state.logouts).toEqual(["Bearer staff-token-1"]);
+    await page.goBack();
+    await expect(h1(page, A.denied.title)).toBeVisible();
+    await expect(page.getByText(PATIENT_ROW)).toHaveCount(0);
+  });
+
+  test("a sign-out the server does not confirm is reported", async ({ page }) => {
+    await stubStaff(page);
+    await page.route("**/staff/auth/logout", (route) => route.fulfill({ status: 503, json: {} }));
+    await signInOnStaffForm(page);
+    await signOut(page).click();
+    await expect(notes(page).getByRole("alert")).toHaveText(T.session.signOutFailed);
+  });
+
+  test("signing in as another role first signs out, and nothing of the first user is left", async ({ page }) => {
+    const staff = await stubStaff(page);
+    await signInOnStaffForm(page);
+    await follow(page, "#/staff/inbox");
+    await page.getByRole("button", { name: /Ticket 3/ }).click();
+    await page.getByLabel("Reply text").fill("Synthetic draft");
+    await follow(page, "#/sign-in/staff");
+    await expect(page.getByLabel(T.login.password)).toHaveCount(0); // no form while someone is signed in
+    await stubAdmin(page);
+    await page.route("**/staff/auth/logout", (route) => {
+      staff.logouts.push(route.request().headers().authorization);
+      return route.fulfill({ status: 204 });
+    });
+    await page.getByRole("button", { name: A.switchUser.submit }).click();
+    await fillStaffForm(page);
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.admin);
+    expect(staff.logouts).toEqual(["Bearer staff-token-1"]);
+    await expect(page.getByLabel("Reply text")).toHaveCount(0);
+    await expect(page.getByText(/Ticket 3/)).toHaveCount(0);
+  });
+
+  test("an answer of the session before is dropped, and starts no request in the next one", async ({ page }) => {
+    const staff = await stubStaff(page);
+    await signInOnStaffForm(page);
+    await follow(page, "#/staff/schedule");
+    let release;
+    staff.hold = (call) => (call.startsWith("POST") ? new Promise((resolve) => { release = resolve; }) : null);
+    // The screen loads its list again after this action. By then someone else is signed in.
+    await page.getByRole("button", { name: "No-show" }).click();
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await signOut(page).click();
+    const admin = await stubAdmin(page);
+    await follow(page, "#/sign-in/staff");
+    await fillStaffForm(page);
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.admin);
+    const before = staff.calls.length;
+    const answered = page.waitForResponse("**/staff/appointments/41/no-show");
+    release();
+    await answered;
+    await follow(page, "#/admin/branches");
+    await expect(page.getByText("Clinic North").first()).toBeVisible();
+    expect(staff.calls.length).toBe(before);
+    expect(staff.auth.every((value) => value === "Bearer staff-token-1")).toBe(true);
+    expect(admin.auth.every((value) => value === "Bearer admin-token-1")).toBe(true);
+  });
+
+  test("a 401 of the session before does not end the next one", async ({ page }) => {
+    const staff = await stubStaff(page);
+    let release;
+    await page.route("**/staff/calendar**", async (route) => {
+      await new Promise((resolve) => { release = resolve; });
+      return route.fulfill({ status: 401, json: { detail: { code: "session_expired" } } });
+    });
+    await signInOnStaffForm(page);
+    await follow(page, "#/staff/schedule");
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await signOut(page).click();
+    await follow(page, "#/sign-in/staff");
+    await fillStaffForm(page);
+    await expect(h1(page, "Dashboard")).toBeVisible();
+    const answered = page.waitForResponse("**/staff/calendar**");
+    release();
+    await answered;
+    await menu(page).getByRole("link", { name: "Appointments" }).click();
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.staff);
+    expect(staff.logouts).toHaveLength(1);
+  });
+
+  test("a sign-in answered after the form was left signs nobody in", async ({ page }) => {
+    const staff = await stubStaff(page);
+    let release;
+    await page.route("**/staff/auth/login", async (route) => {
+      await new Promise((resolve) => { release = resolve; });
+      return route.fallback();
+    });
+    await page.goto("/app.html#/sign-in/staff");
+    await fillStaffForm(page);
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await follow(page, "#/");
+    await expect(h1(page, "Patient Chat")).toBeVisible();
+    release();
+    await expect.poll(() => staff.logouts).toEqual(["Bearer staff-token-1"]);
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+  });
+
+  test("a session the server ended returns to the sign-in form with the reason", async ({ page }) => {
+    const state = await stubStaff(page);
+    await signInOnStaffForm(page);
+    state.expire = true;
+    await follow(page, "#/staff/schedule");
+    await expect(h1(page, "Staff sign-in")).toBeVisible();
+    await expect(notes(page).getByRole("alert")).toHaveText(T.session.expired);
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+  });
+
+  test("an idle session is signed out", async ({ page }) => {
+    await page.clock.install();
+    await stubStaff(page, { idle: 900 });
+    await signInOnStaffForm(page);
+    await page.clock.fastForward("16:00");
+    await expect(h1(page, "Staff sign-in")).toBeVisible();
+    await expect(notes(page).getByRole("alert")).toHaveText(T.session.idle);
+  });
+
+  test("a role with no menu here is refused and its session is ended", async ({ page }) => {
+    const state = await stubAdmin(page, { role: "privacy_officer" });
+    await page.goto("/app.html#/sign-in/staff");
+    await fillStaffForm(page);
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText(A.signIn.unsupported);
+    expect(state.logouts).toEqual(["Bearer admin-token-1"]);
+    expect(await page.getByLabel(T.login.password).inputValue()).toBe("");
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+  });
+
+  test("a refused sign-in keeps the email and clears the password", async ({ page }) => {
+    await stubAdmin(page, { loginStatus: 401 });
+    await page.goto("/app.html#/sign-in/staff");
+    await fillStaffForm(page);
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText(T.errors.invalid_credentials);
+    expect(await page.getByLabel(T.login.email).inputValue()).toBe(CREDENTIALS.email);
+    expect(await page.getByLabel(T.login.password).inputValue()).toBe("");
+  });
+
+  test("a reload signs the user out", async ({ page }) => {
+    await signInAs.staff(page);
+    await page.reload();
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+    expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+  });
+
+  test("an inbox draft is kept while another screen is open", async ({ page }) => {
+    await signInAs.staff(page);
+    await follow(page, "#/staff/inbox");
+    await page.getByRole("button", { name: /Ticket 3/ }).click();
+    await page.getByLabel("Reply text").fill("Synthetic draft");
+    await menu(page).getByRole("link", { name: "Dashboard" }).click();
+    await expect(page.getByLabel("Reply text")).toBeHidden();
+    await oneMainOneHeading(page);
+    await follow(page, "#/staff/inbox");
+    await expect(page.getByLabel("Reply text")).toHaveValue("Synthetic draft");
+  });
+
+  test("sign-out asks first while a new account's one-time secret is open", async ({ page }) => {
+    const U = T.users;
+    const state = await stubAdmin(page);
+    await signInOnStaffForm(page);
+    await follow(page, "#/admin/users");
+    await page.getByRole("button", { name: U.add, exact: true }).click();
+    const form = page.getByRole("form", { name: U.addTitle });
+    await form.getByLabel(U.fieldName).fill("New Account");
+    await form.getByLabel(U.fieldEmail).fill("new.account@example.test");
+    await form.getByLabel(U.fieldPassword).fill("not-a-real-password-2");
+    await form.getByLabel(U.fieldRole).selectOption({ label: U.roles.admin });
+    await form.getByRole("button", { name: T.common.save, exact: true }).click();
+    await expect(page.getByRole("button", { name: U.enrolShow })).toBeVisible();
+    await menu(page).getByRole("link", { name: "Dashboard" }).click();
+    await signOut(page).click();
+    await expect(page.getByRole("button", { name: U.signOutKeep })).toBeFocused();
+    expect(state.logouts).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(signOut(page)).toBeFocused();
+    await signOut(page).click();
+    await page.getByRole("button", { name: U.signOutYes }).click();
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+    expect(state.logouts).toHaveLength(1);
+    expect((await page.content()).includes(ENROLMENT.totp_secret)).toBe(false);
+  });
+});
+
+test.describe("phone", () => {
+  test.use({ viewport: PHONE });
+  const toggle = (page) => page.getByRole("button", { name: A.shell.menu, exact: true });
+
+  test("the drawer works by keyboard alone", async ({ page }) => {
+    await signInAs.staff(page);
+    await expect(menu(page)).toBeHidden();
+    await toggle(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(menu(page).getByRole("link").first()).toBeFocused();
+    await expect(page.getByText(EMERGENCY)).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(menu(page)).toBeHidden();
+    await expect(toggle(page)).toBeFocused();
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(h1(page, "Appointments")).toBeVisible();
+    await expect(menu(page)).toBeHidden();
+    await expect(page.getByRole("main")).toBeFocused();
+  });
+
+  test("while the drawer is open the page behind it cannot be reached", async ({ page }) => {
+    await signInAs.staff(page);
+    await toggle(page).click();
+    await expect(page.locator("main")).toHaveAttribute("inert", "");
+    await page.setViewportSize(DESKTOP);
+    await expect(page.locator("main")).not.toHaveAttribute("inert", "");
+    await expect(menu(page)).toBeVisible();
+    await expect(toggle(page)).toBeHidden();
+  });
+});
+
+for (const [size, viewport] of Object.entries({ phone: PHONE, desktop: DESKTOP })) {
+  test.describe(`accessibility at ${size} width (NFR-17)`, () => {
+    test.use({ viewport });
+
+    for (const [role, screens] of Object.entries({
+      visitor: ["#/", "#/sign-in/patient", "#/sign-in/staff", "#/admin/users", "#/nowhere"],
+      patient: ["#/patient/dashboard", "#/patient/privacy"],
+      staff: ["#/staff/dashboard", "#/staff/schedule", "#/staff/inbox", "#/sign-in/staff"],
+      admin: ["#/admin/dashboard", ...Object.keys(T.nav).map((id) => `#/admin/${id}`)],
+    })) {
+      test(`${role} screens: no serious violation, emergency line shown, no sideways scroll`, async ({ page }) => {
+        test.slow();
+        await signInAs[role](page);
+        for (const hash of screens) {
+          await follow(page, hash);
+          await expect(page.locator("h1:visible")).toHaveCount(1);
+          await expect(page.getByText(A.shell.loading)).toHaveCount(0);
+          await expect(page.getByText(EMERGENCY)).toBeInViewport();
+          await expect(page).toHaveTitle(/ · Clinic Management System$/);
+          await scan(page);
+          expect(await page.evaluate(() => [document.documentElement, document.querySelector("main")].map((el) => el.scrollWidth > el.clientWidth)), hash).toEqual([false, false]);
+        }
+      });
+    }
+
+    test("the skip link is the first stop and moves to the content without changing the address", async ({ page }) => {
+      await page.goto("/app.html");
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("link", { name: A.shell.skip })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("main")).toBeFocused();
+      expect(new URL(page.url()).hash).toBe("");
+    });
+  });
+}
+
+test("the open drawer has no serious accessibility violation", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await signInAs.admin(page);
+  await page.getByRole("button", { name: A.shell.menu, exact: true }).click();
+  await scan(page);
+});

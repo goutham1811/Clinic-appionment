@@ -1,1 +1,10 @@
 @import "tailwindcss";
+
+/* The unified shell's colours (src/app): dark-blue sidebar, white and light-blue page. */
+@theme {
+  --color-nav: #0f2a4a;
+  --color-nav-active: #1d4373;
+  --color-page: #f2f7fd;
+  --color-line: #c9dbef;
+  --color-accent: #1d5fa8;
+}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError } from "./api.js";
+import { ApiError } from "./api.js";
+import { useApi } from "./api-context.js";
 
 // The server sends UTC; staff see branch time, in the branch's own timezone, with the full date.
 const when = (iso, timeZone) =>
@@ -14,6 +15,7 @@ const when = (iso, timeZone) =>
   }).format(new Date(iso));
 
 function Ticket({ id, timeZone, onChanged }) {
+  const api = useApi();
   const [ticket, setTicket] = useState(null);
   // A load error replaces the ticket; a failed reply or acknowledge is shown beside it.
   const [error, setError] = useState("");
@@ -29,7 +31,7 @@ function Ticket({ id, timeZone, onChanged }) {
       setTicket(null);
       setError(e instanceof ApiError && e.status === 404 ? "No such request." : e.message);
     }
-  }, [id]);
+  }, [api, id]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -101,7 +103,9 @@ function Ticket({ id, timeZone, onChanged }) {
   );
 }
 
-export default function Inbox({ active, timeZone, branchError }) {
+// `as` is the element around the screen: the unified shell has its own <main>.
+export default function Inbox({ active, timeZone, branchError, as: Wrapper = "main" }) {
+  const api = useApi();
   const [handoffs, setHandoffs] = useState([]);
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
@@ -113,7 +117,7 @@ export default function Inbox({ active, timeZone, branchError }) {
     } catch (e) {
       setError(e.message);
     }
-  }, []);
+  }, [api]);
 
   // The Inbox stays mounted while another tab is shown, so the selected ticket and the reply draft
   // survive a tab switch. The ticket list is refreshed each time the Inbox is shown again.
@@ -122,7 +126,7 @@ export default function Inbox({ active, timeZone, branchError }) {
   }, [active, load]);
 
   return (
-    <main hidden={!active} className="mx-auto max-w-5xl space-y-4 p-4">
+    <Wrapper hidden={!active} className="mx-auto max-w-5xl space-y-4 p-4">
       <h1 className="text-xl font-semibold">Inbox</h1>
       {branchError && <p role="alert" className="text-sm text-red-700">{branchError}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
@@ -143,6 +147,6 @@ export default function Inbox({ active, timeZone, branchError }) {
         </ul>
         {selected && <Ticket key={selected} id={selected} timeZone={timeZone} onChanged={load} />}
       </div>
-    </main>
+    </Wrapper>
   );
 }

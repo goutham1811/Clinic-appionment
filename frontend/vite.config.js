@@ -8,9 +8,9 @@ const backend = process.env.BACKEND_URL ?? "http://localhost:8000";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // Four pages: the staff portal (index.html), the patient chat (chat.html), the patient privacy pages (privacy.html) and the admin portal (admin.html).
+  // Five pages: the unified application (app.html, decision 59) and the four it will replace: the staff portal (index.html), the patient chat (chat.html), the patient privacy pages (privacy.html) and the admin portal (admin.html).
   build: {
-    rollupOptions: { input: { main: resolve(import.meta.dirname, "index.html"), chat: resolve(import.meta.dirname, "chat.html"), privacy: resolve(import.meta.dirname, "privacy.html"), admin: resolve(import.meta.dirname, "admin.html") } },
+    rollupOptions: { input: { app: resolve(import.meta.dirname, "app.html"), main: resolve(import.meta.dirname, "index.html"), chat: resolve(import.meta.dirname, "chat.html"), privacy: resolve(import.meta.dirname, "privacy.html"), admin: resolve(import.meta.dirname, "admin.html") } },
   },
   server: {
     port: 5173,
