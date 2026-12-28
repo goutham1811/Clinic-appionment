@@ -18,7 +18,7 @@ export default defineConfig({
     proxy: {
       "^/admin/": backend,
       ...Object.fromEntries(
-      ["/staff", "/services", "/branches", "/assistant", "/auth", "/profiles", "/account", "/holds", "/pending-actions"].map((p) => [p, backend]),
+      ["/staff", "/services", "/branches", "/assistant", "/auth", "/profiles", "/account", "/holds", "/pending-actions", "/handoffs"].map((p) => [p, backend]),
       ),
     },
   },
