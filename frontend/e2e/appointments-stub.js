@@ -56,7 +56,11 @@ export async function stubAppointments(page, { rows = ROWS, waiting = null } = {
     if (path === "/availability") return { json: { slots: state.slots, truncated: false, coverage: { message: null } } };
     if (root === "appointments" && verb === "cancel") return stage("cancel", id, find(id).label);
     if (root === "appointments" && verb === "reschedule") return stage("reschedule", id, state.slots.find((s) => s.slot_token === body.slot_token).label);
-    if (verb === "discard") return settle("", () => {});
+    if (verb === "discard") {
+      const json = { ...state.waiting, status: "discarded" };
+      state.waiting = null;
+      return { json };
+    }
     if (verb === "hold-again") {
       state.waiting = HELD;
       return { status: 201, json: HELD };

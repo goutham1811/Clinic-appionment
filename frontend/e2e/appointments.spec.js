@@ -47,8 +47,8 @@ async function open(page, options) {
   return state;
 }
 
-async function chooseTime(page) {
-  await act(page, M.reschedule).click();
+async function chooseTime(page, label = VISIT) {
+  await act(page, M.reschedule, label).click();
   await expect(picker(page).getByLabel(M.picker.date)).toBeFocused();
   await picker(page).getByLabel(M.picker.date).fill("2026-03-06");
   await button(picker(page), M.picker.show).click();
@@ -139,6 +139,22 @@ test.describe("calendar", () => {
     await expect(main(page).getByText(fill(M.month.none, { month: "May 2026" }))).toBeVisible();
   });
 
+  test("moves to a month with matches when a filter or a new time empties the shown one", async ({ page }) => {
+    await open(page);
+    await button(page, M.calendar).click();
+    const month = (name) => page.getByRole("table", { name });
+    await expect(month("March 2026")).toBeVisible();
+    await page.getByLabel(M.from).fill("2026-04-01");
+    await expect(month("April 2026")).toBeVisible();
+    await expect(items(page)).toHaveText([new RegExp(NEXT_MONTH)]);
+    await button(page, M.clear).click();
+    await expect(month("April 2026")).toBeVisible();
+    await chooseTime(page, NEXT_MONTH);
+    await button(asked(page, "reschedule"), W.reschedule.yes).click();
+    await expect(month("March 2026")).toBeVisible();
+    await expect(item(page, NEW_TIME)).toHaveCount(1);
+  });
+
   test("obeys the filters and shows a cancellation made from it", async ({ page }) => {
     await open(page);
     await page.getByLabel(M.status, { exact: true }).selectOption("confirmed");
@@ -182,6 +198,20 @@ test.describe("cancel and reschedule", () => {
     expect(posts(state).filter((c) => c.endsWith("/discard"))).toHaveLength(2);
     expect(posts(state).filter((c) => c.endsWith("/confirm"))).toHaveLength(0);
   });
+
+  for (const type of ["cancel", "reschedule", "booking"]) {
+    test(`letting go of a ${type} already confirmed elsewhere does not claim it was undone`, async ({ page }) => {
+      const waiting = { ...HELD, type };
+      const state = await open(page, { waiting });
+      await expect(asked(page, type)).toBeVisible();
+      state.waiting = null;
+      state.answers[`POST /${type === "booking" ? "holds" : "pending-actions"}/90/discard`] = [{ json: { ...waiting, status: "confirmed" } }];
+      await button(asked(page, type), W[type].keep).click();
+      await expect(said(page, W.alreadyConfirmed)).toBeVisible();
+      await expect(page.getByText(W[type].discarded)).toHaveCount(0);
+      await expect(asked(page, type)).toHaveCount(0);
+    });
+  }
 
   test("reschedule sends only the backend's slot token and moves after Confirm", async ({ page }) => {
     const state = await open(page);

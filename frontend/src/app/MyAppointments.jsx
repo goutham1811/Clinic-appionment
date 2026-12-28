@@ -208,13 +208,19 @@ export default function MyAppointments({ heading, call }) {
         onRefused: (e) => setLapsed(e.detail?.hold_again_available === true ? held : null),
       }),
     );
-  const discard = () => run(() => send(`${base}/discard`, { done: () => t.waiting[held.type].discarded }));
+  // A request already confirmed elsewhere is answered as it is, not discarded.
+  const discard = () =>
+    run(() => send(`${base}/discard`, { done: (result) => (result.status === "confirmed" ? t.waiting.alreadyConfirmed : t.waiting[held.type].discarded) }));
   const holdAgain = () => run(() => send(`${base}/hold-again`, { focus: "waiting", onRefused: () => setLapsed(null) }));
 
   const set = (name) => (value) => setFilters((f) => ({ ...f, [name]: value }));
   // Dates are the branch's own "YYYY-MM-DD", so they compare as text.
-  const matching = (rows ?? []).filter(
-    (row) => (!filters.status || row.status === filters.status) && (!filters.from || row.date >= filters.from) && (!filters.to || row.date <= filters.to),
+  const matching = useMemo(
+    () =>
+      (rows ?? []).filter(
+        (row) => (!filters.status || row.status === filters.status) && (!filters.from || row.date >= filters.from) && (!filters.to || row.date <= filters.to),
+      ),
+    [rows, filters],
   );
 
   const renderRows = (list) => (

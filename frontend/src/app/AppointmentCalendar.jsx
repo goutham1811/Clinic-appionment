@@ -31,12 +31,23 @@ function weeksOf(month) {
   );
 }
 
+// The month of the next appointment that can still change, or else of the latest one.
+const openingMonth = (rows) => (rows.find((row) => row.can_change) ?? rows.at(-1)).date.slice(0, 7);
+
 // One month of appointments as a table. A date with appointments is a button that narrows the list under
-// the table to that day; the list says in words all that the table shows.
+// the table to that day; the list says in words all that the table shows. When `rows` changes and leaves the
+// shown month empty, the calendar moves to a month that has some, so `rows` must keep its identity between.
 export default function AppointmentCalendar({ rows, renderRows }) {
-  // Opens at the next appointment that can still change, or else at the latest one.
-  const [month, setMonth] = useState(() => (rows.find((row) => row.can_change) ?? rows.at(-1)).date.slice(0, 7));
+  const [month, setMonth] = useState(() => openingMonth(rows));
   const [chosen, setChosen] = useState(null);
+  const [seen, setSeen] = useState(rows);
+  if (rows !== seen) {
+    setSeen(rows);
+    if (!rows.some((row) => row.date.startsWith(month))) {
+      setMonth(openingMonth(rows));
+      setChosen(null);
+    }
+  }
   const go = (by) => {
     setMonth(step(month, by));
     setChosen(null);

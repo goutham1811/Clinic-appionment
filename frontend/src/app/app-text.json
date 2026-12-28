@@ -141,6 +141,7 @@
     "waiting": {
       "body": "{service} with {doctor}, {label}.",
       "ends": "If you do not confirm in the next few minutes, this request ends and nothing changes.",
+      "alreadyConfirmed": "This request was already confirmed. The list below shows what is booked now.",
       "cancel": { "title": "Cancel this appointment?", "keep": "Keep my appointment", "yes": "Confirm cancellation", "discarded": "Your appointment is not cancelled." },
       "reschedule": { "title": "Move your appointment to this time?", "keep": "Keep the current time", "yes": "Confirm new time", "discarded": "Your appointment stays at its current time." },
       "booking": { "title": "Confirm this booking?", "keep": "Release this time", "yes": "Confirm booking", "discarded": "This time has been released.", "holdAgain": "Hold this time again" }
