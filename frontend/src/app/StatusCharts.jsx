@@ -88,15 +88,15 @@ const Figure = ({ title, head, rows, children }) => (
   </figure>
 );
 
-const Nothing = ({ title }) => (
+const Nothing = ({ title, none }) => (
   <Figure title={title}>
-    <p>{t.none}</p>
+    <p>{none}</p>
   </Figure>
 );
 
 // One bar for each status.
-export function StatusChart({ title, counts }) {
-  if (counts.appointments === 0) return <Nothing title={title} />;
+export function StatusChart({ title, counts, none = t.none }) {
+  if (counts.appointments === 0) return <Nothing title={title} none={none} />;
   const numbers = byStatus(counts);
   const largest = Math.max(...Object.values(numbers), 1);
   const rows = [
@@ -119,22 +119,23 @@ export function StatusChart({ title, counts }) {
   );
 }
 
-// One bar for each branch, in parts by status, all to the scale of the busiest branch.
-export function BranchStatusChart({ branches }) {
-  const largest = Math.max(...branches.map((branch) => branch.counts.appointments));
-  if (largest === 0) return <Nothing title={t.byBranch} />;
-  const lines = branches.map((branch) => ({ ...branch, numbers: byStatus(branch.counts) }));
-  const rows = lines.map(({ branch_id, name, numbers, counts }) => ({
-    key: branch_id,
+// One bar for each line ({ key, name, counts }), in parts by status, all to the scale of the busiest one.
+// `head` says what a line is, over the names in the table.
+export function StackedStatusChart({ title, head, lines, none }) {
+  const largest = Math.max(...lines.map((line) => line.counts.appointments));
+  if (largest === 0) return <Nothing title={title} none={none} />;
+  const bars = lines.map((line) => ({ ...line, numbers: byStatus(line.counts) }));
+  const rows = bars.map(({ key, name, numbers, counts }) => ({
+    key,
     name,
     numbers: [...STATUSES.map((status) => numbers[status]), counts.appointments],
   }));
   return (
-    <Figure title={t.byBranch} head={[text.dashboard.branches.branch, ...STATUSES.map((status) => t.statuses[status]), t.total]} rows={rows}>
-      {lines.map(({ branch_id, name, numbers, counts }) => {
+    <Figure title={title} head={[head, ...STATUSES.map((status) => t.statuses[status]), t.total]} rows={rows}>
+      {bars.map(({ key, name, numbers, counts }) => {
         let from = 0;
         return (
-          <div key={branch_id} className="space-y-1">
+          <div key={key} className="space-y-1">
             <p className="flex flex-wrap justify-between gap-x-4">
               <span className="min-w-0 break-words font-medium">{name}</span>
               <span>{fill(t.item, { status: t.total, count: count(counts.appointments) })}</span>
@@ -164,3 +165,7 @@ export function BranchStatusChart({ branches }) {
     </Figure>
   );
 }
+
+export const BranchStatusChart = ({ branches, title = t.byBranch, none = t.none }) => (
+  <StackedStatusChart title={title} head={text.dashboard.branches.branch} lines={branches.map(({ branch_id, name, counts }) => ({ key: branch_id, name, counts }))} none={none} />
+);

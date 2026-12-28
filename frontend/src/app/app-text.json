@@ -33,6 +33,29 @@
     "title": "Coming soon",
     "body": "This screen is not ready yet."
   },
+  "adminAppointments": {
+    "title": "Appointments",
+    "intro": "Counts only, for each branch, status and date. No appointment and no patient is shown here.",
+    "today": {
+      "title": "Today",
+      "failed": "We could not load today's figures. Try again."
+    },
+    "period": {
+      "title": "Choose the days",
+      "formLabel": "Days to count",
+      "from": "From (first day)",
+      "to": "To (last day, included)",
+      "show": "Show counts",
+      "failed": "We could not load the figures for these days. Try again.",
+      "shown": "From {from} to {to}, both days included.",
+      "byBranch": "Appointments on these days by status, for each branch",
+      "allBranches": "Appointments on these days by status, all branches together",
+      "byDate": "Appointments by date and status, all branches together",
+      "date": "Date",
+      "byDateLimit": "Choose {max} days or fewer to see the counts for each date.",
+      "none": "No appointments on these days."
+    }
+  },
   "dashboard": {
     "title": "Dashboard",
     "failed": "We could not load these figures. Try again.",
