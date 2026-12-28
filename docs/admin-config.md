@@ -18,6 +18,27 @@ two charts from `GET /admin/dashboard`, each chart with the same figures as a ta
 activity" panel reads `GET /admin/audit` and lists changes to settings only, never appointment,
 booking, account, handoff, consent or privacy events.
 
+The unified app groups the same admin screens under these menu entries (issue #232); an entry with
+more than one screen has links between them at the top of the page:
+
+| Menu entry | Screens |
+|---|---|
+| Appointments | counts only, below |
+| Staff Management | Users |
+| Doctor Management | Doctors |
+| Services and Pricing | Services and prices |
+| Reports | Reports, Monitoring |
+| Privacy Management | Retention, the privacy notice, Audit log |
+| Settings | Branches, Shifts, Policies, Alerts |
+
+Break-glass access is not in the menu: the API refuses it to an admin.
+
+Appointments (`#/admin/appointments`, only there) shows counts and never an appointment or a patient
+(plan decision 34, STF-08). Today's counts by branch and by status come from `GET /admin/dashboard`.
+A period's counts by branch, status and date come from `GET /admin/reports`, which gives one total per
+period, so the chart by date asks once per day and is drawn for periods of 2 to 14 days. Every chart
+has the same figures as a table.
+
 Screens (issue #171): the admin portal is `frontend/admin.html` (`/admin.html` in the dev server). It
 signs in through `POST /staff/auth/login` with the authenticator code and takes only the `admin`
 role. Branches (add, edit, staffed hours, activate and deactivate, with the `missing` reasons in

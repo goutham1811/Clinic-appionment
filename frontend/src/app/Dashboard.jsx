@@ -65,7 +65,7 @@ export const AnswerState = ({ answer, failed }) => (
 
 // The page itself. The areas are loaded on first use, after the shell has put focus on the content, so
 // the heading takes it from there, but never from somewhere the user has moved to since.
-export function DashboardPage({ heading, children }) {
+export function DashboardPage({ heading, title = t.title, children }) {
   useEffect(() => {
     const at = document.activeElement;
     if (at === document.body || at === heading.current.closest("main")) heading.current.focus();
@@ -73,7 +73,7 @@ export function DashboardPage({ heading, children }) {
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold text-nav focus:outline-none">
-        {t.title}
+        {title}
       </h1>
       {children}
     </div>

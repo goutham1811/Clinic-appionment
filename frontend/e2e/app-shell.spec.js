@@ -189,8 +189,8 @@ test.describe("menus", () => {
       for (const label of MENU[role]) {
         await menu(page).getByRole("link", { name: label, exact: true }).click();
         await expect(menu(page).locator("[aria-current]")).toHaveText([label]);
-        // The privacy screens, My Appointments and the staff and admin dashboards start at their heading; the others at the content.
-        const atHeading = ["Privacy", "My Appointments"].includes(label) || (label === "Dashboard" && role !== "patient");
+        // The privacy screens, My Appointments, the admin's Appointments and the staff and admin dashboards start at their heading; the others at the content.
+        const atHeading = ["Privacy", "My Appointments"].includes(label) || (label === "Dashboard" && role !== "patient") || (label === "Appointments" && role === "admin");
         await expect(atHeading ? page.locator("h1:visible") : page.getByRole("main")).toBeFocused();
         await oneMainOneHeading(page);
       }
@@ -219,24 +219,57 @@ test.describe("menus", () => {
     expect(state.calls).toHaveLength(3);
   });
 
-  test("the admin screens are reached from their menu entries", async ({ page }) => {
+  test("the admin screens are reached from their menu entries, and none is dropped", async ({ page }) => {
     await signInAs.admin(page);
+    const titles = { ...T.nav, notice: L.notice.title };
+    const reached = [];
     for (const [entry, names] of Object.entries({
-      "Staff Management": ["users", "alerts"],
-      "Doctor Management": ["doctors", "shifts"],
-      Reports: ["reports", "monitoring", "audit"],
-      Settings: ["branches", "policies"],
+      "Staff Management": ["users"],
+      "Doctor Management": ["doctors"],
+      "Services and Pricing": ["services"],
+      Reports: ["reports", "monitoring"],
+      "Privacy Management": ["retention", "notice", "audit"],
+      Settings: ["branches", "shifts", "policies", "alerts"],
     })) {
       await menu(page).getByRole("link", { name: entry, exact: true }).click();
-      await expect(sections(page, entry).getByRole("link")).toHaveText(names.map((n) => T.nav[n]));
+      const links = sections(page, entry).getByRole("link");
+      await expect(links).toHaveText(names.length > 1 ? names.map((n) => titles[n]) : []);
       for (const name of names) {
-        await sections(page, entry).getByRole("link", { name: T.nav[name], exact: true }).click();
-        await expect(sections(page, entry).locator('[aria-current="page"]')).toHaveText(T.nav[name]);
+        if (names.length > 1) {
+          await links.filter({ hasText: titles[name] }).click();
+          await expect(sections(page, entry).locator('[aria-current="page"]')).toHaveText(titles[name]);
+        }
+        await expect(menu(page).locator("[aria-current]")).toHaveText([entry]);
         await expect(page).toHaveURL(new RegExp(`#/admin/${name}$`));
+        await expect(page.getByText(A.shell.loading)).toHaveCount(0);
         await oneMainOneHeading(page);
         await expect(page.getByText(A.soon.title)).toHaveCount(0);
+        reached.push(name);
       }
     }
+    expect(reached.toSorted()).toEqual([...Object.keys(T.nav), "notice"].toSorted());
+  });
+
+  test("the admin reads the privacy notice there, with no break-glass access and no patient's privacy page", async ({ page }) => {
+    await signInAs.admin(page);
+    await menu(page).getByRole("link", { name: "Privacy Management", exact: true }).click();
+    await sections(page, "Privacy Management").getByRole("link", { name: L.notice.title, exact: true }).click();
+    await expect(h1(page, L.notice.title)).toBeFocused();
+    await expect(page.getByRole("main")).toContainText(L.notice.paragraphs[0]);
+    await expect(page.getByRole("main").locator("button, input")).toHaveCount(0);
+    for (const view of ["memory", "delete", "sms"]) {
+      await follow(page, `#/privacy/${view}`);
+      await expect(h1(page, A.denied.title)).toBeVisible();
+    }
+  });
+
+  test("Staff Schedule opens the staff schedule and inbox", async ({ page }) => {
+    await signInAs.staff(page);
+    await menu(page).getByRole("link", { name: "Staff Schedule", exact: true }).click();
+    await expect(page).toHaveURL(/#\/staff\/schedule$/);
+    await expect(page.getByText(PATIENT_ROW)).toBeVisible();
+    await expect(sections(page, "Staff Schedule").getByRole("link")).toHaveText(["Schedule", "Inbox"]);
+    await expect(page.getByText(A.soon.title)).toHaveCount(0);
   });
 });
 
@@ -246,7 +279,7 @@ test.describe("a direct link to a screen of another role", () => {
     const staff = await stubStaff(page); // registered last, so its sign-in answers
     await signInOnStaffForm(page);
     await expect.poll(() => staff.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard", "GET /staff/handoffs"]); // their own dashboard, before leaving it
-    for (const id of Object.keys(T.nav)) {
+    for (const id of [...Object.keys(T.nav), "appointments", "notice"]) {
       await follow(page, `#/admin/${id}`);
       await expect(h1(page, A.denied.title)).toBeVisible();
       await oneMainOneHeading(page);
@@ -300,7 +333,7 @@ test.describe("sessions", () => {
     await expect(h1(page, "Patient Chat")).toBeVisible();
     await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
     await expect(page.getByText(PATIENT_ROW)).toHaveCount(0);
-    expect(state.logouts).toEqual(["Bearer staff-token-1"]);
+    await expect.poll(() => state.logouts).toEqual(["Bearer staff-token-1"]);
     await page.goBack();
     await expect(h1(page, A.denied.title)).toBeVisible();
     await expect(page.getByText(PATIENT_ROW)).toHaveCount(0);
@@ -330,7 +363,7 @@ test.describe("sessions", () => {
     await page.getByRole("button", { name: A.switchUser.submit }).click();
     await fillStaffForm(page);
     await expect(menu(page).getByRole("link")).toHaveText(MENU.admin);
-    expect(staff.logouts).toEqual(["Bearer staff-token-1"]);
+    await expect.poll(() => staff.logouts).toEqual(["Bearer staff-token-1"]);
     await expect(page.getByLabel("Reply text")).toHaveCount(0);
     await expect(page.getByText(/Ticket 3/)).toHaveCount(0);
   });
@@ -379,7 +412,7 @@ test.describe("sessions", () => {
     await answered;
     await menu(page).getByRole("link", { name: "Appointments" }).click();
     await expect(menu(page).getByRole("link")).toHaveText(MENU.staff);
-    expect(staff.logouts).toHaveLength(1);
+    await expect.poll(() => staff.logouts).toHaveLength(1);
   });
 
   test("a sign-in answered after the form was left signs nobody in", async ({ page }) => {
@@ -425,7 +458,7 @@ test.describe("sessions", () => {
     await page.goto("/app.html#/sign-in/staff");
     await fillStaffForm(page);
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(A.signIn.unsupported);
-    expect(state.logouts).toEqual(["Bearer admin-token-1"]);
+    await expect.poll(() => state.logouts).toEqual(["Bearer admin-token-1"]);
     expect(await page.getByLabel(T.login.password).inputValue()).toBe("");
     await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
   });
@@ -480,7 +513,7 @@ test.describe("sessions", () => {
     await signOut(page).click();
     await page.getByRole("button", { name: U.signOutYes }).click();
     await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
-    expect(state.logouts).toHaveLength(1);
+    await expect.poll(() => state.logouts).toHaveLength(1);
     expect((await page.content()).includes(ENROLMENT.totp_secret)).toBe(false);
   });
 });
@@ -827,7 +860,7 @@ for (const [size, viewport] of Object.entries({ phone: PHONE, desktop: DESKTOP }
       visitor: ["#/", "#/privacy/notice", "#/privacy/memory", "#/sign-in/patient", "#/sign-in/staff", "#/admin/users", "#/nowhere"],
       patient: ["#/patient/dashboard", ...Object.keys(PRIVACY).map((view) => `#/privacy/${view}`)],
       staff: ["#/staff/dashboard", "#/staff/schedule", "#/staff/inbox", "#/privacy/notice", "#/sign-in/staff"],
-      admin: ["#/admin/dashboard", ...Object.keys(T.nav).map((id) => `#/admin/${id}`)],
+      admin: ["#/admin/dashboard", "#/admin/appointments", "#/admin/notice", ...Object.keys(T.nav).map((id) => `#/admin/${id}`)],
     })) {
       test(`${role} screens: no serious violation, emergency line shown, no sideways scroll`, async ({ page }) => {
         test.slow();

@@ -69,7 +69,7 @@ test.describe("sign-in", () => {
     await signIn(page);
     await page.getByRole("button", { name: T.site.signOut }).click();
     await expect(heading(page, T.login.title)).toBeFocused();
-    expect(api.logouts).toHaveLength(1);
+    await expect.poll(() => api.logouts).toHaveLength(1);
     expect(api.logouts[0] === `Bearer ${TOKEN}`).toBe(true);
     await expect(page.getByText("Clinic North")).toHaveCount(0);
   });
