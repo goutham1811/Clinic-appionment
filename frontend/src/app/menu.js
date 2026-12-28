@@ -1,9 +1,10 @@
 import adminText from "../admin/admin-text.json";
 import legal from "../legal-text.json";
+import text from "./app-text.json";
 
 // The one role-to-menu table. A menu entry has one or more screens, and its link opens the first. A
 // screen with a `view` is an existing one, mounted by that role's area; one with a `privacy` page is
-// mounted by PrivacyScreen; any other is "coming soon".
+// mounted by PrivacyScreen; one with `appointments` is MyAppointments; any other is "coming soon".
 // This is presentation only: the server checks the role on every request (plan section 12).
 const entry = (label, path) => ({ label, screens: [{ path, title: label }] });
 const group = (label, area, views, titles) => ({
@@ -29,7 +30,7 @@ export const MENUS = {
   patient: [
     entry("Dashboard", "patient/dashboard"),
     entry("Patient Chat", "patient/chat"),
-    entry("My Appointments", "patient/appointments"),
+    { label: "My Appointments", screens: [{ path: "patient/appointments", title: text.appointments.title, appointments: true }] },
     privacy("memory", "delete", "sms", "notice"),
   ],
   staff: [

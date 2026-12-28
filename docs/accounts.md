@@ -15,6 +15,12 @@ Plan sections 6, 9.7 and 12 (D3, D10, D15, D23, D30). Rules live in `backend/app
   The client cannot send `is_minor` or a consent time. A minor needs `guardian_consent: true`, is
   stored with the consent time, and can never be the account's own (`self`) profile. Anonymous
   and unverified accounts cannot add profiles.
+- `GET /appointments` lists the account's own appointments, past and cancelled ones included: doctor,
+  service, branch, status, and the date and time in the branch's timezone. `can_change` says whether
+  it is confirmed and has not started; the change itself is still checked against the policies. It
+  returns no patient name and no profile. A signed-in staff member or admin gets `403`, no session
+  `401`. The unified app's My Appointments screen shows it, and reschedules and cancels through the
+  existing routes: a change is requested first and made only by Confirm.
 - `GET /appointments/{id}` shows an own appointment (doctor, date, time). Someone else's is `404`.
 - `PUT /account/phone` always answers `403`: a patient or the chat never changes a number.
 

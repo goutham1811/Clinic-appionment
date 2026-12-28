@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { CREDENTIALS, ENROLMENT, T, stubAdmin } from "./admin-stub.js";
+import { stubAppointments } from "./appointments-stub.js";
 import { NORTH } from "./dashboard-stub.js";
 
 // The unified shell (issue #217, decision 59): one page, one sidebar per role, the existing staff and
@@ -182,12 +183,13 @@ test.describe("menus", () => {
     });
 
     test(`every ${role} menu entry opens a screen with one main and one h1`, async ({ page }) => {
+      if (role === "patient") await stubAppointments(page);
       await signInAs[role](page);
       for (const label of MENU[role]) {
         await menu(page).getByRole("link", { name: label, exact: true }).click();
         await expect(menu(page).locator("[aria-current]")).toHaveText([label]);
-        // The privacy screens and the staff and admin dashboards start at their heading; the others at the content.
-        const atHeading = label === "Privacy" || (label === "Dashboard" && role !== "patient");
+        // The privacy screens, My Appointments and the staff and admin dashboards start at their heading; the others at the content.
+        const atHeading = ["Privacy", "My Appointments"].includes(label) || (label === "Dashboard" && role !== "patient");
         await expect(atHeading ? page.locator("h1:visible") : page.getByRole("main")).toBeFocused();
         await oneMainOneHeading(page);
       }

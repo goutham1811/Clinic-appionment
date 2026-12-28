@@ -14,11 +14,12 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    // "^/admin/" is a pattern, so the page /admin.html is not proxied.
+    // "^/admin/" is a pattern, so the page /admin.html is not proxied. A plain path also covers what starts
+    // with it: "/pending-action" covers "/pending-actions/…".
     proxy: {
       "^/admin/": backend,
       ...Object.fromEntries(
-      ["/staff", "/services", "/branches", "/assistant", "/auth", "/profiles", "/account", "/holds", "/pending-actions", "/handoffs"].map((p) => [p, backend]),
+      ["/staff", "/services", "/branches", "/assistant", "/auth", "/profiles", "/account", "/holds", "/pending-action", "/appointments", "/availability", "/handoffs"].map((p) => [p, backend]),
       ),
     },
   },

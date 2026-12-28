@@ -70,6 +70,11 @@ class RescheduleLimitReached(Exception):
     """The appointment was already rescheduled ``max_reschedules`` times."""
 
 
+def is_changeable(appointment: Any, now: datetime) -> bool:
+    """Only a confirmed appointment that has not started can be rescheduled or cancelled."""
+    return appointment.status == "confirmed" and appointment.start_at > now
+
+
 def _own_appointment(conn: Connection, account_id: int, appointment_id: int, now: datetime) -> Any:
     row = conn.execute(
         text(
@@ -80,7 +85,7 @@ def _own_appointment(conn: Connection, account_id: int, appointment_id: int, now
     ).one_or_none()
     if row is None:
         raise AppointmentNotFound
-    if row.status != "confirmed" or row.start_at <= now:
+    if not is_changeable(row, now):
         raise NotChangeable
     return row
 
@@ -273,8 +278,7 @@ def confirm_change(
         ).one_or_none()
         allowed = (
             appointment is not None
-            and appointment.status == "confirmed"
-            and appointment.start_at > now
+            and is_changeable(appointment, now)
             and (kind == "cancel" or appointment.reschedule_count < _max_reschedules(conn))
         )
         if not allowed:
