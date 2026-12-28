@@ -7,11 +7,12 @@ import { CREDENTIALS, ENROLMENT, T, stubAdmin } from "./admin-stub.js";
 // admin screens inside it. The backend is stubbed with synthetic data; that the API itself refuses the
 // wrong role is proved in backend/tests/test_shell_role_access.py.
 const A = JSON.parse(readFileSync(new URL("../src/app/app-text.json", import.meta.url), "utf8"));
+const L = JSON.parse(readFileSync(new URL("../src/legal-text.json", import.meta.url), "utf8"));
 const EMERGENCY = "If this is a medical emergency, call 112 or 108 now.";
 const PHONE = { width: 390, height: 844 };
 const DESKTOP = { width: 1280, height: 800 };
 const MENU = {
-  visitor: ["Patient Chat", "Patient sign-in", "Staff sign-in"],
+  visitor: ["Patient Chat", "Privacy", "Patient sign-in", "Staff sign-in"],
   patient: ["Dashboard", "Patient Chat", "My Appointments", "Privacy"],
   staff: ["Dashboard", "Appointments", "Patient Management", "Staff Schedule", "Privacy"],
   admin: ["Dashboard", "Appointments", "Staff Management", "Doctor Management", "Services and Pricing", "Reports", "Privacy Management", "Settings"],
@@ -125,6 +126,37 @@ async function say(page, message) {
   await page.getByRole("button", { name: "Send", exact: true }).click();
 }
 
+// The privacy screens' routes, with a stubbed patient's data. `calls` and `auth` say what was asked, and as whom.
+const PRIVACY = { memory: L.memory.title, delete: L.deletion.title, sms: L.consent.title, notice: L.notice.title };
+const PERSONAL = ["memory", "delete", "sms"];
+const DELETED = "Your request is done: your chats and saved memory are deleted.";
+async function stubPrivacy(page) {
+  const state = { calls: [], auth: [], sms: true, expire: false, hold: null, facts: [{ id: 1, key: "language", value: "Hindi" }, { id: 2, key: "branch", value: "North" }] };
+  await page.route("**/account/**", async (route) => {
+    const request = route.request();
+    const call = `${request.method()} ${new URL(request.url()).pathname}`;
+    state.calls.push(call);
+    state.auth.push(request.headers().authorization);
+    await state.hold?.(call);
+    if (state.expire) return route.fulfill({ status: 401, json: { detail: { code: "session_expired", message: "Your session has ended." } } });
+    if (call === "GET /account/memory") return route.fulfill({ json: { facts: state.facts } });
+    if (call === "GET /account/consent") return route.fulfill({ json: { sms: state.sms } });
+    if (call.endsWith("/account/consent/sms")) {
+      state.sms = call.startsWith("PUT");
+      return route.fulfill({ json: { sms: state.sms } });
+    }
+    if (call === "POST /account/deletion-request") return route.fulfill({ json: { message: DELETED } });
+    return route.fulfill({ json: { deleted: 1 } });
+  });
+  return state;
+}
+const phoneForm = (page) => page.getByRole("form", { name: "Verify your phone" });
+async function deleteMyData(page) {
+  await page.getByRole("button", { name: L.deletion.openButton }).click();
+  await page.getByLabel(L.deletion.confirmCheckbox).check();
+  await page.getByRole("button", { name: L.deletion.confirmButton }).click();
+}
+
 // Moves inside the page, as a typed or pasted link does. A page load would sign the user out.
 const follow = (page, hash) => page.evaluate((to) => { window.location.hash = to; }, hash);
 
@@ -152,7 +184,8 @@ test.describe("menus", () => {
       for (const label of MENU[role]) {
         await menu(page).getByRole("link", { name: label, exact: true }).click();
         await expect(menu(page).locator("[aria-current]")).toHaveText([label]);
-        await expect(page.getByRole("main")).toBeFocused();
+        // The privacy screens start at their heading, as on their own page; the others at the content.
+        await expect(label === "Privacy" ? page.locator("h1:visible") : page.getByRole("main")).toBeFocused();
         await oneMainOneHeading(page);
       }
     });
@@ -588,6 +621,160 @@ test.describe("the patient chat in the shell (issue #219)", () => {
   });
 });
 
+test.describe("privacy in the shell (issue #221)", () => {
+  test("PRV-10: a visitor reads the notice and the complaint contact without signing in", async ({ page }) => {
+    const api = await stubPrivacy(page);
+    await page.goto("/app.html");
+    await menu(page).getByRole("link", { name: "Privacy", exact: true }).click();
+    await expect(page).toHaveURL(/#\/privacy\/notice$/);
+    await expect(h1(page, L.notice.title)).toBeFocused();
+    for (const words of [...L.notice.paragraphs, L.complaint.contact, L.draftLabel]) await expect(page.getByRole("main").getByText(words, { exact: true })).toBeVisible();
+    await expect(phoneForm(page)).toHaveCount(0);
+    await oneMainOneHeading(page);
+    expect(api.calls).toEqual([]);
+  });
+
+  test("the personal pages ask a visitor for the phone code, then open the page that was asked for", async ({ page }) => {
+    const api = await stubPrivacy(page);
+    await page.goto("/app.html");
+    for (const view of PERSONAL) {
+      await follow(page, `#/privacy/${view}`);
+      await expect(h1(page, PRIVACY[view])).toBeFocused();
+      await expect(phoneForm(page)).toContainText(L.site.signInPrompt);
+      await oneMainOneHeading(page);
+    }
+    expect(api.calls).toEqual([]);
+    await verifyPhone(page);
+    await expect(page.getByRole("switch", { name: L.consent.onLabel })).toBeChecked();
+    await expect(page).toHaveURL(/#\/privacy\/sms$/);
+    await expect(h1(page, L.consent.title)).toBeFocused();
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.patient);
+    expect(api.auth).toEqual(["Bearer patient-token-1"]);
+  });
+
+  test("PRV-08, PRV-11: a signed-in patient opens every privacy page and signs in only once", async ({ page }) => {
+    const api = await stubPrivacy(page);
+    await signInPatient(page);
+    await menu(page).getByRole("link", { name: "Privacy", exact: true }).click();
+    await expect(sections(page, "Privacy").getByRole("link")).toHaveText(Object.values(PRIVACY));
+    await expect(h1(page, L.memory.title)).toBeFocused();
+    await page.getByRole("button", { name: `${L.memory.deleteOne}language` }).click();
+    await expect(page.getByText("Hindi")).toHaveCount(0);
+    await expect(page.getByText("North")).toBeVisible();
+    await sections(page, "Privacy").getByRole("link", { name: L.consent.title }).click();
+    const toggle = page.getByRole("switch", { name: L.consent.onLabel });
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    for (const [view, title] of Object.entries(PRIVACY)) {
+      await sections(page, "Privacy").getByRole("link", { name: title }).click();
+      await expect(page).toHaveURL(new RegExp(`#/privacy/${view}$`));
+      await expect(sections(page, "Privacy").locator('[aria-current="page"]')).toHaveText(title);
+      await expect(h1(page, title)).toBeFocused();
+      await expect(phoneForm(page)).toHaveCount(0);
+      await oneMainOneHeading(page);
+    }
+    expect(api.calls).toContain("DELETE /account/memory/1");
+    expect(api.calls).toContain("DELETE /account/consent/sms");
+    expect(new Set(api.auth)).toEqual(new Set(["Bearer patient-token-1"]));
+  });
+
+  test("PRV-05: a deletion signs the patient out, clears the chat, and leaves the server's confirmation up", async ({ page }) => {
+    const api = await stubPrivacy(page);
+    await stubChat(page);
+    await signInPatient(page);
+    await follow(page, "#/patient/chat");
+    await accept(page);
+    await say(page, "First question");
+    await expect(page.getByText("Okay.")).toBeVisible();
+    await follow(page, "#/privacy/delete");
+    await deleteMyData(page);
+    const done = page.getByRole("main").getByRole("status");
+    await expect(done).toContainText(DELETED);
+    await expect(done).toContainText(L.deletion.signedOut);
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+    await expect(h1(page, L.deletion.title)).toBeFocused();
+    await oneMainOneHeading(page);
+    await expect(page.getByText("First question")).toHaveCount(0);
+    await sections(page, "Privacy").getByRole("link", { name: L.notice.title }).click();
+    await sections(page, "Privacy").getByRole("link", { name: L.deletion.title }).click();
+    await expect(phoneForm(page)).toBeVisible();
+    await expect(page.getByText(DELETED)).toHaveCount(0);
+    expect(api.calls).toEqual(["POST /account/deletion-request"]);
+  });
+
+  test("a deletion answered on another screen still signs the patient out and says so", async ({ page }) => {
+    const api = await stubPrivacy(page);
+    await signInPatient(page);
+    await follow(page, "#/privacy/delete");
+    let release;
+    api.hold = () => new Promise((resolve) => { release = resolve; });
+    await deleteMyData(page);
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await follow(page, "#/patient/dashboard");
+    await expect(h1(page, "Dashboard")).toBeVisible();
+    release();
+    await expect(h1(page, "Patient sign-in")).toBeVisible();
+    await expect(notes(page).getByRole("alert")).toHaveText(L.deletion.signedOut);
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+  });
+
+  test("a session the server ended clears the page and asks for the phone code there", async ({ page }) => {
+    const api = await stubPrivacy(page);
+    await signInPatient(page);
+    await follow(page, "#/privacy/memory");
+    await expect(page.getByText("Hindi")).toBeVisible();
+    api.expire = true;
+    await page.getByRole("button", { name: `${L.memory.deleteOne}language` }).click();
+    await expect(phoneForm(page)).toBeVisible();
+    await expect(h1(page, L.memory.title)).toBeVisible();
+    await expect(notes(page).getByRole("alert")).toHaveText("Your session has ended.");
+    await expect(page.getByText("Hindi")).toHaveCount(0);
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+  });
+
+  test("sign-out clears the page, and going back shows nothing of the patient", async ({ page }) => {
+    const api = await stubPrivacy(page);
+    await signInPatient(page);
+    await follow(page, "#/privacy/memory");
+    await expect(page.getByText("Hindi")).toBeVisible();
+    await signOut(page).click();
+    await expect(h1(page, "Patient Chat")).toBeVisible();
+    await expect(page.getByText("Hindi")).toHaveCount(0);
+    await page.goBack();
+    await expect(phoneForm(page)).toBeVisible();
+    await expect(page.getByText("Hindi")).toHaveCount(0);
+    expect(api.calls).toEqual(["GET /account/memory"]);
+  });
+
+  test("a role switch clears the page, and staff see only the notice", async ({ page }) => {
+    const api = await stubPrivacy(page);
+    await stubStaff(page);
+    await signInPatient(page);
+    let release;
+    api.hold = () => new Promise((resolve) => { release = resolve; });
+    await follow(page, "#/privacy/memory"); // its answer comes when a staff member is signed in
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await follow(page, "#/sign-in/staff");
+    await page.getByRole("button", { name: A.switchUser.submit }).click();
+    await fillStaffForm(page);
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.staff);
+    const answered = page.waitForResponse("**/account/memory");
+    release();
+    await answered;
+    for (const view of PERSONAL) {
+      await follow(page, `#/privacy/${view}`);
+      await expect(h1(page, A.denied.title)).toBeVisible();
+    }
+    await expect(page.getByText("Hindi")).toHaveCount(0);
+    await menu(page).getByRole("link", { name: "Privacy", exact: true }).click();
+    await expect(h1(page, L.notice.title)).toBeFocused();
+    await expect(sections(page, "Privacy")).toHaveCount(0);
+    await expect(page.getByRole("main").locator("a, button, input")).toHaveCount(0);
+    await oneMainOneHeading(page);
+    expect(api.calls).toEqual(["GET /account/memory"]);
+  });
+});
+
 test.describe("phone", () => {
   test.use({ viewport: PHONE });
   const toggle = (page) => page.getByRole("button", { name: A.shell.menu, exact: true });
@@ -599,7 +786,7 @@ test.describe("phone", () => {
     await page.keyboard.press("Enter");
     await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
     await expect(menu(page).getByRole("link").first()).toBeFocused();
-    await expect(page.getByText(EMERGENCY)).toBeInViewport();
+    await expect(page.getByText(EMERGENCY, { exact: true })).toBeInViewport();
     await page.keyboard.press("Escape");
     await expect(menu(page)).toBeHidden();
     await expect(toggle(page)).toBeFocused();
@@ -628,19 +815,23 @@ for (const [size, viewport] of Object.entries({ phone: PHONE, desktop: DESKTOP }
     test.use({ viewport });
 
     for (const [role, screens] of Object.entries({
-      visitor: ["#/", "#/sign-in/patient", "#/sign-in/staff", "#/admin/users", "#/nowhere"],
-      patient: ["#/patient/dashboard", "#/patient/privacy"],
-      staff: ["#/staff/dashboard", "#/staff/schedule", "#/staff/inbox", "#/sign-in/staff"],
+      visitor: ["#/", "#/privacy/notice", "#/privacy/memory", "#/sign-in/patient", "#/sign-in/staff", "#/admin/users", "#/nowhere"],
+      patient: ["#/patient/dashboard", ...Object.keys(PRIVACY).map((view) => `#/privacy/${view}`)],
+      staff: ["#/staff/dashboard", "#/staff/schedule", "#/staff/inbox", "#/privacy/notice", "#/sign-in/staff"],
       admin: ["#/admin/dashboard", ...Object.keys(T.nav).map((id) => `#/admin/${id}`)],
     })) {
       test(`${role} screens: no serious violation, emergency line shown, no sideways scroll`, async ({ page }) => {
         test.slow();
+        await stubPrivacy(page);
         await signInAs[role](page);
         for (const hash of screens) {
           await follow(page, hash);
           await expect(page.locator("h1:visible")).toHaveCount(1);
           await expect(page.getByText(A.shell.loading)).toHaveCount(0);
-          await expect(page.getByText(EMERGENCY)).toBeInViewport();
+          if (role === "patient" && hash === "#/privacy/memory") await expect(page.getByText("Hindi")).toBeVisible();
+          if (role === "patient" && hash === "#/privacy/sms") await expect(page.getByRole("switch")).toBeVisible();
+          if (role === "patient" && hash === "#/privacy/delete") await page.getByRole("button", { name: L.deletion.openButton }).click();
+          await expect(page.getByText(EMERGENCY, { exact: true })).toBeInViewport();
           await expect(page).toHaveTitle(/ · Clinic Management System$/);
           await scan(page);
           expect(await page.evaluate(() => [document.documentElement, document.querySelector("main")].map((el) => el.scrollWidth > el.clientWidth)), hash).toEqual([false, false]);
@@ -658,7 +849,7 @@ for (const [size, viewport] of Object.entries({ phone: PHONE, desktop: DESKTOP }
       await expect(page.getByLabel("Phone number")).toBeInViewport();
       await oneMainOneHeading(page);
       await expect(h1(page, "Patient Chat")).toBeInViewport();
-      await expect(page.getByText(EMERGENCY)).toBeInViewport();
+      await expect(page.getByText(EMERGENCY, { exact: true })).toBeInViewport();
       await expect(newChat(page)).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
       // Only the conversation scrolls, and the message box sits at the bottom of the content area.
@@ -674,7 +865,7 @@ for (const [size, viewport] of Object.entries({ phone: PHONE, desktop: DESKTOP }
       if (size === "phone") {
         await page.getByRole("button", { name: A.shell.menu, exact: true }).click();
         await expect(menu(page)).toBeVisible();
-        const line = page.getByText(EMERGENCY);
+        const line = page.getByText(EMERGENCY, { exact: true });
         await expect(line).toBeInViewport({ ratio: 1 });
         // Nothing is drawn over it: the point in its middle belongs to it.
         expect(await line.evaluate((el) => {

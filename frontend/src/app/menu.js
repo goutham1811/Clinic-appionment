@@ -1,7 +1,9 @@
 import adminText from "../admin/admin-text.json";
+import legal from "../legal-text.json";
 
 // The one role-to-menu table. A menu entry has one or more screens, and its link opens the first. A
-// screen with a `view` is an existing one, mounted by that role's area; one without is "coming soon".
+// screen with a `view` is an existing one, mounted by that role's area; one with a `privacy` page is
+// mounted by PrivacyScreen; any other is "coming soon".
 // This is presentation only: the server checks the role on every request (plan section 12).
 const entry = (label, path) => ({ label, screens: [{ path, title: label }] });
 const group = (label, area, views, titles) => ({
@@ -11,20 +13,31 @@ const group = (label, area, views, titles) => ({
 const staff = (label, views, titles) => group(label, "staff", views, titles);
 const admin = (label, views) => group(label, "admin", views, adminText.nav);
 
+const PRIVACY_TITLES = { memory: legal.memory.title, delete: legal.deletion.title, sms: legal.consent.title, notice: legal.notice.title };
+const privacy = (...pages) => ({
+  label: "Privacy",
+  screens: pages.map((page) => ({ path: `privacy/${page}`, title: PRIVACY_TITLES[page], privacy: page })),
+});
+
 export const MENUS = {
-  visitor: [entry("Patient Chat", "patient/chat"), entry("Patient sign-in", "sign-in/patient"), entry("Staff sign-in", "sign-in/staff")],
+  visitor: [
+    entry("Patient Chat", "patient/chat"),
+    privacy("notice", "memory", "delete", "sms"), // the notice first: it needs no sign-in
+    entry("Patient sign-in", "sign-in/patient"),
+    entry("Staff sign-in", "sign-in/staff"),
+  ],
   patient: [
     entry("Dashboard", "patient/dashboard"),
     entry("Patient Chat", "patient/chat"),
     entry("My Appointments", "patient/appointments"),
-    entry("Privacy", "patient/privacy"),
+    privacy("memory", "delete", "sms", "notice"),
   ],
   staff: [
     entry("Dashboard", "staff/dashboard"),
     entry("Appointments", "staff/appointments"),
     entry("Patient Management", "staff/patients"),
     staff("Staff Schedule", ["schedule", "inbox"], { schedule: "Schedule", inbox: "Inbox" }),
-    entry("Privacy", "staff/privacy"),
+    privacy("notice"),
   ],
   admin: [
     entry("Dashboard", "admin/dashboard"),
