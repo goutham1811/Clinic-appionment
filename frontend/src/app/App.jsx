@@ -5,6 +5,7 @@ import Chat from "../chat/Chat.jsx";
 import legal from "../legal-text.json";
 import text from "./app-text.json";
 import { MENUS, homeOf, resolve } from "./menu.js";
+import MyAppointments from "./MyAppointments.jsx";
 import PrivacyScreen from "./PrivacyScreen.jsx";
 import { AreaBoundary, ComingSoon, Heading, Message, PatientSignIn, SignInLinks, SignInPage, SwitchUser } from "./Screens.jsx";
 import StaffSignIn from "./StaffSignIn.jsx";
@@ -320,7 +321,9 @@ export default function App() {
             )}
           </SignInPage>
         )}
-        {screen && !view && !chatShown && !screen.privacy && <ComingSoon title={screen.title} />}
+        {screen && !view && !chatShown && !screen.privacy && !screen.appointments && <ComingSoon title={screen.title} />}
+        {/* In the patient's menu only, and keyed by the session, so a sign-out clears all of it. */}
+        {screen?.appointments && <MyAppointments key={session.id} heading={heading} call={call} />}
         {/* Not keyed by the session: a deletion ends it, and its confirmation must stay on screen. */}
         {screen?.privacy && (
           <PrivacyScreen

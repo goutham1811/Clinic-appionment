@@ -14,7 +14,7 @@ export const day = (date) =>
 
 // One answer from the backend, with a second try. `ask` must be stable. An answer that arrives after the
 // screen is gone sets nothing. After a second try that works, focus goes from the button, which is gone
-// then, to `landing`.
+// then, to `landing`. `retry` answers true once new data is in.
 export function useAnswer(ask, landing) {
   const [state, setState] = useState({ data: null, failed: false, loading: true });
   const button = useRef(null);
@@ -29,6 +29,7 @@ export function useAnswer(ask, landing) {
       if (latest.current !== mine) return;
       if (button.current && holdsFocus(button.current)) landing.current?.focus();
       setState({ data, failed: false, loading: false });
+      return true;
     } catch {
       if (latest.current === mine) setState({ data: null, failed: true, loading: false });
     }
