@@ -38,8 +38,9 @@ sends a name once to create the profile and does not show it again.
 ## The Appointments screen
 
 `/app.html#/staff/appointments` (issue #231) shows that list, or a month calendar with the same rows
-listed below it, with filters for dates, doctor and status. A confirmed appointment can be marked
-completed or no-show, moved or cancelled, through the routes above and each after a confirm step.
+listed below it. Doctor and status filter both; the date filter is on the list only, since the
+calendar always asks for its whole month. A confirmed appointment can be marked completed
+or no-show, moved or cancelled, through the routes above and each after a confirm step.
 Confirming a booking stays the patient's action. After every action, refused or not, the screen reads
 the list again from the backend.
 
