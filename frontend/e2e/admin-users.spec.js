@@ -358,7 +358,7 @@ test.describe("the one-time enrolment", () => {
     await button(page, T.site.signOut).click();
     await button(page, U.signOutYes).click();
     await expect(heading(page, T.login.title)).toBeFocused();
-    expect(api.logouts).toHaveLength(1);
+    await expect.poll(() => api.logouts).toHaveLength(1);
     expect(await secretOnPage(page)).toBe(false);
     await signInAgain(page);
     await expect(card(page, NEW.name)).toBeVisible();
