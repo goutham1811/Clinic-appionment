@@ -429,6 +429,7 @@ def test_stf05_another_branchs_front_desk_cannot_read_or_write_the_appointment(c
         client.get(url, headers=clinic.b),
         client.post(f"{url}/cancel", headers=clinic.b),
         client.post(f"{url}/no-show", headers=clinic.b),
+        client.post(f"{url}/completed", headers=clinic.b),
         client.post(
             f"{url}/move",
             json={"doctor_id": clinic.doctor_b, "start_at": ist(THU, 10).isoformat()},
@@ -646,6 +647,142 @@ def test_stf07_a_cancelled_appointment_cannot_be_a_no_show(client, clinic, clock
     response = client.post(f"/staff/appointments/{clinic.appointment}/no-show", headers=clinic.a)
 
     assert response.status_code == 409
+
+
+# ---------------------------------------------------------------------------------------------
+# Issue #223: completed visits, with the same rules as a no-show
+# ---------------------------------------------------------------------------------------------
+
+
+def complete(client, clinic, headers=None):
+    return client.post(
+        f"/staff/appointments/{clinic.appointment}/completed",
+        headers=clinic.a if headers is None else headers,
+    )
+
+
+def test_marking_a_visit_completed_updates_the_status_and_drops_its_reminder(client, clinic):
+    start_earlier_today(clinic.db, clinic.appointment)
+    with clinic.db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO notifications (account_id, appointment_id, channel, type, due_at, "
+                "status) VALUES (:a, :i, 'sms', 'reminder_24h', :d, 'scheduled')"
+            ),
+            {"a": clinic.account, "i": clinic.appointment, "d": ist(WED, 9)},
+        )
+
+    response = complete(client, clinic)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "completed"
+    assert status_of(clinic.db, clinic.appointment) == "completed"
+    with clinic.db.connect() as conn:
+        left = conn.execute(
+            text("SELECT count(*) FROM notifications WHERE status = 'scheduled'")
+        ).scalar_one()
+    assert left == 0
+
+
+def test_a_second_press_is_refused_and_writes_nothing(client, clinic):
+    start_earlier_today(clinic.db, clinic.appointment)
+    assert complete(client, clinic).status_code == 200
+
+    again = complete(client, clinic)
+    no_show = client.post(f"/staff/appointments/{clinic.appointment}/no-show", headers=clinic.a)
+
+    for response in (again, no_show):
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "not_confirmed"
+    assert status_of(clinic.db, clinic.appointment) == "completed"
+    assert len(audit_rows(clinic.db, "appointment.completed")) == 1
+    assert audit_rows(clinic.db, "appointment.no_show") == []
+
+
+def test_a_visit_that_has_not_started_cannot_be_completed(client, clinic):
+    response = complete(client, clinic)
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "not_started"
+    assert status_of(clinic.db, clinic.appointment) == "confirmed"
+    assert audit_rows(clinic.db, "appointment.completed") == []
+
+
+@pytest.mark.parametrize("status", ["cancelled", "no_show"])
+def test_a_visit_that_is_not_confirmed_cannot_be_completed(client, clinic, status):
+    start_earlier_today(clinic.db, clinic.appointment)
+    with clinic.db.begin() as conn:
+        conn.execute(text("UPDATE appointments SET status = :s"), {"s": status})
+
+    response = complete(client, clinic)
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "not_confirmed"
+    assert status_of(clinic.db, clinic.appointment) == status
+
+
+# STF-05, STF-08: only the branch's own front desk completes a visit.
+def test_other_roles_and_no_session_cannot_complete_a_visit(
+    client, clinic, db, settings, clock, sms
+):
+    start_earlier_today(db, clinic.appointment)
+    admin = staff_bearer(staff_login(client, clock, make_staff(db, settings, role="admin")))
+    patient = patient_bearer(patient_login(client, sms, phone(223)))
+
+    assert complete(client, clinic, admin).status_code == 403
+    assert complete(client, clinic, patient).status_code == 401
+    assert complete(client, clinic, {}).status_code == 401
+    assert complete(client, clinic, clinic.b).status_code == 404
+    assert status_of(db, clinic.appointment) == "confirmed"
+
+
+def test_the_completed_audit_row_and_answer_hold_no_patient_data(client, clinic):
+    start_earlier_today(clinic.db, clinic.appointment)
+
+    response = complete(client, clinic)
+
+    [entry] = audit_rows(clinic.db, "appointment.completed")
+    assert (entry.entity, entry.entity_id) == ("appointment", str(clinic.appointment))
+    assert entry.actor.startswith("user:")
+    assert entry.before == {"status": "confirmed"}
+    assert entry.after == {"status": "completed", "branch_id": clinic.branch_a}
+    assert set(response.json()) == {
+        "appointment_id", "status", "start_at", "label", "patient_notified",
+    }  # fmt: skip
+    for needle in (PATIENT_NAME, PATIENT_PHONE):
+        assert needle not in response.text
+
+
+# REP-04: the rate divides no-shows by completed plus no-shows, so it needs completed visits.
+def test_rep04_completed_visits_correct_the_no_show_rate(client, clinic, db, settings, clock):
+    start_earlier_today(db, clinic.appointment)
+    with db.begin() as conn:
+        missed = make_appointment(
+            conn, account_id=clinic.account, profile_id=clinic.profile,
+            start_at=ist(date(2026, 3, 2), 7), doctor_id=clinic.doctor_a,
+            service_id=clinic.service, branch_id=clinic.branch_a,
+        )  # fmt: skip
+    admin = staff_bearer(staff_login(client, clock, make_staff(db, settings, role="admin")))
+
+    def overall():
+        response = client.get(
+            "/admin/reports",
+            params={"start": "2026-03-01", "end": "2026-03-08"},
+            headers=admin,
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["overall"]
+
+    client.post(f"/staff/appointments/{missed}/no-show", headers=clinic.a)
+    before = overall()
+    assert before["no_show_rate"] == 1.0
+
+    assert complete(client, clinic).status_code == 200
+
+    after = overall()
+    assert after["bookings"]["completed"] == 1 and after["bookings"]["no_show"] == 1
+    assert after["no_show_rate"] == 0.5
+    assert after.keys() == before.keys()
 
 
 def test_the_report_holds_counts_and_rates_only(client, clinic, db, settings, clock):

@@ -1,7 +1,8 @@
 # Staff scheduling portal
 
 Plan sections 9.7 and 9.9; D9, D36. Tests: `backend/tests/test_staff_schedule.py` (STF-01 to STF-07,
-STF-21, STF-22) and `frontend/e2e/time-off-conflict.spec.js` (UI-08).
+STF-21, STF-22), `frontend/e2e/time-off-conflict.spec.js` (UI-08) and
+`frontend/e2e/staff-portal.spec.js` (marking a visit completed).
 
 Everything under `/staff` here needs a front-desk (`staff`) session and works inside that
 account's one branch. A doctor or appointment of another branch returns the same `404` as a missing
@@ -19,9 +20,21 @@ sends a name once to create the profile and does not show it again.
 - `GET|POST /staff/doctors/{id}/time-off`, `DELETE .../time-off/{tid}`.
 - `PUT /staff/doctors/{id}/working-hours` (`{"hours":[{weekday,start_time,end_time}]}`) and
   `PUT /staff/doctors/{id}/shift` (`{"shift_id"}`; keeps the weekdays the doctor works now).
-- `GET /staff/appointments/{id}`, `POST .../cancel`, `POST .../move`, `POST .../no-show`.
+- `GET /staff/appointments/{id}`, `POST .../cancel`, `POST .../move`, `POST .../no-show`,
+  `POST .../completed`.
 - `POST /staff/bookings`: a walk-in booking, stored with `created_via='portal'`, no hold step.
 - `GET /admin/reports/appointments`: counts and rates by branch and overall, admin only.
+
+## How a visit ended
+
+`no-show` and `completed` take no body and follow the same rules: only a `confirmed` appointment that
+has started, otherwise `409` (`not_confirmed` or `not_started`). A second press is therefore refused
+and changes nothing, and neither action can be undone here. Each writes one audit row
+(`appointment.no_show` or `appointment.completed`) with ids and statuses only. On the schedule,
+"Mark completed" asks for a confirmation first; "No-show" does not.
+
+The no-show rate in the reports is no-shows divided by completed plus no-shows, so it is only right
+when staff record both.
 
 ## Conflicts (D9)
 

@@ -1,5 +1,5 @@
 """Front-desk scheduling: time off, working hours, shifts, walk-in bookings, moving or cancelling
-appointments, and no-shows (plan sections 6, 9.7, 9.9; D9, D36).
+appointments, no-shows and completed visits (plan sections 6, 9.7, 9.9; D9, D36).
 
 Every function takes the acting ``StaffSession`` and works inside that staff member's branch
 only: a doctor or appointment of another branch is "not found", exactly like a missing one.
@@ -710,28 +710,45 @@ def move_appointment(
 
 
 def mark_no_show(engine: Engine, staff: StaffSession, appointment_id: int, now: datetime) -> Done:
+    return _record_outcome(engine, staff, appointment_id, now, "no_show", "a no-show")
+
+
+def mark_completed(engine: Engine, staff: StaffSession, appointment_id: int, now: datetime) -> Done:
+    return _record_outcome(engine, staff, appointment_id, now, "completed", "completed")
+
+
+def _record_outcome(
+    engine: Engine,
+    staff: StaffSession,
+    appointment_id: int,
+    now: datetime,
+    status: str,
+    words: str,
+) -> Done:
+    """How a visit that has begun ended. Only a confirmed one, so a second press changes nothing."""
     with engine.begin() as conn:
         appointment = _lock_appointment(conn, staff, appointment_id)
         if appointment.status != "confirmed":
-            raise WrongState("not_confirmed", "Only a confirmed appointment can be a no-show.")
+            raise WrongState("not_confirmed", f"Only a confirmed appointment can be {words}.")
         if appointment.start_at > now:
             raise WrongState("not_started", "That appointment has not started yet.")
         conn.execute(
-            text("UPDATE appointments SET status = 'no_show' WHERE id = :i"), {"i": appointment_id}
+            text("UPDATE appointments SET status = :s WHERE id = :i"),
+            {"s": status, "i": appointment_id},
         )
         _drop_reminders(conn, appointment_id)
         write_audit(
             conn,
             actor=f"user:{staff.user_id}",
-            action="appointment.no_show",
+            action=f"appointment.{status}",
             entity="appointment",
             entity_id=appointment_id,
             at=now,
             before={"status": "confirmed"},
-            after={"status": "no_show", "branch_id": staff.branch_id},
+            after={"status": status, "branch_id": staff.branch_id},
         )
     label = full_date_label(to_branch_time(appointment.start_at, appointment.timezone))
-    return Done(appointment_id, "no_show", appointment.start_at, label)
+    return Done(appointment_id, status, appointment.start_at, label)
 
 
 def book_for_patient(

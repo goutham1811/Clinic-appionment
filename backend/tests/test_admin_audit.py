@@ -88,6 +88,7 @@ NOT_SERVED = [
     "appointment.cancelled_by_staff",
     "appointment.moved_by_staff",
     "appointment.no_show",
+    "appointment.completed",
     "appointment.rescheduled",
     "booking.confirmed",
     "booking.created_by_staff",

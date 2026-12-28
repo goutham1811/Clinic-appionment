@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { AdminContext } from "./admin/context.js";
+import { fill } from "./admin/text.js";
+import { Confirm, useFocusTargets } from "./admin/ui.jsx";
 import { ApiError } from "./api.js";
 import { useApi } from "./api-context.js";
+import text from "./app/app-text.json";
 
 // The server stores UTC and sends full-date labels. Times staff type are wall-clock times in the
 // branch's own timezone, which comes from GET /branches/{id}.
@@ -185,6 +189,11 @@ export default function Schedule({ timeZone, branchError, as: Wrapper = "main" }
   const [doctors, setDoctors] = useState([]);
   const [appointments, setAppointments] = useState([]);
   const [error, setError] = useState("");
+  const [done, setDone] = useState(""); // what the last completed visit announced
+  const [asking, setAsking] = useState(null); // the appointment whose confirm step is open
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false); // set at once, so a second press in the same moment does nothing
+  const focus = useFocusTargets();
   const today = new Date();
   const [from, setFrom] = useState(isoDay(today));
   const [to, setTo] = useState(isoDay(new Date(today.getTime() + 6 * 86400000)));
@@ -198,21 +207,72 @@ export default function Schedule({ timeZone, branchError, as: Wrapper = "main" }
       setDoctors(d.doctors);
       setAppointments(c.appointments);
       setError("");
+      return c.appointments;
     } catch (e) {
       setError(e.message);
+      return null;
     }
   }, [api, from, to]);
 
   useEffect(() => { load(); }, [load]);
 
-  async function act(id, action) {
+  function clearMessages() {
+    setError("");
+    setDone("");
+  }
+
+  // One appointment action at a time.
+  async function run(action) {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
     try {
-      await api(`/staff/appointments/${id}/${action}`, { method: "POST" });
-      await load();
-    } catch (e) {
-      setError(e.message);
+      await action();
+    } finally {
+      busy.current = false;
+      setPending(false);
     }
   }
+
+  const act = (id, action) =>
+    run(async () => {
+      setAsking(null);
+      setDone("");
+      try {
+        await api(`/staff/appointments/${id}/${action}`, { method: "POST" });
+        await load();
+      } catch (e) {
+        setError(e.message);
+      }
+    });
+
+  function ask(id) {
+    if (busy.current) return;
+    setAsking(id);
+    focus.focusAfterRender("keep"); // never the button that records it
+  }
+
+  function keep(id) {
+    setAsking(null);
+    focus.focusAfterRender(id);
+  }
+
+  const complete = (visit, hasFocus) =>
+    run(async () => {
+      let refusal = "";
+      try {
+        await api(`/staff/appointments/${visit.appointment_id}/completed`, { method: "POST" });
+      } catch (e) {
+        refusal = e.message;
+      }
+      // Read again after a refusal too: the visit may have been changed on another screen.
+      const rows = (await load()) ?? appointments;
+      if (refusal) setError(refusal);
+      else setDone(fill(text.visit.done, { when: visit.label }));
+      const still = rows.some((a) => a.appointment_id === visit.appointment_id && a.status === "confirmed");
+      if (hasFocus()) focus.focusAfterRender(still ? visit.appointment_id : "appointments");
+      setAsking(null);
+    });
 
   return (
     <Wrapper className="mx-auto max-w-5xl space-y-6 p-4">
@@ -227,8 +287,9 @@ export default function Schedule({ timeZone, branchError, as: Wrapper = "main" }
           <label>From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="rounded border px-1" /></label>
           <label>To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="rounded border px-1" /></label>
         </div>
+        <p role="status" className="text-sm text-slate-700">{done}</p>
         {/* On a phone the table scrolls inside its own box, which the keyboard can reach. */}
-        <div role="region" aria-label="Appointments" tabIndex={0} className="overflow-x-auto">
+        <div ref={focus.register("appointments")} role="region" aria-label="Appointments" tabIndex={0} className="overflow-x-auto">
           <table className="w-full bg-white text-left text-sm shadow">
             <thead>
               <tr><th className="p-2">When</th><th>Doctor</th><th>Service</th><th>Status</th><th>Booked</th><th /></tr>
@@ -236,21 +297,45 @@ export default function Schedule({ timeZone, branchError, as: Wrapper = "main" }
             <tbody>
               {appointments.length === 0 && <tr><td className="p-2" colSpan={6}>No appointments in this range.</td></tr>}
               {appointments.map((a) => (
-                <tr key={a.appointment_id} className="border-t">
-                  <td className="p-2">{a.label}</td>
-                  <td>{a.doctor_name}</td>
-                  <td>{a.service_name}</td>
-                  <td>{a.status}</td>
-                  <td>{a.created_via === "portal" ? "Portal" : "Assistant"}</td>
-                  <td className="space-x-2">
-                    {a.status === "confirmed" && (
-                      <>
-                        <button onClick={() => act(a.appointment_id, "no-show")} className="underline">No-show</button>
-                        <button onClick={() => act(a.appointment_id, "cancel")} className="underline">Cancel</button>
-                      </>
-                    )}
-                  </td>
-                </tr>
+                <Fragment key={a.appointment_id}>
+                  <tr className="border-t">
+                    <td className="p-2">{a.label}</td>
+                    <td>{a.doctor_name}</td>
+                    <td>{a.service_name}</td>
+                    <td>{a.status}</td>
+                    <td>{a.created_via === "portal" ? "Portal" : "Assistant"}</td>
+                    <td className="space-x-2">
+                      {a.status === "confirmed" && (
+                        <>
+                          <button ref={focus.register(a.appointment_id)} onClick={() => ask(a.appointment_id)} aria-disabled={pending} className="underline">{text.visit.complete}</button>
+                          <button onClick={() => act(a.appointment_id, "no-show")} aria-disabled={pending} className="underline">No-show</button>
+                          <button onClick={() => act(a.appointment_id, "cancel")} aria-disabled={pending} className="underline">Cancel</button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                  {asking === a.appointment_id && a.status === "confirmed" && (
+                    <tr>
+                      <td colSpan={6} className="p-2">
+                        {/* Stays in view when the table is scrolled sideways on a phone. */}
+                        <div className="sticky left-2 w-fit max-w-[80vw]">
+                          <AdminContext.Provider value={{ notify: clearMessages }}>
+                            <Confirm
+                              title={text.visit.title}
+                              body={fill(text.visit.body, { service: a.service_name, doctor: a.doctor_name, when: a.label })}
+                              keep={text.visit.keep}
+                              yes={text.visit.yes}
+                              onKeep={() => keep(a.appointment_id)}
+                              onYes={(hasFocus) => complete(a, hasFocus)}
+                              keepRef={focus.register("keep")}
+                              pending={pending}
+                            />
+                          </AdminContext.Provider>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>
