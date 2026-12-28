@@ -319,7 +319,13 @@ def test_doctors_and_staff_accounts_are_the_active_ones(
 ):
     off = make_staff(db, settings, branch_id=world.a)
     make_staff(db, settings, branch_id=world.b)
+    others = [make_staff(db, settings, role=role) for role in ("admin", "privacy_officer")]
     with db.begin() as conn:
+        for other in others:  # tied to the branch, but not staff accounts
+            conn.execute(
+                text("UPDATE users SET branch_id = :b WHERE id = :u"),
+                {"b": world.a, "u": other.id},
+            )
         gone = make_doctor(conn, branch_id=world.a, name="Dr. Gone", **world.common)
         conn.execute(text("UPDATE doctors SET active = false WHERE id = :d"), {"d": gone})
         conn.execute(text("UPDATE users SET active = false WHERE id = :u"), {"u": off.id})
@@ -327,7 +333,7 @@ def test_doctors_and_staff_accounts_are_the_active_ones(
     for branch in (world.a, world.b):
         counts = branches[branch]["counts"]
         assert (counts["doctors"], counts["staff_accounts"]) == (1, 1)
-    assert (overall["doctors"], overall["staff_accounts"]) == (2, 2)  # admins are not staff
+    assert (overall["doctors"], overall["staff_accounts"]) == (2, 2)
 
 
 def test_a_patient_seen_at_both_branches_is_counted_once_overall(
@@ -339,6 +345,9 @@ def test_a_patient_seen_at_both_branches_is_counted_once_overall(
             visit(conn, world, branch, ist(1, 2), "cancelled")
         child = make_profile(conn, world.account)
         visit(conn, world, world.a, ist(1, 3), account_id=world.account, profile_id=child)
+        both, both_profile = make_account(conn, phone(103))  # a second patient at both branches
+        for branch in (world.a, world.b):
+            visit(conn, world, branch, ist(1, 5), account_id=both, profile_id=both_profile)
         make_account(conn, phone(101))  # registered, never booked
         left, left_profile = make_account(conn, phone(102))
         visit(conn, world, world.a, ist(1, 4), account_id=left, profile_id=left_profile)
@@ -346,9 +355,9 @@ def test_a_patient_seen_at_both_branches_is_counted_once_overall(
             text("UPDATE patient_accounts SET deleted_at = now() WHERE id = :a"), {"a": left}
         )
     overall, branches = admin_dashboard(client, clock, admin_user)
-    assert branches[world.a]["counts"]["patients"] == 2
-    assert branches[world.b]["counts"]["patients"] == 1
-    assert overall["patients"] == 3
+    assert branches[world.a]["counts"]["patients"] == 3
+    assert branches[world.b]["counts"]["patients"] == 2
+    assert overall["patients"] == 4  # not 5, the sum of the branches
 
 
 def test_a_clinic_with_no_branches_reads_as_zero(client, clock, admin_user):
