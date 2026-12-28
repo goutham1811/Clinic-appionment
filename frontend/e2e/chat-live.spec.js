@@ -16,16 +16,16 @@ async function say(page, text) {
   await page.getByRole("button", { name: "Send" }).click();
 }
 
-async function verify(page, request) {
+async function verify(page, request, phone = PHONE) {
   const step = page.getByRole("form", { name: "Verify your phone" });
   await expect(step).toBeVisible();
-  await step.getByLabel("Phone number").fill(PHONE);
+  await step.getByLabel("Phone number").fill(phone);
   await step.getByRole("button", { name: "Send code" }).click();
   await expect(step.getByLabel("Code")).toBeVisible();
   // The test-only route reads what the fake SMS provider "sent".
   let code;
   await expect(async () => {
-    const sent = await (await request.get(`http://localhost:8123/__e2e/last-sms?to=${encodeURIComponent(PHONE)}`)).json();
+    const sent = await (await request.get(`http://localhost:8123/__e2e/last-sms?to=${encodeURIComponent(phone)}`)).json();
     code = /\b(\d{6})\b/.exec(sent.body ?? "")?.[1];
     expect(code).toBeTruthy();
   }).toPass();
@@ -74,4 +74,23 @@ test("E2E-14: an anonymous visitor asks a question, then asks to book: OTP appea
   await verify(page, request);
   await expect(page.getByText("not booked yet")).toBeVisible();
   await expect(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+});
+
+// Issue #219: staff handoff keeps working in the unified shell. The backend offers a signed-in patient
+// a handoff when a message is not in English (plan 8.1, D25). This patient is used only here, because
+// an open ticket keeps the assistant out of the conversation.
+test("in the unified shell, asking the clinic to make contact opens a staff ticket", async ({ page, request }) => {
+  await page.goto("/app.html");
+  await page.getByRole("button", { name: "I understand, start chat" }).click();
+  await say(page, "Please book me a doctor");
+  await verify(page, request, "+910000007791");
+  await expect(page.getByText("not booked yet")).toBeVisible();
+
+  await say(page, "मुझे मदद चाहिए");
+  const created = page.waitForResponse((r) => new URL(r.url()).pathname === "/handoffs" && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Ask the clinic to contact me" }).click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  expect(await response.json()).toMatchObject({ created: true, handoff: { reason_code: "patient_request" } });
+  await expect(page.getByText("The clinic has your request and will contact you.")).toBeVisible();
 });

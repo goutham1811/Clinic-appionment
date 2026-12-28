@@ -1,6 +1,15 @@
 # Patient chat (frontend)
 
-The patient chat is its own page of the front-end app: `frontend/chat.html`, code in `frontend/src/chat/`. Run it with `npm run dev` and open `/chat.html`. The unified app (`/app.html`) links to it from its Patient Chat screen.
+The patient chat is its own page of the front-end app: `frontend/chat.html`, code in `frontend/src/chat/`. Run it with `npm run dev` and open `/chat.html`. The unified app (`/app.html`) shows the same chat, the same code, as its Patient Chat screen.
+
+## Inside the unified app
+
+`frontend/src/app/App.jsx` mounts `Chat` with `embedded` (issue #219). The turn contract and the chat rules below do not change. What differs from `/chat.html`:
+
+- The app draws the one `main`, the `h1` and the emergency line, which stays above the menu and the phone drawer. The chat fills the content area.
+- The chat stays mounted while another screen is shown, so the conversation and the draft are kept.
+- Verifying the phone inside the chat signs the patient in to the app and keeps the conversation. New chat, or a session the server ended, signs the patient out of the app too.
+- Sign-out, and signing in on either sign-in screen, clear the conversation. The chat is never mounted for staff or admins.
 
 ## What the page does
 
@@ -51,4 +60,4 @@ Rules the endpoint keeps:
 
 ## Browser tests
 
-`frontend/e2e/chat.spec.js` stubs the endpoint. `frontend/e2e/chat-live.spec.js` does not: Playwright starts `backend/e2e_server.py`, the real app on real PostgreSQL with a scripted model, a scripted urgency classifier, a fake clock and the fake SMS provider, so no model key is needed. It exposes `GET /__e2e/last-sms` for the test only. Install the backend (`pip install -e '../backend[dev]' -e ../assistant`) and start PostgreSQL and Redis first. `E2E_DATABASE_URL` and `E2E_REDIS_URL` override the defaults.
+`frontend/e2e/chat.spec.js` stubs the endpoint. `frontend/e2e/app-shell.spec.js` covers the chat inside the unified app, also stubbed. `frontend/e2e/chat-live.spec.js` does not: Playwright starts `backend/e2e_server.py`, the real app on real PostgreSQL with a scripted model, a scripted urgency classifier, a fake clock and the fake SMS provider, so no model key is needed. It exposes `GET /__e2e/last-sms` for the test only. Install the backend (`pip install -e '../backend[dev]' -e ../assistant`) and start PostgreSQL and Redis first. `E2E_DATABASE_URL` and `E2E_REDIS_URL` override the defaults.

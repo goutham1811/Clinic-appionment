@@ -1,16 +1,18 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, getToken, setToken } from "../api.js";
 import adminText from "../admin/admin-text.json";
+import Chat from "../chat/Chat.jsx";
 import legal from "../legal-text.json";
 import text from "./app-text.json";
 import { MENUS, homeOf, resolve } from "./menu.js";
-import { AreaBoundary, ComingSoon, Heading, Message, PatientChat, PatientSignIn, SignInPage, SwitchUser } from "./Screens.jsx";
+import { AreaBoundary, ComingSoon, Heading, Message, PatientSignIn, SignInLinks, SignInPage, SwitchUser } from "./Screens.jsx";
 import StaffSignIn from "./StaffSignIn.jsx";
 
 const StaffArea = lazy(() => import("./StaffArea.jsx"));
 const AdminArea = lazy(() => import("./AdminArea.jsx"));
 
 const HOME = "#/";
+const CHAT = "#/patient/chat";
 const STAFF_SIGN_IN = "#/sign-in/staff";
 const DESKTOP = "(min-width: 64rem)"; // Tailwind's `lg`, where the sidebar is always shown
 const headerButton =
@@ -31,13 +33,17 @@ function useSession({ go, setNotice }) {
   const [session, setSession] = useState(null);
   const current = useRef(null);
   const lastId = useRef(0);
+  // Counts up whenever the chat must start empty: at each sign-in form and each sign-out. The chat's own
+  // phone check and its own end of session (`inChat`) leave it, because the chat is still in use.
+  const [chatId, setChatId] = useState(0);
 
   const end = useCallback(
-    (message, target) => {
+    (message, target, { inChat = false } = {}) => {
       clearTimeout(current.current?.timer);
       current.current = null;
       setToken(null);
       setSession(null);
+      if (!inChat) setChatId((n) => n + 1);
       go(target);
       setNotice(message);
     },
@@ -52,12 +58,13 @@ function useSession({ go, setNotice }) {
   }, [end]);
 
   const start = useCallback(
-    ({ role, token, branchId, idleSeconds }) => {
+    ({ role, token, branchId, idleSeconds, inChat = false }) => {
       lastId.current += 1;
       current.current = { id: lastId.current, token, idleSeconds };
       setToken(token);
       setSession({ id: lastId.current, role, branchId });
-      go(homeOf(role));
+      if (!inChat) setChatId((n) => n + 1);
+      go(inChat ? CHAT : homeOf(role));
       setNotice("");
       armIdle();
     },
@@ -77,6 +84,11 @@ function useSession({ go, setNotice }) {
     },
     [end, session, setNotice],
   );
+
+  // The chat dropped the token itself, by New chat or because the server ended the session.
+  const chatEnded = useCallback(() => {
+    if (current.current) end("", CHAT, { inChat: true });
+  }, [end]);
 
   // Bound to its session. After that session ends it sends nothing, and what was still on its way is
   // dropped, so no screen ever asks with, or shows, another user's session.
@@ -102,7 +114,7 @@ function useSession({ go, setNotice }) {
     };
   }, [id, armIdle, end]);
 
-  return { session, start, signOut, call };
+  return { session, start, signOut, call, chatId, chatEnded };
 }
 
 function Sections({ item, screen }) {
@@ -158,7 +170,7 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, [show]);
 
-  const { session, start, signOut, call } = useSession({ go, setNotice });
+  const { session, start, signOut, call, chatId, chatEnded } = useSession({ go, setNotice });
   const role = session?.role ?? "visitor";
   const route = resolve(role, hash);
   const { item, screen } = route;
@@ -204,6 +216,7 @@ export default function App() {
 
   const view = screen?.view ?? null;
   const areaTitle = view && title;
+  const chatShown = screen?.path === "patient/chat";
   return (
     <div className="flex h-dvh flex-col lg:pl-64">
       <a
@@ -296,8 +309,25 @@ export default function App() {
             )}
           </SignInPage>
         )}
-        {screen?.path === "patient/chat" && <PatientChat title={title} signedIn={Boolean(session)} />}
-        {screen && !view && screen.path !== "patient/chat" && <ComingSoon title={screen.title} />}
+        {screen && !view && !chatShown && <ComingSoon title={screen.title} />}
+        {/* Mounted while another screen is shown, so the conversation is kept, and never for staff or admins. */}
+        {(role === "visitor" || role === "patient") && (
+          <div hidden={!chatShown} className="flex h-full min-h-96 flex-col gap-3">
+            {chatShown && (
+              <div className="flex flex-wrap items-center justify-between gap-x-6">
+                <Heading>{title}</Heading>
+                {!session && <SignInLinks />}
+              </div>
+            )}
+            <Chat
+              key={chatId}
+              embedded
+              active={chatShown}
+              onVerified={() => start({ role: "patient", token: getToken(), inChat: true })}
+              onSessionEnded={chatEnded}
+            />
+          </div>
+        )}
         {/* The signed-in role's own screens, mounted for the whole session and never for another role. */}
         {(role === "staff" || role === "admin") && (
           <AreaBoundary key={session.id} title={areaTitle}>

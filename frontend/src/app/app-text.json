@@ -29,18 +29,9 @@
     "body": "To sign in as someone else, sign out first. Anything you have not saved is cleared.",
     "submit": "Sign out and continue"
   },
-  "chat": {
-    "body": "Book, move or cancel an appointment, or ask about the clinic. You can start without signing in.",
-    "open": "Open the patient chat",
-    "again": "The chat page asks you to verify your phone number again before it changes an appointment.",
-    "account": "Have an account? Sign in here."
-  },
   "soon": {
     "title": "Coming soon",
     "body": "This screen is not ready yet."
-  },
-  "links": {
-    "newTab": "It opens in a new tab."
   },
   "denied": {
     "title": "You cannot open this page",

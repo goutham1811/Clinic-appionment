@@ -23,39 +23,15 @@ export const Message = ({ title, children }) => (
   </Page>
 );
 
-// In a new tab, because leaving this page signs the user out: the session is in memory only.
-const OldPage = ({ href, children }) => (
-  <p>
-    <a href={href} target="_blank" rel="noopener" aria-describedby="new-tab" className={link}>
-      {children}
-    </a>{" "}
-    <span id="new-tab" className="text-sm">
-      {text.links.newTab}
-    </span>
+export const SignInLinks = () => (
+  <p className="flex flex-wrap gap-x-6">
+    <a href="#/sign-in/patient" className={link}>
+      {text.signIn.patient}
+    </a>
+    <a href="#/sign-in/staff" className={link}>
+      {text.signIn.staff}
+    </a>
   </p>
-);
-
-export const PatientChat = ({ title, signedIn }) => (
-  <Page title={title}>
-    <div className={card}>
-      <p>{text.chat.body}</p>
-      {signedIn && <p>{text.chat.again}</p>}
-      <OldPage href="/chat.html">{text.chat.open}</OldPage>
-    </div>
-    {!signedIn && (
-      <div className={card}>
-        <p>{text.chat.account}</p>
-        <p className="flex flex-wrap gap-x-6">
-          <a href="#/sign-in/patient" className={link}>
-            {text.signIn.patient}
-          </a>
-          <a href="#/sign-in/staff" className={link}>
-            {text.signIn.staff}
-          </a>
-        </p>
-      </div>
-    )}
-  </Page>
 );
 
 export const ComingSoon = ({ title }) => (

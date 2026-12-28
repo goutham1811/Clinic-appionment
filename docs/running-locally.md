@@ -109,7 +109,7 @@ If the backend is not on port 8000, start the portal with `BACKEND_URL=http://lo
 
 | Page | Address | Sign in with |
 |---|---|---|
-| Unified app: one layout with a menu per role (issue #217). Screens that come in later steps say "coming soon" | http://localhost:5173/app.html | nothing for a visitor; "Patient sign-in" or "Staff sign-in" (staff and admin on one form) for the rest |
+| Unified app: one layout with a menu per role (issue #217), with the patient chat as its first screen (issue #219). Screens that come in later steps say "coming soon" | http://localhost:5173/app.html | nothing for a visitor; "Patient sign-in" or "Staff sign-in" (staff and admin on one form) for the rest |
 | Staff portal (Schedule, Inbox) | http://localhost:5173/ | staff login above plus its authenticator code |
 | Admin portal (Branches, Shifts, Services and prices, Doctors, Policies, Retention, Users, Alerts, Reports, Monitoring, Audit log) | http://localhost:5173/admin.html | the admin login above plus its authenticator code |
 | Patient chat | http://localhost:5173/chat.html | a demo patient phone, then the SMS code (below) |

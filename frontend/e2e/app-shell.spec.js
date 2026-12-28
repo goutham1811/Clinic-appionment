@@ -74,14 +74,19 @@ async function signInOnStaffForm(page) {
   await expect(h1(page, "Dashboard")).toBeVisible();
 }
 
-async function signInPatient(page) {
+// Fills the phone and code form, on the sign-in screen or inside the chat.
+async function verifyPhone(page) {
   await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
   await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
-  await page.goto("/app.html#/sign-in/patient");
   await page.getByLabel("Phone number").fill("+910000000000");
   await page.getByRole("button", { name: "Send code" }).click();
   await page.getByLabel("Code", { exact: true }).fill("000000");
   await page.getByRole("button", { name: "Verify" }).click();
+}
+
+async function signInPatient(page) {
+  await page.goto("/app.html#/sign-in/patient");
+  await verifyPhone(page);
   await expect(h1(page, "Dashboard")).toBeVisible();
 }
 
@@ -97,6 +102,28 @@ const signInAs = {
     await signInOnStaffForm(page);
   },
 };
+
+const turn = (...events) => ({ contentType: "application/x-ndjson", body: [...events, { type: "done" }].map((e) => JSON.stringify(e)).join("\n") + "\n" });
+const reply = (delta) => turn({ type: "text", delta });
+const HOLD = { type: "appointment", kind: "hold", id: 11, doctor_name: "Dr. Test Rao", label: PATIENT_ROW, profile_label: "Profile 1", patient_name: "Test Patient", actions: ["confirm", "discard"] };
+
+// The chat's own routes. `turns` are answered in order; `sent` holds what each message carried.
+async function stubChat(page, turns = []) {
+  const sent = [];
+  const queue = [...turns];
+  await page.route("**/branches", (route) => route.fulfill({ json: { branches: [{ id: 1, name: "Clinic North" }, { id: 2, name: "Clinic South" }] } }));
+  await page.route("**/assistant/turn", (route) => {
+    sent.push({ ...route.request().postDataJSON(), auth: route.request().headers().authorization });
+    return route.fulfill(queue.shift() ?? reply("Okay."));
+  });
+  return sent;
+}
+const accept = (page) => page.getByRole("button", { name: "I understand, start chat" }).click();
+const newChat = (page) => page.getByRole("button", { name: "New chat" });
+async function say(page, message) {
+  await page.getByLabel("Message").fill(message);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+}
 
 // Moves inside the page, as a typed or pasted link does. A page load would sign the user out.
 const follow = (page, hash) => page.evaluate((to) => { window.location.hash = to; }, hash);
@@ -135,7 +162,8 @@ test.describe("menus", () => {
     await page.goto("/app.html");
     const main = page.getByRole("main");
     await expect(h1(page, "Patient Chat")).toBeVisible();
-    await expect(main.getByRole("link", { name: A.chat.open })).toHaveAttribute("href", "/chat.html");
+    await expect(main.getByRole("region", { name: "Privacy notice" })).toBeVisible();
+    await expect(main.getByRole("link")).toHaveText(["Patient sign-in", "Staff sign-in"]);
     await main.getByRole("link", { name: "Staff sign-in" }).click();
     await expect(h1(page, "Staff sign-in")).toBeVisible();
     await page.goBack();
@@ -415,6 +443,151 @@ test.describe("sessions", () => {
   });
 });
 
+test.describe("the patient chat in the shell (issue #219)", () => {
+  test("the conversation, the draft and the branch are kept while another screen is open", async ({ page }) => {
+    const long = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join("\n");
+    const sent = await stubChat(page, [reply(long)]);
+    await page.goto("/app.html");
+    await accept(page);
+    await page.getByLabel("Branch").selectOption({ label: "Clinic South" });
+    await say(page, "When are you open?");
+    await expect(page.getByText("Line 60")).toBeInViewport();
+    await page.getByLabel("Message").fill("Synthetic draft");
+    await menu(page).getByRole("link", { name: "Staff sign-in" }).click();
+    await expect(h1(page, "Staff sign-in")).toBeVisible();
+    await expect(page.getByText("When are you open?")).toBeHidden();
+    await oneMainOneHeading(page);
+    await menu(page).getByRole("link", { name: "Patient Chat" }).click();
+    await expect(page.getByLabel("Message")).toHaveValue("Synthetic draft");
+    await expect(page.getByLabel("Branch")).toHaveValue("2");
+    await expect(page.getByText("Line 60")).toBeInViewport(); // at the newest message, not back at the top
+    expect(sent).toEqual([{ message: "When are you open?", branch_id: 2, auth: undefined }]);
+  });
+
+  test("an answer that arrives while another screen is open is in the chat afterwards", async ({ page }) => {
+    await stubChat(page);
+    let release;
+    await page.route("**/assistant/turn", async (route) => {
+      await new Promise((resolve) => { release = resolve; });
+      return route.fulfill(reply("Late answer."));
+    });
+    await page.goto("/app.html");
+    await accept(page);
+    await say(page, "Hello");
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await follow(page, "#/sign-in/patient");
+    release();
+    await follow(page, "#/patient/chat");
+    await expect(page.getByText("Late answer.")).toBeVisible();
+  });
+
+  test("verifying the phone inside the chat signs the patient in and keeps the conversation", async ({ page }) => {
+    const sent = await stubChat(page, [turn({ type: "otp_required" }), turn({ type: "text", delta: "That time is held." }, { type: "ui", component: HOLD })]);
+    await page.goto("/app.html");
+    await accept(page);
+    await say(page, "Book me a doctor");
+    await verifyPhone(page);
+    await expect(page.getByText("That time is held.")).toBeVisible();
+    await expect(page.getByText("Book me a doctor")).toBeVisible();
+    await expect(h1(page, "Patient Chat")).toBeVisible();
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.patient);
+    await expect(page.getByRole("main").getByRole("link", { name: "Staff sign-in" })).toHaveCount(0);
+    expect(sent.map((s) => [s.message, s.auth])).toEqual([["Book me a doctor", undefined], ["Book me a doctor", "Bearer patient-token-1"]]);
+    await menu(page).getByRole("link", { name: "Dashboard" }).click();
+    await expect(page.getByText("That time is held.")).toBeHidden();
+    await menu(page).getByRole("link", { name: "Patient Chat" }).click();
+    await expect(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+  });
+
+  test("New chat clears the conversation and signs the patient out", async ({ page }) => {
+    const sent = await stubChat(page);
+    await signInPatient(page);
+    await follow(page, "#/patient/chat");
+    await accept(page);
+    await say(page, "First question");
+    await expect(page.getByText("Okay.")).toBeVisible();
+    await newChat(page).click();
+    await expect(h1(page, "Patient Chat")).toBeVisible();
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+    await accept(page);
+    await expect(page.getByText("First question")).toHaveCount(0);
+    await say(page, "Second question");
+    await expect(page.getByText("Okay.")).toBeVisible();
+    expect(sent.map((s) => s.auth)).toEqual(["Bearer patient-token-1", undefined]);
+  });
+
+  test("sign-out clears the conversation", async ({ page }) => {
+    const sent = await stubChat(page);
+    await signInPatient(page);
+    await follow(page, "#/patient/chat");
+    await accept(page);
+    await say(page, "First question");
+    await expect(page.getByText("Okay.")).toBeVisible();
+    await signOut(page).click();
+    await expect(page.getByRole("region", { name: "Privacy notice" })).toBeVisible();
+    await expect(page.getByText("First question")).toHaveCount(0);
+    await accept(page);
+    await say(page, "Second question");
+    await expect(page.getByText("Okay.")).toBeVisible();
+    expect(sent.map((s) => s.auth)).toEqual(["Bearer patient-token-1", undefined]);
+  });
+
+  for (const [role, signIn] of Object.entries({ staff: fillStaffForm, patient: verifyPhone })) {
+    test(`signing in as ${role} on the sign-in screen clears a visitor's conversation`, async ({ page }) => {
+      await stubStaff(page);
+      await stubChat(page);
+      await page.goto("/app.html");
+      await accept(page);
+      await say(page, "Visitor question");
+      await expect(page.getByText("Okay.")).toBeVisible();
+      await follow(page, `#/sign-in/${role}`);
+      await signIn(page);
+      await expect(h1(page, "Dashboard")).toBeVisible();
+      await expect(page.getByText("Visitor question")).toHaveCount(0);
+      await signOut(page).click();
+      await expect(page.getByRole("region", { name: "Privacy notice" })).toBeVisible();
+      await expect(page.getByText("Visitor question")).toHaveCount(0);
+    });
+  }
+
+  test("a session that ended is explained in the chat and signs the patient out", async ({ page }) => {
+    await stubChat(page, [{ status: 401, json: { detail: { code: "session_expired", message: "Your session has ended." } } }]);
+    await signInPatient(page);
+    await follow(page, "#/patient/chat");
+    await accept(page);
+    await say(page, "First question");
+    await expect(page.getByText("Your session has ended.")).toBeVisible();
+    await expect(page.getByText("First question")).toHaveCount(0);
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
+  });
+
+  test("a late 401 of a cleared chat does not end the next user's session", async ({ page }) => {
+    const staff = await stubStaff(page);
+    await stubChat(page);
+    let release;
+    await page.route("**/assistant/turn", async (route) => {
+      await new Promise((resolve) => { release = resolve; });
+      return route.fulfill({ status: 401, json: { detail: { code: "session_expired", message: "Your session has ended." } } });
+    });
+    await signInPatient(page);
+    await follow(page, "#/patient/chat");
+    await accept(page);
+    await say(page, "First question");
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await signOut(page).click();
+    await follow(page, "#/sign-in/staff");
+    await fillStaffForm(page);
+    await expect(h1(page, "Dashboard")).toBeVisible();
+    const answered = page.waitForResponse("**/assistant/turn");
+    release();
+    await answered;
+    await follow(page, "#/staff/schedule");
+    await expect(page.getByText(PATIENT_ROW)).toBeVisible();
+    await expect(menu(page).getByRole("link")).toHaveText(MENU.staff);
+    expect(staff.auth.every((value) => value === "Bearer staff-token-1")).toBe(true);
+  });
+});
+
 test.describe("phone", () => {
   test.use({ viewport: PHONE });
   const toggle = (page) => page.getByRole("button", { name: A.shell.menu, exact: true });
@@ -474,6 +647,43 @@ for (const [size, viewport] of Object.entries({ phone: PHONE, desktop: DESKTOP }
         }
       });
     }
+
+    test("the chat fills the content area, with one main, one h1, the emergency line and no serious violation", async ({ page }) => {
+      const long = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join("\n");
+      await stubChat(page, [turn({ type: "emergency", text: "Synthetic emergency card" }, { type: "text", delta: long }, { type: "chips", items: ["Clinic hours"] }, { type: "ui", component: HOLD }, { type: "otp_required" })]);
+      await page.goto("/app.html");
+      await scan(page);
+      await accept(page);
+      await say(page, "Hello");
+      await expect(page.getByLabel("Phone number")).toBeInViewport();
+      await oneMainOneHeading(page);
+      await expect(h1(page, "Patient Chat")).toBeInViewport();
+      await expect(page.getByText(EMERGENCY)).toBeInViewport();
+      await expect(newChat(page)).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
+      // Only the conversation scrolls, and the message box sits at the bottom of the content area.
+      const gaps = await page.evaluate(() => {
+        const main = document.querySelector("main");
+        const box = main.getBoundingClientRect();
+        const form = document.querySelector('[aria-label="Message"]').form.getBoundingClientRect();
+        return { overflow: main.scrollHeight - main.clientHeight, below: box.bottom - form.bottom, left: form.left - box.left, right: box.right - form.right };
+      });
+      expect(gaps.overflow).toBe(0);
+      for (const side of ["below", "left", "right"]) expect(gaps[side], side).toBeLessThanOrEqual(20);
+      await scan(page);
+      if (size === "phone") {
+        await page.getByRole("button", { name: A.shell.menu, exact: true }).click();
+        await expect(menu(page)).toBeVisible();
+        const line = page.getByText(EMERGENCY);
+        await expect(line).toBeInViewport({ ratio: 1 });
+        // Nothing is drawn over it: the point in its middle belongs to it.
+        expect(await line.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el;
+        })).toBe(true);
+        await scan(page);
+      }
+    });
 
     test("the skip link is the first stop and moves to the content without changing the address", async ({ page }) => {
       await page.goto("/app.html");
