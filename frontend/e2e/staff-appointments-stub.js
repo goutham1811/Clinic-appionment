@@ -60,6 +60,7 @@ export async function stubStaffAppointments(page, { rows = ROWS, timezone = "Asi
   await page.route("**/staff/auth/logout", (route) => route.fulfill({ status: 204 }));
   await page.route("**/branches/2", (route) => route.fulfill(state.answers.branch ?? { json: { id: 2, name: "Clinic South", timezone } }));
   await page.route("**/staff/dashboard", (route) => route.fulfill({ json: SOUTH }));
+  await page.route("**/staff/handoffs", (route) => route.fulfill({ json: { handoffs: [] } })); // The top bar asks for it at sign-in.
   await page.route(/\/staff\/(appointments(\/\d+\/[a-z-]+)?|doctors)(\?.*)?$/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
