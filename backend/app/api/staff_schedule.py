@@ -264,6 +264,19 @@ def no_show(appointment_id: int, staff: FrontDesk, request: Request) -> dict:
     return _done(result)
 
 
+@router.post("/appointments/{appointment_id}/completed")
+def completed(appointment_id: int, staff: FrontDesk, request: Request) -> dict:
+    """The visit took place. The no-show rate in the reports needs these beside the no-shows."""
+    state = request.app.state
+    try:
+        result = schedule.mark_completed(state.engine, staff, appointment_id, state.clock.now())
+    except schedule.NotFound:
+        raise _not_found() from None
+    except schedule.WrongState as error:
+        raise _wrong_state(error) from None
+    return _done(result)
+
+
 @router.post("/bookings", status_code=201)
 def book(body: BookingBody, staff: FrontDesk, request: Request) -> dict:
     state = request.app.state

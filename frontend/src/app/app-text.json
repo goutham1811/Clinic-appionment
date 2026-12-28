@@ -42,5 +42,13 @@
     "title": "Page not found",
     "body": "There is no screen at this address. Choose one from the menu."
   },
+  "visit": {
+    "complete": "Mark completed",
+    "title": "Mark this visit completed?",
+    "body": "{service} with {doctor}, {when}. This cannot be undone.",
+    "keep": "Keep as confirmed",
+    "yes": "Yes, mark completed",
+    "done": "Visit marked completed: {when}."
+  },
   "branchError": "We could not load the branch timezone. Reload the page before booking or blocking time."
 }
