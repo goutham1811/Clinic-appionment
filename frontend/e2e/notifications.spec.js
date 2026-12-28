@@ -5,7 +5,7 @@ import { CREDENTIALS, T, stubAdmin } from "./admin-stub.js";
 import { CLINIC, NORTH } from "./dashboard-stub.js";
 
 // The top bar's live counts (#233), with a stubbed backend and synthetic data. Each role has one source,
-// a route it already had. Every source answer below also carries PRIVATE, which must never be shsource.
+// from routes it already had. Every source answer below also carries PRIVATE, which must never be shsource.
 const A = JSON.parse(readFileSync(new URL("../src/app/app-text.json", import.meta.url), "utf8"));
 const N = A.notifications;
 const MINUTE = 60_000;
@@ -87,6 +87,24 @@ async function recordSaid(page) {
   return () => page.evaluate(() => window.saidLog);
 }
 
+// The patient's status is asked again by what they do in the chat, never by the clock.
+async function openChat(page) {
+  await page.route("**/assistant/turn", (route) => route.fulfill({ contentType: "application/x-ndjson", body: `${JSON.stringify({ type: "done" })}\n` }));
+  await page.getByRole("navigation", { name: A.shell.navLabel }).getByRole("link", { name: "Patient Chat" }).click();
+  await page.getByRole("button", { name: "I understand, start chat" }).click();
+}
+async function sendTurn(page) {
+  const answered = page.waitForResponse("**/assistant/turn");
+  await page.getByLabel("Message").fill("Hello");
+  await page.getByRole("button", { name: "Send" }).click();
+  await answered;
+}
+async function nextTurn(page, source) {
+  const before = source.asked.length;
+  await sendTurn(page);
+  await expect.poll(() => source.asked.length).toBe(before + 1);
+}
+
 // Moves the clock one interval on, and waits until the request it causes was asked.
 async function nextPoll(page, source) {
   const before = source.asked.length;
@@ -95,6 +113,7 @@ async function nextPoll(page, source) {
 }
 
 for (const [role, { path, shows, next, then, lands }] of Object.entries(ROLES)) {
+  const askAgain = role === "patient" ? nextTurn : nextPoll;
   test.describe(role, () => {
     test("shows the count as text in a link that the keyboard can use", async ({ page }) => {
       const source = await signIn(page, role);
@@ -107,32 +126,34 @@ for (const [role, { path, shows, next, then, lands }] of Object.entries(ROLES)) 
       for (const value of Object.values(PRIVATE)) await expect(bar(page)).not.toContainText(value);
     });
 
-    test("a change is announced once, and a poll with the same answer is not", async ({ page }) => {
+    test("a change is announced once, and the same answer again is not", async ({ page }) => {
       await page.clock.install();
       const source = await signIn(page, role);
+      if (role === "patient") await openChat(page);
       await expect(link(page)).toContainText(shows);
       const log = await recordSaid(page);
-      await nextPoll(page, source);
+      await askAgain(page, source);
       expect(await log()).toEqual([]);
       source.answer = next;
-      await nextPoll(page, source);
+      await askAgain(page, source);
       await expect(link(page)).toContainText(then);
-      await nextPoll(page, source);
-      await nextPoll(page, source);
+      await askAgain(page, source);
+      await askAgain(page, source);
       expect(await log()).toEqual([then]);
     });
 
     test("an error shows nothing, and the same count after it is not announced", async ({ page }) => {
       await page.clock.install();
       const source = await signIn(page, role);
+      if (role === "patient") await openChat(page);
       await expect(link(page)).toContainText(shows);
       const log = await recordSaid(page);
       source.status = 500;
-      await nextPoll(page, source);
+      await askAgain(page, source);
       await expect(link(page)).toHaveCount(0);
       await expect(bar(page)).toHaveText("");
       source.status = 200;
-      await nextPoll(page, source);
+      await askAgain(page, source);
       await expect(link(page)).toContainText(shows);
       expect(await log()).toEqual([]);
     });
@@ -150,6 +171,22 @@ for (const [role, { path, shows, next, then, lands }] of Object.entries(ROLES)) 
       await expect(bar(page)).toHaveText("");
     });
 
+    for (const [size, viewport] of Object.entries({ phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } })) {
+      test(`has no serious accessibility problem at ${size} width, and fits`, async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await signIn(page, role);
+        await expect(link(page)).toBeInViewport({ ratio: 1 });
+        const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+        expect(violations.map((v) => v.id)).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+      });
+    }
+  });
+}
+
+for (const role of ["admin", "staff"]) {
+  const { shows } = ROLES[role];
+  test.describe(`${role} polling`, () => {
     test("a refused session stops asking and shows nothing", async ({ page }) => {
       await page.clock.install();
       const source = await signIn(page, role);
@@ -176,17 +213,6 @@ for (const [role, { path, shows, next, then, lands }] of Object.entries(ROLES)) 
       await expect(link(page)).toContainText(shows);
       expect(source.asked).toHaveLength(asked + 1);
     });
-
-    for (const [size, viewport] of Object.entries({ phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } })) {
-      test(`has no serious accessibility problem at ${size} width, and fits`, async ({ page }) => {
-        await page.setViewportSize(viewport);
-        await signIn(page, role);
-        await expect(link(page)).toBeInViewport({ ratio: 1 });
-        const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-        expect(violations.map((v) => v.id)).toEqual([]);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-      });
-    }
   });
 }
 
@@ -218,9 +244,69 @@ test("a patient with no open request sees nothing, and hears when one ends", asy
   const source = await signIn(page, "patient");
   await expect(link(page)).toContainText(N.patient.open);
   source.answer = request(null);
-  await nextPoll(page, source);
+  await link(page).click(); // opening it asks again
+  await expect(h1(page, "Patient Chat")).toBeVisible();
   await expect(link(page)).toHaveCount(0);
   await expect(said(page)).toHaveText(N.patient.none);
+  expect(source.asked).toHaveLength(2);
+});
+
+// The server counts any request of the patient's as an open chat, and then sends no SMS for a staff reply.
+test("the patient's status is never asked for by the clock or the pointer", async ({ page }) => {
+  await page.clock.install();
+  const source = await signIn(page, "patient");
+  await expect(link(page)).toContainText(N.patient.open);
+  const sent = [];
+  page.on("request", (request) => request.headers().authorization && sent.push(request.url()));
+  for (let i = 1; i <= 4; i += 1) {
+    await page.clock.runFor(10 * MINUTE);
+    await page.mouse.move(10 * i, 10 * i);
+    await page.keyboard.press("Shift");
+  }
+  await page.clock.runFor(MINUTE);
+  expect(sent).toEqual([]);
+  expect(source.asked).toHaveLength(1);
+  await expect(link(page)).toContainText(N.patient.open);
+});
+
+test("a patient session the server refused is not asked for again by the chat", async ({ page }) => {
+  const source = await signIn(page, "patient");
+  await openChat(page);
+  source.status = 401;
+  await nextTurn(page, source);
+  await expect(link(page)).toHaveCount(0);
+  const asked = source.asked.length;
+  await sendTurn(page);
+  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  expect(source.asked).toHaveLength(asked);
+});
+
+test("an alert counts only while its account is locked, and an unlock lowers the count at once", async ({ page }) => {
+  const source = { answer: { alerts: [2, 4, 1, 99].map((user_id, i) => ({ id: 4 - i, kind: "account_locked", user_id, created_at: "2026-03-01T19:00:00+00:00" })) } };
+  const api = await stubAdmin(page); // accounts 2 and 4 are locked, 1 is not, 99 is not in the list
+  await stubLogin(page, "admin");
+  await page.route("**/staff/alerts", (route) => route.fulfill({ json: source.answer }));
+  await page.goto("/app.html#/sign-in/staff");
+  await fillStaffForm(page);
+  await expect(link(page)).toContainText(many("admin", 2));
+  await link(page).click();
+  await expect(page.getByText(T.alerts.stillLocked)).toHaveCount(2); // the screen and the bar agree
+
+  await page.goto("/app.html#/admin/users");
+  await page.getByRole("button", { name: T.users.unlock.replace("{email}", "desk@example.test") }).click();
+  await page.getByRole("button", { name: T.users.confirmYes }).click();
+  await expect(link(page)).toContainText(N.admin.one);
+  await expect(said(page)).toHaveText(N.admin.one);
+  expect(api.users.find((u) => u.id === 2).locked).toBe(false);
+});
+
+test("a failed users list shows no alert count", async ({ page }) => {
+  await page.clock.install();
+  const source = await signIn(page, "admin");
+  await expect(link(page)).toContainText(many("admin", 2));
+  await page.route("**/admin/users", (route) => route.fulfill({ status: 500, json: {} }));
+  await nextPoll(page, source);
+  await expect(link(page)).toHaveCount(0);
 });
 
 test("a switch from staff to admin drops the staff count and its late answer", async ({ page }) => {

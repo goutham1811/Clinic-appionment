@@ -20,11 +20,15 @@ exists, is locked or is inactive.
   Losing the key means every staff member must enrol their authenticator again.
 - A session ends after 30 idle minutes. There is no remembered device.
 - The unified app's top bar shows one live figure for the signed-in user (issue #233,
-  `frontend/src/app/Notifications.jsx`): open alerts for an admin (`GET /staff/alerts`), open
-  tickets for staff (`GET /staff/handoffs`), the state of the current request for a patient
-  (`GET /handoffs/current`). It asks once a minute. Every request restarts the server's idle time, so
-  these requests stop, and the figure is hidden, after 5 minutes with no key, pointer or scroll. They
-  do not restart the browser's own idle timer. On an error the figure is hidden, not kept.
+  `frontend/src/app/Notifications.jsx`): open alerts for an admin, open tickets for staff
+  (`GET /staff/handoffs`), the state of the current request for a patient (`GET /handoffs/current`).
+  An alert is open while its account is still locked, as the Alerts screen marks it
+  (`GET /staff/alerts` with `GET /admin/users`), so the figure goes down after an unlock or when the
+  lock ends. The server sends the newest 100 alerts, so 100 open ones are shown as "100+".
+- For staff and admins the figure is asked for once a minute. Every request restarts the server's idle
+  time, so these requests stop, and the figure is hidden, after 5 minutes with no key, pointer or
+  scroll. They do not restart the browser's own idle timer. For a patient it is never asked for on a
+  timer (see `docs/chat.md`). On an error the figure is hidden, not kept.
 - `POST /staff/auth/logout` ends the caller's own session on the server at once, so its token stops
   working. Other sessions of the same account stay open. It is written to `audit_log`
   (`staff.logout`) with the account id and no token. The "Sign out" button in the

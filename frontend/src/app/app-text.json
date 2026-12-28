@@ -11,7 +11,7 @@
     "loadFailed": "This part of the application could not be loaded. Reload the page and sign in again."
   },
   "notifications": {
-    "admin": { "one": "1 open alert", "many": "{count} open alerts", "goTo": ", go to Alerts" },
+    "admin": { "one": "1 alert for a locked account", "many": "{count} alerts for locked accounts", "goTo": ", go to Alerts" },
     "staff": { "one": "1 open ticket", "many": "{count} open tickets", "goTo": ", go to the Inbox" },
     "patient": {
       "open": "Your request is with the clinic",
