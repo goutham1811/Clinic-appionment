@@ -12,9 +12,14 @@ const sectionTitle = "text-base font-semibold text-nav focus:outline-none";
 export const day = (date) =>
   new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(`${date}T00:00:00Z`));
 
+// The server's own words for a refusal. Anything else (no connection, a server fault, a rejected field)
+// has no words for a reader, so it gets the screen's.
+export const inWords = (error, otherwise) => (error.status >= 400 && error.status < 500 && error.detail?.message) || otherwise;
+
 // One answer from the backend, with a second try. `ask` must be stable. An answer that arrives after the
 // screen is gone sets nothing. After a second try that works, focus goes from the button, which is gone
-// then, to `landing`. `retry` answers true once new data is in.
+// then, to `landing`. `retry` answers true once new data is in;
+// `reload` does too, and asks again even while an answer is on its way.
 export function useAnswer(ask, landing) {
   const [state, setState] = useState({ data: null, failed: false, loading: true });
   const button = useRef(null);
@@ -42,7 +47,7 @@ export function useAnswer(ask, landing) {
     };
   }, [load]);
 
-  return { ...state, button, retry: () => state.loading || load() };
+  return { ...state, button, reload: load, retry: () => state.loading || load() };
 }
 
 // Loading and failure of one answer. Both lines are mounted before any change, so a screen reader

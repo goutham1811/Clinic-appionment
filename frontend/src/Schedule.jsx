@@ -30,7 +30,7 @@ function offsetAt(timeZone, instant) {
 }
 
 // A datetime-local value ("2026-03-04T09:00") read in the branch timezone, as a UTC ISO string.
-function branchTimeToUtc(local, timeZone) {
+export function branchTimeToUtc(local, timeZone) {
   const [date, time] = local.split("T");
   const [y, m, d] = date.split("-").map(Number);
   const [hh, mm] = time.split(":").map(Number);

@@ -3,16 +3,12 @@ import { AdminContext } from "../admin/context.js";
 import { fill } from "../admin/text.js";
 import { Confirm, Field, Select, holdsFocus, ignoreSecondPress, primary, secondary, useFocusTargets } from "../admin/ui.jsx";
 import AppointmentCalendar from "./AppointmentCalendar.jsx";
-import { AnswerState, card, day, useAnswer } from "./Dashboard.jsx";
+import { AnswerState, card, day, inWords, useAnswer } from "./Dashboard.jsx";
 import text from "./app-text.json";
 
 const t = text.appointments;
 const STATUSES = text.dashboard.chart.statuses;
 const NO_FILTERS = { status: "", from: "", to: "" };
-
-// The server's own words for a refusal. Anything else (no connection, a server fault, a rejected field)
-// has no words for a patient, so it gets the screen's.
-const inWords = (error, otherwise) => (error.status >= 400 && error.status < 500 && error.detail?.message) || otherwise;
 
 // Which time to move to. The times come from the backend for the appointment's own branch and service;
 // choosing one only asks for the change, which waits for Confirm.

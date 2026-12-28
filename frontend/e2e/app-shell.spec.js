@@ -53,6 +53,7 @@ async function stubStaff(page, { idle = 1800 } = {}) {
   await answer("**/staff/calendar**", "GET", 200, {
     appointments: [{ appointment_id: 41, doctor_id: 7, doctor_name: "Dr. Test Rao", service_name: "Consultation", label: PATIENT_ROW, status: "confirmed" }],
   });
+  await answer("**/staff/appointments**", "GET", 200, { date_from: "2026-03-04", date_to: "2026-03-10", appointments: [] });
   await answer("**/staff/appointments/41/no-show", "POST", 200, {});
   await answer("**/services", "GET", 200, { services: [] });
   await answer("**/staff/handoffs", "GET", 200, {
@@ -189,8 +190,8 @@ test.describe("menus", () => {
       for (const label of MENU[role]) {
         await menu(page).getByRole("link", { name: label, exact: true }).click();
         await expect(menu(page).locator("[aria-current]")).toHaveText([label]);
-        // The privacy screens, My Appointments, the admin's Appointments and the staff and admin dashboards start at their heading; the others at the content.
-        const atHeading = ["Privacy", "My Appointments"].includes(label) || (label === "Dashboard" && role !== "patient") || (label === "Appointments" && role === "admin");
+        // The privacy screens, My Appointments, the staff and admin Appointments and the staff and admin dashboards start at their heading; the others at the content.
+        const atHeading = ["Privacy", "My Appointments"].includes(label) || (label === "Dashboard" && role !== "patient") || label === "Appointments";
         await expect(atHeading ? page.locator("h1:visible") : page.getByRole("main")).toBeFocused();
         await oneMainOneHeading(page);
       }
@@ -836,9 +837,8 @@ test.describe("phone", () => {
     await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
-    await expect(h1(page, "Appointments")).toBeVisible();
+    await expect(h1(page, "Appointments")).toBeFocused();
     await expect(menu(page)).toBeHidden();
-    await expect(page.getByRole("main")).toBeFocused();
   });
 
   test("while the drawer is open the page behind it cannot be reached", async ({ page }) => {

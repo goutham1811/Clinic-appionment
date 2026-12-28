@@ -37,19 +37,21 @@ const openingMonth = (rows) => (rows.find((row) => row.can_change) ?? rows.at(-1
 // One month of appointments as a table. A date with appointments is a button that narrows the list under
 // the table to that day; the list says in words all that the table shows. When `rows` changes and leaves the
 // shown month empty, the calendar moves to a month that has some, so `rows` must keep its identity between.
-export default function AppointmentCalendar({ rows, renderRows }) {
-  const [month, setMonth] = useState(() => openingMonth(rows));
+// A screen that loads one month at a time gives `month` and `onMonth` instead, and `ready` once it has the rows.
+export default function AppointmentCalendar({ rows, renderRows, month: given, onMonth, ready = true, hint = t.hint }) {
+  const [own, setMonth] = useState(() => given ?? openingMonth(rows));
+  const month = given ?? own;
   const [chosen, setChosen] = useState(null);
   const [seen, setSeen] = useState(rows);
   if (rows !== seen) {
     setSeen(rows);
-    if (!rows.some((row) => row.date.startsWith(month))) {
+    if (!given && !rows.some((row) => row.date.startsWith(month))) {
       setMonth(openingMonth(rows));
       setChosen(null);
     }
   }
   const go = (by) => {
-    setMonth(step(month, by));
+    (onMonth ?? setMonth)(step(month, by));
     setChosen(null);
   };
   const inMonth = rows.filter((row) => row.date.startsWith(month));
@@ -67,7 +69,7 @@ export default function AppointmentCalendar({ rows, renderRows }) {
           {t.next}
         </button>
       </div>
-      <p className="text-sm text-slate-700">{t.hint}</p>
+      <p className="text-sm text-slate-700">{hint}</p>
       <table className="w-full table-fixed border-collapse text-sm">
         <caption aria-live="polite" className="pb-2 text-left font-semibold text-nav">
           {monthName(month)}
@@ -111,10 +113,12 @@ export default function AppointmentCalendar({ rows, renderRows }) {
           ))}
         </tbody>
       </table>
-      <section aria-label={title} className="space-y-2">
-        <h3 className="font-semibold text-nav">{title}</h3>
-        {inMonth.length > 0 ? renderRows(narrowed ? onChosen : inMonth) : <p>{fill(t.none, { month: monthName(month) })}</p>}
-      </section>
+      {ready && (
+        <section aria-label={title} className="space-y-2">
+          <h3 className="font-semibold text-nav">{title}</h3>
+          {inMonth.length > 0 ? renderRows(narrowed ? onChosen : inMonth) : <p>{fill(t.none, { month: monthName(month) })}</p>}
+        </section>
+      )}
     </div>
   );
 }

@@ -7,7 +7,7 @@ created, and nothing that identifies a patient.
 """
 
 from datetime import date, time, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -108,6 +108,10 @@ def _wrong_state(error: schedule.WrongState) -> HTTPException:
     return _refuse(409, error.code, error.message)
 
 
+def _invalid_range() -> HTTPException:
+    return _refuse(422, "invalid_range", f"Ask for at most {MAX_CALENDAR_DAYS} days at a time.")
+
+
 def _slot_unavailable() -> HTTPException:
     return _refuse(409, "slot_unavailable", "That time is not available.")
 
@@ -136,7 +140,7 @@ def calendar(
     doctor_id: Annotated[int | None, Query()] = None,
 ) -> dict:
     if date_to < date_from or date_to - date_from > timedelta(days=MAX_CALENDAR_DAYS):
-        raise _refuse(422, "invalid_range", f"Ask for at most {MAX_CALENDAR_DAYS} days at a time.")
+        raise _invalid_range()
     rows = schedule.calendar(request.app.state.engine, staff, date_from, date_to, doctor_id)
     return {"appointments": rows}
 
@@ -206,6 +210,29 @@ def change_shift(doctor_id: int, body: ShiftBody, staff: FrontDesk, request: Req
     except schedule.Conflicts as error:
         raise _conflicts(error) from None
     return {"status": "updated"}
+
+
+@router.get("/appointments")
+def list_appointments(
+    staff: FrontDesk,
+    request: Request,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    doctor_id: int | None = None,
+    status: Literal["confirmed", "completed", "cancelled", "no_show"] | None = None,
+) -> dict:
+    """The session's own branch, by branch-local day. No patient identity (STF-09, STF-22)."""
+    state = request.app.state
+    try:
+        start, end = schedule.branch_week(
+            state.engine, staff, state.clock.now(), date_from, date_to
+        )
+        if end < start or end - start > timedelta(days=MAX_CALENDAR_DAYS):
+            raise _invalid_range()
+        rows = schedule.list_appointments(state.engine, staff, start, end, doctor_id, status)
+    except OverflowError:  # a day past the last one a date can hold
+        raise _invalid_range() from None
+    return {"date_from": start.isoformat(), "date_to": end.isoformat(), "appointments": rows}
 
 
 @router.get("/appointments/{appointment_id}")
