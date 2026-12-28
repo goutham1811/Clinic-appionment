@@ -15,6 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from app import staff_schedule as schedule
 from app.auth.staff_deps import StaffSession, require_roles
 from app.catalog import NotFoundError
+from app.dashboard import branch_dashboard
 
 router = APIRouter(prefix="/staff", tags=["staff"])
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
@@ -297,6 +298,14 @@ def book(body: BookingBody, staff: FrontDesk, request: Request) -> dict:
     except schedule.SlotUnavailable:
         raise _slot_unavailable() from None
     return _done(result)
+
+
+@router.get("/dashboard")
+def dashboard(staff: FrontDesk, request: Request) -> dict:
+    """Today's counts for the session's own branch. Numbers only: no appointment or patient."""
+    state = request.app.state
+    with state.engine.connect() as conn:
+        return branch_dashboard(conn, staff.branch_id, state.clock.now())
 
 
 @admin_router.get("/reports/appointments")
