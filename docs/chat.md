@@ -9,7 +9,7 @@ The patient chat is its own page of the front-end app: `frontend/chat.html`, cod
 - The app draws the one `main`, the `h1` and the emergency line, which stays above the menu and the phone drawer. The chat fills the content area.
 - The chat stays mounted while another screen is shown, so the conversation and the draft are kept.
 - Verifying the phone inside the chat signs the patient in to the app and keeps the conversation. New chat, or a session the server ended, signs the patient out of the app too.
-- Sign-out, and signing in on either sign-in screen, clear the conversation. The chat is never mounted for staff or admins.
+- Sign-out, and signing in anywhere else in the app (a sign-in screen or a Privacy page, see `docs/privacy.md`), clear the conversation. The chat is never mounted for staff or admins.
 
 ## What the page does
 
