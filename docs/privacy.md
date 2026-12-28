@@ -52,9 +52,10 @@ and the same server session; the token stays in memory.
   and `#/privacy/notice`. The rules and wording are the same; `/privacy.html` and its own addresses
   are unchanged. A visitor's Privacy entry opens the notice, with no sign-in, and the other pages ask
   for the phone code there. A patient's entry opens all four with the app's one sign-in. Staff see
-  the notice only, and so does an admin, at `#/admin/notice` under Privacy Management. Sign-out and a role switch clear the screen. A deletion, or a session the server
-  ended, signs the patient out of the whole app and clears the chat; the deletion confirmation stays
-  up until the patient opens another page.
+  the notice only, and so does an admin, at `#/admin/notice` under Privacy Management. Sign-out and a
+  role switch clear the screen. A deletion, or a session the server ended, signs the patient out of
+  the whole app and clears the chat; the deletion confirmation stays up until the patient opens
+  another page.
 - **Tests:** `frontend/e2e/privacy.spec.js` (stubbed backend: PRV-08, PRV-10, PRV-11, ACC-02, the
   deletion flow, keyboard-only walks, axe scan at desktop and 375px width) and the scan in
   `a11y.spec.js`; `app-shell.spec.js` covers the pages inside the unified app; the data rules
