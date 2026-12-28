@@ -5,7 +5,7 @@ import { CREDENTIALS, T, stubAdmin } from "./admin-stub.js";
 import { CLINIC, NORTH } from "./dashboard-stub.js";
 
 // The top bar's live counts (#233), with a stubbed backend and synthetic data. Each role has one source,
-// from routes it already had. Every source answer below also carries PRIVATE, which must never be shsource.
+// from routes it already had. Every source answer below also carries PRIVATE, which must never be shown.
 const A = JSON.parse(readFileSync(new URL("../src/app/app-text.json", import.meta.url), "utf8"));
 const N = A.notifications;
 const MINUTE = 60_000;
