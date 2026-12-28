@@ -20,7 +20,8 @@ Plan sections 6, 9.7 and 12 (D3, D10, D15, D23, D30). Rules live in `backend/app
   it is confirmed and has not started; the change itself is still checked against the policies. It
   returns no patient name and no profile. A signed-in staff member or admin gets `403`, no session
   `401`. The unified app's My Appointments screen shows it, and reschedules and cancels through the
-  existing routes: a change is requested first and made only by Confirm.
+  existing routes: a change is requested first and made only by Confirm. A time held in the chat can
+  be confirmed or released there too.
 - `GET /appointments/{id}` shows an own appointment (doctor, date, time). Someone else's is `404`.
 - `PUT /account/phone` always answers `403`: a patient or the chat never changes a number.
 
