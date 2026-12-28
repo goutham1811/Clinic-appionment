@@ -42,13 +42,16 @@ export const MENUS = {
   ],
   admin: [
     group("Dashboard", "admin", ["dashboard"], { dashboard: "Dashboard" }),
-    entry("Appointments", "admin/appointments"),
-    admin("Staff Management", ["users", "alerts"]),
-    admin("Doctor Management", ["doctors", "shifts"]),
+    group("Appointments", "admin", ["appointments"], { appointments: "Appointments" }), // counts only (decision 34)
+    admin("Staff Management", ["users"]),
+    admin("Doctor Management", ["doctors"]),
     admin("Services and Pricing", ["services"]),
-    admin("Reports", ["reports", "monitoring", "audit"]),
-    admin("Privacy Management", ["retention"]),
-    admin("Settings", ["branches", "policies"]),
+    admin("Reports", ["reports", "monitoring"]),
+    {
+      label: "Privacy Management",
+      screens: [...admin("", ["retention"]).screens, { path: "admin/notice", title: PRIVACY_TITLES.notice, privacy: "notice" }, ...admin("", ["audit"]).screens],
+    },
+    admin("Settings", ["branches", "shifts", "policies", "alerts"]),
   ],
 };
 

@@ -1,38 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useAdmin } from "./context.js";
 import { count, percent, reasonLines } from "./figures.js";
+import { lastDays, pathFor, problem } from "./period.js";
 import text, { fill } from "./text.js";
 import { Field, Select, TryAgain, marks, primary, useFocusTargets } from "./ui.jsx";
-import { CLINIC_TIMEZONE } from "./when.js";
 
-const DAY = 24 * 60 * 60 * 1000;
-const MAX_DAYS = 366; // the API's own limit, said before asking; the API still checks it
 const LAST_DAYS = 30;
 
-// A day is a "2026-03-02" string throughout; the sums are in UTC, so no local clock change moves one.
-const addDays = (day, days) => new Date(Date.parse(day) + days * DAY).toISOString().slice(0, 10);
-const daysIn = (from, to) => (Date.parse(to) - Date.parse(from)) / DAY + 1; // both days included
 const dayWords = (day) => new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }).format(new Date(day));
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: CLINIC_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-
-const pathFor = ({ from, to, branch_id }) => {
-  const query = new URLSearchParams({ start: from, end: addDays(to, 1) }); // the API's end is not included
-  if (branch_id !== "") query.set("branch_id", branch_id);
-  return `/admin/reports?${query}`;
-};
 
 // The first load, and each retry of it: the branches to choose from and the report asked for.
 async function firstReport(call, asked) {
   const [{ branches }, data] = await Promise.all([call("/admin/branches"), call(pathFor(asked))]);
   return { branches, report: { asked, data } };
-}
-
-function problem({ from, to }) {
-  if (from === "") return { field: "from", message: text.reports.datesFirst };
-  if (to === "") return { field: "to", message: text.reports.datesFirst };
-  if (daysIn(from, to) < 1) return { field: "to", message: text.reports.datesOrder };
-  if (daysIn(from, to) > MAX_DAYS) return { field: "to", message: fill(text.reports.tooLong, { max: MAX_DAYS }) };
-  return null;
 }
 
 function Group({ title, lines }) {
@@ -84,10 +64,7 @@ function Block({ name, block, noBranch }) {
 export default function Reports() {
   const { call, notify, run, pending, headingRef } = useAdmin();
   const [branches, setBranches] = useState(null);
-  const [values, setValues] = useState(() => {
-    const to = today();
-    return { from: addDays(to, 1 - LAST_DAYS), to, branch_id: "" };
-  });
+  const [values, setValues] = useState(() => ({ ...lastDays(LAST_DAYS), branch_id: "" }));
   const [report, setReport] = useState(null); // { asked, data }: the figures with the choice they answer
   const [loadFailed, setLoadFailed] = useState(false);
   const [invalid, setInvalid] = useState(null);

@@ -13,6 +13,7 @@ import Users from "../admin/Users.jsx";
 import { AdminContext } from "../admin/context.js";
 import adminText from "../admin/admin-text.json";
 import { Confirm } from "../admin/ui.jsx";
+import AdminAppointments from "./AdminAppointments.jsx";
 import AdminDashboard from "./AdminDashboard.jsx";
 
 const VIEWS = {
@@ -124,6 +125,7 @@ export default function AdminArea({ view, call, dashboardHeading, signOutGuard, 
           </p>
         </div>
         {view === "dashboard" && <AdminDashboard call={call} heading={dashboardHeading} />}
+        {view === "appointments" && <AdminAppointments call={call} heading={dashboardHeading} />}
         {View && <View key={view} />}
       </div>
     </AdminContext.Provider>
