@@ -118,6 +118,23 @@ test.describe("list and filters", () => {
     await expect(alert(page, S.reversed)).toHaveCount(0);
   });
 
+  test("one date without the other is explained and not asked of the backend", async ({ page }) => {
+    const state = await open(page);
+    for (const label of [S.from, S.to]) {
+      const field = page.getByLabel(label);
+      const date = await field.inputValue();
+      await field.fill("");
+      await button(page, S.showDates).click();
+      await expect(alert(page, S.oneDate)).toBeVisible();
+      expect(lists(state)).toEqual([LIST]);
+      await field.fill(date);
+    }
+    await button(page, S.showDates).click();
+    await expect(alert(page, S.oneDate)).toHaveCount(0);
+    await expect(items(page)).toHaveCount(3);
+    expect(lists(state).at(-1)).toBe(`${LIST}?date_from=2026-03-04&date_to=2026-03-10`);
+  });
+
   test("loading, a failure with a second try, and rows of an earlier question are never mixed", async ({ page }) => {
     const state = await open(page, {}, (s) => { s.answers[LIST] = [FAULT]; });
     await expect(alert(page, S.failed)).toBeVisible();
@@ -248,6 +265,20 @@ test.describe("actions", () => {
     await expect(item(page, VISIT)).toHaveCount(0);
     expect(posts(state)).toEqual([POST("move")]);
     expect(state.bodies).toEqual([{ doctor_id: 8, start_at: "2026-03-06T07:00:00.000Z" }]); // UTC+4
+  });
+
+  test("a mistyped year is explained by the browser, and a corrected one goes on", async ({ page }) => {
+    await open(page);
+    await act(page, "move").click();
+    const start = form(page).getByLabel(S.move.start);
+    await start.fill("20260-03-06T11:00");
+    await button(form(page), S.move.next).click();
+    expect(await start.evaluate((input) => input.validity.rangeOverflow)).toBe(true);
+    await expect(start).toBeFocused();
+    await expect(asked(page, "move")).toHaveCount(0);
+    await start.fill("2026-03-06T11:00");
+    await button(form(page), S.move.next).click();
+    await expect(asked(page, "move")).toBeVisible();
   });
 
   test("a refused move is explained and the form stays, to choose another time", async ({ page }) => {

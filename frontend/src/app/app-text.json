@@ -205,6 +205,7 @@
     "actionFailed": "We could not finish that. Check the list below, which shows what is booked now, and try again.",
     "badDates": "Check the dates and try again.",
     "reversed": "The From date must be on or before the To date.",
+    "oneDate": "Fill in both the From date and the To date.",
     "listTitle": "Branch appointments",
     "views": "How to show the appointments",
     "list": "List",

@@ -223,16 +223,23 @@ def list_appointments(
 ) -> dict:
     """The session's own branch, by branch-local day. No patient identity (STF-09, STF-22)."""
     state = request.app.state
+    if date_from is None and date_to is None:
+        date_from, date_to = schedule.branch_week(state.engine, staff, state.clock.now())
+    if date_from is None or date_to is None:
+        raise _refuse(422, "invalid_range", "Give both dates, or neither.")
+    if date_to < date_from or date_to - date_from > timedelta(days=MAX_CALENDAR_DAYS):
+        raise _invalid_range()
     try:
-        start, end = schedule.branch_week(
-            state.engine, staff, state.clock.now(), date_from, date_to
+        rows = schedule.list_appointments(
+            state.engine, staff, date_from, date_to, doctor_id, status
         )
-        if end < start or end - start > timedelta(days=MAX_CALENDAR_DAYS):
-            raise _invalid_range()
-        rows = schedule.list_appointments(state.engine, staff, start, end, doctor_id, status)
     except OverflowError:  # a day past the last one a date can hold
         raise _invalid_range() from None
-    return {"date_from": start.isoformat(), "date_to": end.isoformat(), "appointments": rows}
+    return {
+        "date_from": date_from.isoformat(),
+        "date_to": date_to.isoformat(),
+        "appointments": rows,
+    }
 
 
 @router.get("/appointments/{appointment_id}")

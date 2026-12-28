@@ -39,7 +39,7 @@ export async function stubStaffAppointments(page, { rows = ROWS, timezone = "Asi
   const state = { rows: structuredClone(rows), calls: [], auth: [], bodies: [], answers: {}, hold: null };
   const list = (params) => {
     const from = params.get("date_from") ?? "2026-03-04"; // the stubbed today
-    const to = params.get("date_to") ?? new Date(Date.parse(`${from}T00:00:00Z`) + 6 * 86400000).toISOString().slice(0, 10);
+    const to = params.get("date_to") ?? "2026-03-10";
     const has = (name, value) => !params.has(name) || params.get(name) === String(value);
     const appointments = state.rows.filter((r) => r.date >= from && r.date <= to && has("doctor_id", r.doctor_id) && has("status", r.status));
     return { json: { date_from: from, date_to: to, appointments } };

@@ -190,11 +190,11 @@ def test_without_dates_the_week_starts_on_the_branch_day(client, clock, world):
     assert (body["date_from"], body["date_to"]) == ("2026-03-03", "2026-03-09")
 
 
-def test_one_date_alone_gives_the_week_from_or_up_to_it(ask):
-    body = ask(date_from="2026-03-20").json()
-    assert (body["date_from"], body["date_to"]) == ("2026-03-20", "2026-03-26")
-    body = ask(date_to="2026-03-20").json()
-    assert (body["date_from"], body["date_to"]) == ("2026-03-14", "2026-03-20")
+@pytest.mark.parametrize("name", ["date_from", "date_to"])
+def test_one_date_alone_is_refused(ask, name):
+    refused = ask(**{name: "2026-03-20"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["code"] == "invalid_range"
 
 
 def test_a_whole_month_is_allowed_and_a_wrong_range_is_refused(ask):
@@ -207,5 +207,4 @@ def test_a_whole_month_is_allowed_and_a_wrong_range_is_refused(ask):
         refused = ask(date_from=start, date_to=end)
         assert refused.status_code == 422
         assert refused.json()["detail"]["code"] == "invalid_range"
-    assert ask(date_from="9999-12-31").json()["detail"]["code"] == "invalid_range"
     assert ask(status="lost").status_code == 422

@@ -45,7 +45,7 @@ function MoveForm({ row, draft, doctors, zone, pending, firstRef, onNext, onClos
       {zone.timeZone ? (
         <>
           <Select id="move-doctor" label={t.doctor} empty={t.move.choose} options={doctors} value={to.doctor} onChange={set("doctor")} inputRef={firstRef} required />
-          <Field label={t.move.start} type="datetime-local" value={to.start} onChange={set("start")} required />
+          <Field label={t.move.start} type="datetime-local" max="9999-12-31T23:59" value={to.start} onChange={set("start")} required />
         </>
       ) : (
         <p>{zone.branchError || text.shell.loading}</p>
@@ -147,6 +147,10 @@ export default function StaffAppointments({ call, heading, timeZone, branchError
   });
   const showDates = (event) => {
     event.preventDefault();
+    if (Boolean(shown.from) !== Boolean(shown.to)) {
+      setNotice({ ...NO_NOTICE, error: t.oneDate });
+      return;
+    }
     change(() => {
       setFilters((f) => ({ ...f, from: shown.from, to: shown.to }));
       setDates({});

@@ -160,17 +160,11 @@ def calendar(
     return [_appointment_out(row) for row in rows]
 
 
-def branch_week(
-    engine: Engine, staff: StaffSession, now: datetime, date_from: date | None, date_to: date | None
-) -> tuple[date, date]:
-    """The asked range. A missing end makes it one week; with neither, it starts today here."""
-    week = timedelta(days=6)
-    if date_from is None and date_to is None:
-        with engine.connect() as conn:
-            date_from = now.astimezone(_branch_tz(conn, staff.branch_id)).date()
-    if date_from is None:
-        return date_to - week, date_to
-    return date_from, date_to or date_from + week
+def branch_week(engine: Engine, staff: StaffSession, now: datetime) -> tuple[date, date]:
+    """The branch's own today and the last of the six days after it."""
+    with engine.connect() as conn:
+        today = now.astimezone(_branch_tz(conn, staff.branch_id)).date()
+    return today, today + timedelta(days=6)
 
 
 def list_appointments(

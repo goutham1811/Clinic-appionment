@@ -21,8 +21,8 @@ sends a name once to create the profile and does not show it again.
 - `GET /staff/doctors`, `GET /staff/calendar?date_from&date_to[&doctor_id]` (at most 31 days).
 - `GET /staff/appointments[?date_from&date_to&doctor_id&status]`: the branch's appointments with a
   fixed key set (ids, doctor, service, times, branch-local `date` and `label`, status). It takes no
-  branch. Without dates it answers for the branch's today and the six days after it, and with one
-  date for that week; more than 31 days, or an end before the start, gets `422 invalid_range`. A day
+  branch. Without dates it answers for the branch's today and the six days after it. One date
+  without the other, more than 31 days, or an end before the start gets `422 invalid_range`. A day
   is the branch's local day, so a night-shift visit after midnight belongs to the new day.
 - `GET|POST /staff/doctors/{id}/time-off`, `DELETE .../time-off/{tid}`.
 - `PUT /staff/doctors/{id}/working-hours` (`{"hours":[{weekday,start_time,end_time}]}`) and
