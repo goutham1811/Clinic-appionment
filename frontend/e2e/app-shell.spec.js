@@ -399,6 +399,8 @@ test.describe("sessions", () => {
   test("a session the server ended returns to the sign-in form with the reason", async ({ page }) => {
     const state = await stubStaff(page);
     await signInOnStaffForm(page);
+    // The dashboard's own requests first: a 401 to one of them would end the session before the move below.
+    await expect.poll(() => state.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard"]);
     state.expire = true;
     await follow(page, "#/staff/schedule");
     await expect(h1(page, "Staff sign-in")).toBeVisible();
