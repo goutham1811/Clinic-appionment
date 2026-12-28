@@ -283,7 +283,7 @@ export default function App() {
               onClick={() => {
                 setOpen(false);
                 main.current.removeAttribute("inert"); // still set until the next render, and it refuses focus
-                main.current.focus();
+                ((entry === item && heading.current) || main.current).focus(); // the open screen again: no move follows
               }}
               className={`flex min-h-11 items-center rounded border-l-4 px-3 text-white focus:outline-2 focus:-outline-offset-2 focus:outline-white ${
                 entry === item ? "border-white bg-nav-active font-bold" : "border-transparent hover:bg-nav-active"
@@ -366,9 +366,16 @@ export default function App() {
               }
             >
               {role === "staff" ? (
-                <StaffArea view={view} call={call} branchId={session.branchId} />
+                <StaffArea view={view} call={call} branchId={session.branchId} dashboardHeading={heading} />
               ) : (
-                <AdminArea view={view} call={call} signOutGuard={signOutGuard} onSignOut={signOut} onStay={() => signOutButton.current?.focus()} />
+                <AdminArea
+                  view={view}
+                  call={call}
+                  dashboardHeading={heading}
+                  signOutGuard={signOutGuard}
+                  onSignOut={signOut}
+                  onStay={() => signOutButton.current?.focus()}
+                />
               )}
             </Suspense>
           </AreaBoundary>

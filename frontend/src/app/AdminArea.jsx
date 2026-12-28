@@ -13,6 +13,7 @@ import Users from "../admin/Users.jsx";
 import { AdminContext } from "../admin/context.js";
 import adminText from "../admin/admin-text.json";
 import { Confirm } from "../admin/ui.jsx";
+import AdminDashboard from "./AdminDashboard.jsx";
 
 const VIEWS = {
   alerts: Alerts,
@@ -32,7 +33,7 @@ const VIEWS = {
 // for every session and keeps it for that whole session, with `view` null while another kind of screen
 // is shown, so an open enrolment survives. `signOutGuard` is asked before a sign-out: true means that
 // this area is asking the admin first, and calls `onSignOut` itself.
-export default function AdminArea({ view, call, signOutGuard, onSignOut, onStay }) {
+export default function AdminArea({ view, call, dashboardHeading, signOutGuard, onSignOut, onStay }) {
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
   const [enrolment, setEnrolment] = useState(null); // a new account's one-time secret, in memory only
@@ -122,6 +123,7 @@ export default function AdminArea({ view, call, signOutGuard, onSignOut, onStay 
             {error}
           </p>
         </div>
+        {view === "dashboard" && <AdminDashboard call={call} heading={dashboardHeading} />}
         {View && <View key={view} />}
       </div>
     </AdminContext.Provider>

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { CLINIC } from "./dashboard-stub.js";
 
 // A stateful stand-in for the admin API, with synthetic data. Shapes follow backend/app/admin_config.py
 // and backend/app/api/admin.py. `calls` records "METHOD path"; `auth` the Authorization header of
@@ -141,6 +142,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     reports: structuredClone(REPORTS),
     monitoring: structuredClone(MONITORING),
     audit: structuredClone(AUDIT),
+    dashboard: structuredClone(CLINIC),
     shiftConflicts: [], // appointments that block a doctor's shift change
     queries: [],
     hold: null, // (call) => promise: an answer already worked out waits for it, so a test can deliver it late
@@ -177,7 +179,7 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
   });
 
   // Not /src/privacy/: those are the dev server's own files, which the unified app loads.
-  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|retention|specialties|users|reports|monitoring|audit)|\/staff\/(users|alerts)|(?<!\/src)\/privacy\//, async (route) => {
+  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|retention|specialties|users|reports|monitoring|audit|dashboard)|\/staff\/(users|alerts)|(?<!\/src)\/privacy\//, async (route) => {
     const req = route.request();
     const { pathname: path, searchParams: query } = new URL(req.url());
     const method = req.method();
@@ -463,6 +465,7 @@ function moveToShift(state, doctor, shift) {
 function configRoute(state, method, path, body, query) {
   if (path === "/admin/reports" && method === "GET") return report(state, query);
   if (path === "/admin/monitoring" && method === "GET") return { json: pick(CONTRACT.monitoringFields, state.monitoring) };
+  if (path === "/admin/dashboard" && method === "GET") return { json: state.dashboard };
   if (path === "/admin/audit" && method === "GET") return auditPage(state, query);
   if (method === "POST" && CONTRACT.breakGlass.routes.includes(path.replace(/\/\d+/, "/{id}")))
     return { status: CONTRACT.breakGlass.status, json: { detail: { code: CONTRACT.breakGlass.code, message: "Your role cannot do this." } } };

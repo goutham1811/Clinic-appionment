@@ -33,6 +33,69 @@
     "title": "Coming soon",
     "body": "This screen is not ready yet."
   },
+  "dashboard": {
+    "title": "Dashboard",
+    "failed": "We could not load these figures. Try again.",
+    "retry": "Try again",
+    "branchToday": "{name}. Today is {date}.",
+    "sameDay": "Figures for today are for {date}, at every branch.",
+    "ownDay": "Figures for today are for each branch's own date, which is in the branch table: it is not the same day at every branch.",
+    "groups": {
+      "today": "Today",
+      "open": "Coming up",
+      "clinic": "Patients and team"
+    },
+    "tiles": {
+      "appointments": "Appointments today",
+      "completed": "Completed today",
+      "cancelled": "Cancelled today",
+      "no_show": "No-shows today",
+      "upcoming": "Upcoming appointments",
+      "awaiting_patient_confirmation": "Awaiting patient confirmation",
+      "patients": "Patients with an appointment here",
+      "doctors": "Active doctors",
+      "staff_accounts": "Active front-desk accounts"
+    },
+    "allPatients": "All patient profiles",
+    "notes": {
+      "upcoming": "Confirmed, from now on, on any day.",
+      "awaiting_patient_confirmation": "Not booked or changed until the patient confirms.",
+      "patients": "Past, today or to come.",
+      "allPatients": "Each profile once, with or without an appointment."
+    },
+    "branches": {
+      "title": "Branches",
+      "tableLabel": "Figures for each branch",
+      "branch": "Branch",
+      "date": "Today's date",
+      "note": "A patient can have appointments at more than one branch, so the branches do not add up to all patient profiles.",
+      "none": "There are no branches yet, so there are no figures to show."
+    },
+    "chart": {
+      "statuses": {
+        "confirmed": "Confirmed",
+        "completed": "Completed",
+        "cancelled": "Cancelled",
+        "no_show": "No-show"
+      },
+      "byBranch": "Today's appointments by status, for each branch",
+      "allBranches": "Today's appointments by status, all branches together",
+      "here": "Today's appointments by status",
+      "asTable": "Show as a table",
+      "status": "Status",
+      "total": "Total",
+      "count": "Appointments",
+      "item": "{status}: {count}",
+      "none": "No appointments today."
+    },
+    "activity": {
+      "title": "Recent activity",
+      "intro": "The latest changes to the clinic's settings, newest first.",
+      "failed": "We could not load the recent activity. Try again.",
+      "none": "No settings have been changed yet.",
+      "all": "Open the audit log"
+    }
+  },
   "denied": {
     "title": "You cannot open this page",
     "body": "Your account does not have access to this screen. Choose a screen from the menu.",

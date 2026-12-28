@@ -23,6 +23,7 @@ sends a name once to create the profile and does not show it again.
   `PUT /staff/doctors/{id}/shift` (`{"shift_id"}`; keeps the weekdays the doctor works now).
 - `GET /staff/dashboard`: dashboard counts for the session's branch, no parameters. The same line an
   admin gets for that branch from `GET /admin/dashboard`; `backend/app/dashboard.py` defines each count.
+  The staff dashboard in the unified app (`/app.html#/staff/dashboard`, issue #227) shows it.
 - `GET /staff/appointments/{id}`, `POST .../cancel`, `POST .../move`, `POST .../no-show`,
   `POST .../completed`.
 - `POST /staff/bookings`: a walk-in booking, stored with `created_via='portal'`, no hold step.

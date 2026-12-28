@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { CREDENTIALS, ENROLMENT, T, stubAdmin } from "./admin-stub.js";
+import { NORTH } from "./dashboard-stub.js";
 
 // The unified shell (issue #217, decision 59): one page, one sidebar per role, the existing staff and
 // admin screens inside it. The backend is stubbed with synthetic data; that the API itself refuses the
@@ -45,6 +46,7 @@ async function stubStaff(page, { idle = 1800 } = {}) {
     state.logouts.push(route.request().headers().authorization);
     return route.fulfill({ status: 204 });
   });
+  await answer("**/staff/dashboard", "GET", 200, { ...NORTH, name: "Test branch" });
   await answer("**/branches/1", "GET", 200, { id: 1, name: "Test branch", timezone: "Asia/Kolkata" });
   await answer("**/staff/doctors", "GET", 200, { doctors: [{ id: 7, display_name: "Dr. Test Rao", shift_name: "Morning", working_hours: [] }] });
   await answer("**/staff/calendar**", "GET", 200, {
@@ -184,8 +186,9 @@ test.describe("menus", () => {
       for (const label of MENU[role]) {
         await menu(page).getByRole("link", { name: label, exact: true }).click();
         await expect(menu(page).locator("[aria-current]")).toHaveText([label]);
-        // The privacy screens start at their heading, as on their own page; the others at the content.
-        await expect(label === "Privacy" ? page.locator("h1:visible") : page.getByRole("main")).toBeFocused();
+        // The privacy screens and the staff and admin dashboards start at their heading; the others at the content.
+        const atHeading = label === "Privacy" || (label === "Dashboard" && role !== "patient");
+        await expect(atHeading ? page.locator("h1:visible") : page.getByRole("main")).toBeFocused();
         await oneMainOneHeading(page);
       }
     });
@@ -207,10 +210,10 @@ test.describe("menus", () => {
   test("a screen that is not built says so and asks the API for nothing", async ({ page }) => {
     const state = await stubStaff(page);
     await signInOnStaffForm(page);
-    await expect.poll(() => state.calls).toEqual(["GET /branches/1"]);
+    await expect.poll(() => state.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard"]);
     await menu(page).getByRole("link", { name: "Patient Management" }).click();
     await expect(page.getByText(A.soon.title)).toBeVisible();
-    expect(state.calls).toEqual(["GET /branches/1"]);
+    expect(state.calls).toHaveLength(2);
   });
 
   test("the admin screens are reached from their menu entries", async ({ page }) => {
@@ -239,6 +242,7 @@ test.describe("a direct link to a screen of another role", () => {
     const admin = await stubAdmin(page);
     const staff = await stubStaff(page); // registered last, so its sign-in answers
     await signInOnStaffForm(page);
+    await expect.poll(() => staff.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard"]); // their own dashboard, before leaving it
     for (const id of Object.keys(T.nav)) {
       await follow(page, `#/admin/${id}`);
       await expect(h1(page, A.denied.title)).toBeVisible();
@@ -246,7 +250,7 @@ test.describe("a direct link to a screen of another role", () => {
     }
     await expect(page.getByText("Clinic North")).toHaveCount(0);
     expect(admin.calls).toEqual([]);
-    expect(staff.calls).toEqual(["GET /branches/1"]);
+    expect(staff.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard"]);
   });
 
   test("an admin opening a staff screen sees an access message and no appointment (STF-08)", async ({ page }) => {
