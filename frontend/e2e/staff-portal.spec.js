@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { SOUTH } from "./dashboard-stub.js";
 
 // Staff portal behaviour from the #98 review notes (A1, A3, B1, B2). The backend is stubbed with
 // synthetic data; the backend's own rules are proved against real PostgreSQL in backend/tests.
@@ -14,6 +15,8 @@ async function stubPortal(page, { timezone = "Asia/Kolkata", doctors = [] } = {}
   await page.route("**/branches/2", (route) =>
     route.fulfill({ json: { id: 2, name: "Test branch", address: "Test address", timezone } }),
   );
+  // The unified shell opens on the dashboard. Unstubbed, the real backend's 401 would end the session.
+  await page.route("**/staff/dashboard", (route) => route.fulfill({ json: { ...SOUTH, name: "Test branch" } }));
   await page.route("**/staff/doctors", (route) => route.fulfill({ json: { doctors } }));
   await page.route("**/staff/calendar**", (route) => route.fulfill({ json: { appointments: [] } }));
   await page.route("**/services", (route) =>
