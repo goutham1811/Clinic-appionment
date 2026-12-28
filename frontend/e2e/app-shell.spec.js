@@ -332,7 +332,7 @@ test.describe("sessions", () => {
     await expect(h1(page, "Patient Chat")).toBeVisible();
     await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
     await expect(page.getByText(PATIENT_ROW)).toHaveCount(0);
-    expect(state.logouts).toEqual(["Bearer staff-token-1"]);
+    await expect.poll(() => state.logouts).toEqual(["Bearer staff-token-1"]);
     await page.goBack();
     await expect(h1(page, A.denied.title)).toBeVisible();
     await expect(page.getByText(PATIENT_ROW)).toHaveCount(0);
@@ -362,7 +362,7 @@ test.describe("sessions", () => {
     await page.getByRole("button", { name: A.switchUser.submit }).click();
     await fillStaffForm(page);
     await expect(menu(page).getByRole("link")).toHaveText(MENU.admin);
-    expect(staff.logouts).toEqual(["Bearer staff-token-1"]);
+    await expect.poll(() => staff.logouts).toEqual(["Bearer staff-token-1"]);
     await expect(page.getByLabel("Reply text")).toHaveCount(0);
     await expect(page.getByText(/Ticket 3/)).toHaveCount(0);
   });
@@ -411,7 +411,7 @@ test.describe("sessions", () => {
     await answered;
     await menu(page).getByRole("link", { name: "Appointments" }).click();
     await expect(menu(page).getByRole("link")).toHaveText(MENU.staff);
-    expect(staff.logouts).toHaveLength(1);
+    await expect.poll(() => staff.logouts).toHaveLength(1);
   });
 
   test("a sign-in answered after the form was left signs nobody in", async ({ page }) => {
@@ -457,7 +457,7 @@ test.describe("sessions", () => {
     await page.goto("/app.html#/sign-in/staff");
     await fillStaffForm(page);
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(A.signIn.unsupported);
-    expect(state.logouts).toEqual(["Bearer admin-token-1"]);
+    await expect.poll(() => state.logouts).toEqual(["Bearer admin-token-1"]);
     expect(await page.getByLabel(T.login.password).inputValue()).toBe("");
     await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
   });
@@ -512,7 +512,7 @@ test.describe("sessions", () => {
     await signOut(page).click();
     await page.getByRole("button", { name: U.signOutYes }).click();
     await expect(menu(page).getByRole("link")).toHaveText(MENU.visitor);
-    expect(state.logouts).toHaveLength(1);
+    await expect.poll(() => state.logouts).toHaveLength(1);
     expect((await page.content()).includes(ENROLMENT.totp_secret)).toBe(false);
   });
 });
