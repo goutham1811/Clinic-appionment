@@ -176,7 +176,8 @@ export async function stubAdmin(page, { role = "admin", idle = 1800, slow = 0, l
     return route.fulfill({ status: 204 });
   });
 
-  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|retention|specialties|users|reports|monitoring|audit)|\/staff\/(users|alerts)|\/privacy\//, async (route) => {
+  // Not /src/privacy/: those are the dev server's own files, which the unified app loads.
+  await page.route(/\/admin\/(branches|shifts|services|doctors|policies|retention|specialties|users|reports|monitoring|audit)|\/staff\/(users|alerts)|(?<!\/src)\/privacy\//, async (route) => {
     const req = route.request();
     const { pathname: path, searchParams: query } = new URL(req.url());
     const method = req.method();

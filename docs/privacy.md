@@ -47,8 +47,17 @@ and the same server session; the token stays in memory.
   reminders stopped, and the front desk is told so it can handle them manually. It states no
   deadline, because the plan sets none. After the request it shows the server's own confirmation
   (which says whether appointments remain) and signs the patient out.
+- **Inside the unified app (#221):** `/app.html` shows the same page components as its Privacy screen
+  (`frontend/src/app/PrivacyScreen.jsx`), at `#/privacy/memory`, `#/privacy/delete`, `#/privacy/sms`
+  and `#/privacy/notice`. The rules and wording are the same; `/privacy.html` and its own addresses
+  are unchanged. A visitor's Privacy entry opens the notice, with no sign-in, and the other pages ask
+  for the phone code there. A patient's entry opens all four with the app's one sign-in. Staff see
+  the notice only. Sign-out and a role switch clear the screen. A deletion, or a session the server
+  ended, signs the patient out of the whole app and clears the chat; the deletion confirmation stays
+  up until the patient opens another page.
 - **Tests:** `frontend/e2e/privacy.spec.js` (stubbed backend: PRV-08, PRV-10, PRV-11, ACC-02, the
   deletion flow, keyboard-only walks, axe scan at desktop and 375px width) and the scan in
-  `a11y.spec.js`; the data rules themselves are `backend/tests/test_privacy.py`, and
+  `a11y.spec.js`; `app-shell.spec.js` covers the pages inside the unified app; the data rules
+  themselves are `backend/tests/test_privacy.py`, and
   `test_privacy_page_text.py` holds the page wording to them. A screen-reader pass and the clinic
   team's review are human steps still to do before launch.

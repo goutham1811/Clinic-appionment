@@ -5,6 +5,7 @@ import Chat from "../chat/Chat.jsx";
 import legal from "../legal-text.json";
 import text from "./app-text.json";
 import { MENUS, homeOf, resolve } from "./menu.js";
+import PrivacyScreen from "./PrivacyScreen.jsx";
 import { AreaBoundary, ComingSoon, Heading, Message, PatientSignIn, SignInLinks, SignInPage, SwitchUser } from "./Screens.jsx";
 import StaffSignIn from "./StaffSignIn.jsx";
 
@@ -14,6 +15,7 @@ const AdminArea = lazy(() => import("./AdminArea.jsx"));
 const HOME = "#/";
 const CHAT = "#/patient/chat";
 const STAFF_SIGN_IN = "#/sign-in/staff";
+const PATIENT_SIGN_IN = "#/sign-in/patient";
 const DESKTOP = "(min-width: 64rem)"; // Tailwind's `lg`, where the sidebar is always shown
 const headerButton =
   "inline-flex min-h-11 items-center rounded border border-slate-400 px-3 text-sm font-medium text-nav focus:outline-2 focus:outline-offset-2 focus:outline-accent";
@@ -29,7 +31,7 @@ function logout(token) {
 
 // The one signed-in user of this page, in memory only: a reload signs out. `session` is what is on
 // screen; `current` is the same, known at once to an answer that arrives late.
-function useSession({ go, setNotice }) {
+function useSession({ go, setNotice, shownHash }) {
   const [session, setSession] = useState(null);
   const current = useRef(null);
   const lastId = useRef(0);
@@ -58,13 +60,13 @@ function useSession({ go, setNotice }) {
   }, [end]);
 
   const start = useCallback(
-    ({ role, token, branchId, idleSeconds, inChat = false }) => {
+    ({ role, token, branchId, idleSeconds, inChat = false, target = homeOf(role) }) => {
       lastId.current += 1;
-      current.current = { id: lastId.current, token, idleSeconds };
+      current.current = { id: lastId.current, role, token, idleSeconds };
       setToken(token);
       setSession({ id: lastId.current, role, branchId });
       if (!inChat) setChatId((n) => n + 1);
-      go(inChat ? CHAT : homeOf(role));
+      go(inChat ? CHAT : target);
       setNotice("");
       armIdle();
     },
@@ -90,6 +92,13 @@ function useSession({ go, setNotice }) {
     if (current.current) end("", CHAT, { inChat: true });
   }, [end]);
 
+  // A patient whose session is over stays on the screen if a visitor has it too, where it asks for the
+  // phone code again; from any other screen they go to the sign-in form.
+  const endPatient = useCallback(
+    (message) => end(message, resolve("visitor", shownHash.current).kind === "screen" ? shownHash.current : PATIENT_SIGN_IN),
+    [end, shownHash],
+  );
+
   // Bound to its session. After that session ends it sends nothing, and what was still on its way is
   // dropped, so no screen ever asks with, or shows, another user's session.
   const id = session?.id;
@@ -104,17 +113,18 @@ function useSession({ go, setNotice }) {
         result = await api(path, options);
       } catch (e) {
         checkCurrent();
-        if (e instanceof ApiError && e.status === 401) end(adminText.session.expired, STAFF_SIGN_IN);
-        else armIdle();
+        if (!(e instanceof ApiError && e.status === 401)) armIdle();
+        else if (current.current?.role === "patient") endPatient(e.message);
+        else end(adminText.session.expired, STAFF_SIGN_IN);
         throw e;
       }
       checkCurrent();
       armIdle();
       return result;
     };
-  }, [id, armIdle, end]);
+  }, [id, armIdle, end, endPatient]);
 
-  return { session, start, signOut, call, chatId, chatEnded };
+  return { session, start, signOut, endPatient, call, chatId, chatEnded };
 }
 
 function Sections({ item, screen }) {
@@ -143,6 +153,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [open, setOpen] = useState(false); // the phone drawer
   const main = useRef(null);
+  const heading = useRef(null); // set by a screen that wants focus at its heading
   const nav = useRef(null);
   const menuButton = useRef(null);
   const signOutButton = useRef(null);
@@ -170,7 +181,7 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, [show]);
 
-  const { session, start, signOut, call, chatId, chatEnded } = useSession({ go, setNotice });
+  const { session, start, signOut, endPatient, call, chatId, chatEnded } = useSession({ go, setNotice, shownHash });
   const role = session?.role ?? "visitor";
   const route = resolve(role, hash);
   const { item, screen } = route;
@@ -192,7 +203,7 @@ export default function App() {
 
   // After a move the keyboard and screen-reader user starts at the new content; not on page load.
   useEffect(() => {
-    if (arrived.current) main.current.focus();
+    if (arrived.current) (heading.current ?? main.current).focus();
     arrived.current = true;
   }, [hash, session?.id]);
 
@@ -309,7 +320,20 @@ export default function App() {
             )}
           </SignInPage>
         )}
-        {screen && !view && !chatShown && <ComingSoon title={screen.title} />}
+        {screen && !view && !chatShown && !screen.privacy && <ComingSoon title={screen.title} />}
+        {/* Not keyed by the session: a deletion ends it, and its confirmation must stay on screen. */}
+        {screen?.privacy && (
+          <PrivacyScreen
+            key={screen.privacy}
+            view={screen.privacy}
+            title={title}
+            heading={heading}
+            signedIn={role === "patient"}
+            call={call}
+            onVerified={() => start({ role: "patient", token: getToken(), target: hash })}
+            onDeleted={() => endPatient(legal.deletion.signedOut)}
+          />
+        )}
         {/* Mounted while another screen is shown, so the conversation is kept, and never for staff or admins. */}
         {(role === "visitor" || role === "patient") && (
           <div hidden={!chatShown} className="flex h-full min-h-96 flex-col gap-3">
