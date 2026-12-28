@@ -10,6 +10,7 @@ The patient chat is its own page of the front-end app: `frontend/chat.html`, cod
 - The chat stays mounted while another screen is shown, so the conversation and the draft are kept.
 - Verifying the phone inside the chat signs the patient in to the app and keeps the conversation. New chat, or a session the server ended, signs the patient out of the app too.
 - Sign-out, and signing in anywhere else in the app (a sign-in screen or a Privacy page, see `docs/privacy.md`), clear the conversation. The chat is never mounted for staff or admins.
+- The top bar says that the clinic has the patient's request, or is handling it, while one is open (issue #233). It is asked again after each reply and after "Ask the clinic to contact me". It shows the state only, never the reason or any message.
 
 ## What the page does
 

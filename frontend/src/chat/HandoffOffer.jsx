@@ -4,7 +4,7 @@ import { api } from "../api.js";
 // Shown with the "unavailable" message when an agent is switched off or the rollout state cannot be
 // read. The patient can ask the clinic to call back. The account comes from the session; an
 // anonymous visitor is told to verify or call, in the words the server sends.
-export default function HandoffOffer({ offer }) {
+export default function HandoffOffer({ offer, onAsked }) {
   const [state, setState] = useState({ busy: false, note: null });
 
   const ask = async () => {
@@ -15,6 +15,7 @@ export default function HandoffOffer({ offer }) {
         body: { branch_id: offer.branch_id ?? null, reason_code: offer.reason_code, source_agent: "orchestrator" },
       });
       setState({ busy: false, note: "The clinic has your request and will contact you." });
+      onAsked?.();
     } catch (err) {
       setState({ busy: false, note: err.message });
     }

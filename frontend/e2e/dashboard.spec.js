@@ -37,6 +37,7 @@ async function stubStaff(page, { dashboard = NORTH } = {}) {
   );
   await page.route("**/staff/auth/logout", (route) => route.fulfill({ status: 204 }));
   await page.route("**/branches/1", (route) => route.fulfill({ json: { id: 1, name: "Clinic North", timezone: "Asia/Kolkata" } }));
+  await page.route("**/staff/handoffs", (route) => route.fulfill({ json: { handoffs: [] } })); // The top bar asks for it at sign-in.
   await page.route(/\/staff\/dashboard/, async (route) => {
     const url = new URL(route.request().url());
     state.calls.push(url.pathname + url.search);
@@ -302,6 +303,7 @@ test("the patient dashboard is still a placeholder and asks for no figures", asy
   const staff = await stubStaff(page);
   await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
   await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
+  await page.route("**/handoffs/current", (route) => route.fulfill({ json: { handoff: null, assistant_active: true, desk: null, fallback: null } })); // The top bar asks for it at sign-in.
   await page.goto("/app.html#/sign-in/patient");
   await page.getByLabel("Phone number").fill("+910000000000");
   await page.getByRole("button", { name: "Send code" }).click();

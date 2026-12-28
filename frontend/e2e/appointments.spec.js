@@ -31,6 +31,7 @@ const posts = (state) => state.calls.filter((c) => c.startsWith("POST"));
 async function signIn(page) {
   await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
   await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
+  await page.route("**/handoffs/current", (route) => route.fulfill({ json: { handoff: null, assistant_active: true, desk: null, fallback: null } })); // The top bar asks for it at sign-in.
   await page.goto("/app.html#/sign-in/patient");
   await page.getByLabel("Phone number").fill("+910000000000");
   await button(page, "Send code").click();

@@ -6,10 +6,19 @@
     "navLabel": "Main menu",
     "sectionsLabel": "{name} sections",
     "notifications": "Notifications",
-    "noNotifications": "No notices",
     "signOut": "Sign out",
     "loading": "Loading…",
     "loadFailed": "This part of the application could not be loaded. Reload the page and sign in again."
+  },
+  "notifications": {
+    "admin": { "one": "1 open alert", "many": "{count} open alerts", "goTo": ", go to Alerts" },
+    "staff": { "one": "1 open ticket", "many": "{count} open tickets", "goTo": ", go to the Inbox" },
+    "patient": {
+      "open": "Your request is with the clinic",
+      "claimed": "The clinic is handling your request",
+      "none": "You have no open request with the clinic",
+      "goTo": ", go to the chat"
+    }
   },
   "profile": {
     "visitor": "Not signed in",
