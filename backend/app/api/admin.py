@@ -535,7 +535,7 @@ def monitoring(request: Request, staff: Admin) -> dict[str, Any]:
 
 @router.get("/dashboard")
 def dashboard(request: Request, _admin: Admin) -> dict[str, Any]:
-    """Today's counts per branch and overall. Numbers only: no appointment or patient data."""
+    """Dashboard counts per branch and overall. Numbers only: no appointment or patient data."""
     with read_only(request) as conn:
         return clinic_dashboard(conn, request.app.state.clock.now())
 

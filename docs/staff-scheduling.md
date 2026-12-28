@@ -20,7 +20,7 @@ sends a name once to create the profile and does not show it again.
 - `GET|POST /staff/doctors/{id}/time-off`, `DELETE .../time-off/{tid}`.
 - `PUT /staff/doctors/{id}/working-hours` (`{"hours":[{weekday,start_time,end_time}]}`) and
   `PUT /staff/doctors/{id}/shift` (`{"shift_id"}`; keeps the weekdays the doctor works now).
-- `GET /staff/dashboard`: today's counts for the session's branch, no parameters. The same line an
+- `GET /staff/dashboard`: dashboard counts for the session's branch, no parameters. The same line an
   admin gets for that branch from `GET /admin/dashboard`; `backend/app/dashboard.py` defines each count.
 - `GET /staff/appointments/{id}`, `POST .../cancel`, `POST .../move`, `POST .../no-show`,
   `POST .../completed`.

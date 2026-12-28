@@ -302,7 +302,7 @@ def book(body: BookingBody, staff: FrontDesk, request: Request) -> dict:
 
 @router.get("/dashboard")
 def dashboard(staff: FrontDesk, request: Request) -> dict:
-    """Today's counts for the session's own branch. Numbers only: no appointment or patient."""
+    """Dashboard counts for the session's own branch. Numbers only: no appointment or patient."""
     state = request.app.state
     with state.engine.connect() as conn:
         return branch_dashboard(conn, staff.branch_id, state.clock.now())
