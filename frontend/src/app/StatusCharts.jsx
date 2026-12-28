@@ -17,7 +17,7 @@ const MARKS = {
 };
 const patternOf = (status) => `url(#status-${status})`;
 
-// The backend counts the day's appointments and three of their statuses; the rest are still confirmed.
+// The backend counts all the appointments and three of their statuses; the rest are still confirmed.
 const byStatus = (counts) => ({
   confirmed: Math.max(0, counts.appointments - counts.completed - counts.cancelled - counts.no_show),
   completed: counts.completed,
