@@ -27,8 +27,9 @@ function PrivacyNotice({ onAccept, embedded }) {
 // On its own page (chat.html) the chat is the whole window. `embedded` puts it inside the unified app,
 // which draws the one `main`, the `h1` and the emergency line, and stays signed in and out together with
 // the chat: `onVerified` after the phone check here, `onSessionEnded` when the chat drops the session.
+// `onAnswered` runs after each reply and each request to the clinic, which may change the patient's ticket.
 // `active` is false while the app shows another screen.
-export default function Chat({ embedded = false, active = true, onVerified, onSessionEnded }) {
+export default function Chat({ embedded = false, active = true, onVerified, onSessionEnded, onAnswered }) {
   const [accepted, setAccepted] = useState(false);
   const [branches, setBranches] = useState([]);
   const [branchId, setBranchId] = useState(null);
@@ -114,6 +115,7 @@ export default function Chat({ embedded = false, active = true, onVerified, onSe
       if (live()) {
         setProgress(null);
         setBusy(false);
+        onAnswered?.();
       }
     }
   };
@@ -161,7 +163,7 @@ export default function Chat({ embedded = false, active = true, onVerified, onSe
       <Conversation {...scroller} className="flex-1 space-y-3 overflow-y-auto p-3">
         {notice && <p className="rounded bg-amber-50 p-2 text-sm">{notice}</p>}
         {items.map((item) => (
-          <Item key={item.key} item={item} onChip={send} onSessionEnded={endSession} onDependentAdded={(p) => add({ role: "assistant", text: `${p.label} was added.`, chips: [] })} />
+          <Item key={item.key} item={item} onChip={send} onAsked={onAnswered} onSessionEnded={endSession} onDependentAdded={(p) => add({ role: "assistant", text: `${p.label} was added.`, chips: [] })} />
         ))}
         {progress && <p className="text-sm italic text-slate-500">{progress}…</p>}
         {needOtp && (
@@ -192,7 +194,7 @@ export default function Chat({ embedded = false, active = true, onVerified, onSe
   );
 }
 
-function Item({ item, onChip, onSessionEnded, onDependentAdded }) {
+function Item({ item, onChip, onAsked, onSessionEnded, onDependentAdded }) {
   if (item.role === "user") return <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-teal-700 p-2 text-sm text-white">{item.text}</p>;
   if (item.role === "emergency")
     return (
@@ -202,7 +204,7 @@ function Item({ item, onChip, onSessionEnded, onDependentAdded }) {
     );
   if (item.role === "ui") {
     if (item.component.type === "appointment") return <AppointmentCard card={item.component} onSessionEnded={onSessionEnded} />;
-    if (item.component.type === "handoff_offer") return <HandoffOffer offer={item.component} />;
+    if (item.component.type === "handoff_offer") return <HandoffOffer offer={item.component} onAsked={onAsked} />;
     if (item.component.type === "handoff_status") return <HandoffStatus status={item.component} />;
     if (item.component.type === "dependent_form") return <DependentForm onAdded={onDependentAdded} onSessionEnded={onSessionEnded} />;
     const text = cardText(item.component);

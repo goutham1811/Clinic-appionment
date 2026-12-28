@@ -82,6 +82,7 @@ async function signInOnStaffForm(page) {
 async function verifyPhone(page) {
   await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
   await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
+  await page.route("**/handoffs/current", (route) => route.fulfill({ json: { handoff: null, assistant_active: true, desk: null, fallback: null } })); // The top bar asks for it at sign-in.
   await page.getByLabel("Phone number").fill("+910000000000");
   await page.getByRole("button", { name: "Send code" }).click();
   await page.getByLabel("Code", { exact: true }).fill("000000");
@@ -212,10 +213,10 @@ test.describe("menus", () => {
   test("a screen that is not built says so and asks the API for nothing", async ({ page }) => {
     const state = await stubStaff(page);
     await signInOnStaffForm(page);
-    await expect.poll(() => state.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard"]);
+    await expect.poll(() => state.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard", "GET /staff/handoffs"]);
     await menu(page).getByRole("link", { name: "Patient Management" }).click();
     await expect(page.getByText(A.soon.title)).toBeVisible();
-    expect(state.calls).toHaveLength(2);
+    expect(state.calls).toHaveLength(3);
   });
 
   test("the admin screens are reached from their menu entries", async ({ page }) => {
@@ -244,7 +245,7 @@ test.describe("a direct link to a screen of another role", () => {
     const admin = await stubAdmin(page);
     const staff = await stubStaff(page); // registered last, so its sign-in answers
     await signInOnStaffForm(page);
-    await expect.poll(() => staff.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard"]); // their own dashboard, before leaving it
+    await expect.poll(() => staff.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard", "GET /staff/handoffs"]); // their own dashboard, before leaving it
     for (const id of Object.keys(T.nav)) {
       await follow(page, `#/admin/${id}`);
       await expect(h1(page, A.denied.title)).toBeVisible();
@@ -252,7 +253,7 @@ test.describe("a direct link to a screen of another role", () => {
     }
     await expect(page.getByText("Clinic North")).toHaveCount(0);
     expect(admin.calls).toEqual([]);
-    expect(staff.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard"]);
+    expect(staff.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard", "GET /staff/handoffs"]);
   });
 
   test("an admin opening a staff screen sees an access message and no appointment (STF-08)", async ({ page }) => {
@@ -402,7 +403,7 @@ test.describe("sessions", () => {
     const state = await stubStaff(page);
     await signInOnStaffForm(page);
     // The dashboard's own requests first: a 401 to one of them would end the session before the move below.
-    await expect.poll(() => state.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard"]);
+    await expect.poll(() => state.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard", "GET /staff/handoffs"]);
     state.expire = true;
     await follow(page, "#/staff/schedule");
     await expect(h1(page, "Staff sign-in")).toBeVisible();

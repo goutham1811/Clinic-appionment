@@ -49,5 +49,6 @@ The staff portal has an Inbox tab (`frontend/src/Inbox.jsx`), which the unified 
 issue #217) also shows at `#/staff/inbox`. The list shows ticket id, priority,
 reason and opened time only. Opening a ticket calls `GET /staff/handoffs/{id}` (the audited view)
 and shows the summary plus the last 10 messages, with no search box. Times are shown in branch time
-with the full date. The Playwright check for UI-10 is `frontend/e2e/staff-inbox.spec.js` (backend
+with the full date. In the unified app the top bar shows the number of open tickets, from the same list
+and with a link to the Inbox (issue #233, see `docs/staff-auth.md`). The Playwright check for UI-10 is `frontend/e2e/staff-inbox.spec.js` (backend
 stubbed).
