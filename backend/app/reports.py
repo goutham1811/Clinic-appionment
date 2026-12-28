@@ -71,11 +71,16 @@ def _available_minutes(rows, start: date, end: date) -> int:
     return total
 
 
-def _branch_raw(conn, branch_id: int, tz: str, start: date, end: date) -> dict:
+def _period(branch_id: int, tz: str, start: date, end: date) -> dict:
+    """Query parameters for the branch-local dates [start, end), cut at the branch's midnight."""
     zone = ZoneInfo(tz)
     lo = datetime.combine(start, time.min, tzinfo=zone)
     hi = datetime.combine(end, time.min, tzinfo=zone)
-    p = {"b": branch_id, "lo": lo, "hi": hi}
+    return {"b": branch_id, "lo": lo, "hi": hi}
+
+
+def appointment_counts(conn, branch_id: int, tz: str, start: date, end: date) -> dict:
+    """Appointments starting in the period, by status. The dashboard uses this too."""
     counts = {
         row.status: row.n
         for row in conn.execute(
@@ -83,9 +88,17 @@ def _branch_raw(conn, branch_id: int, tz: str, start: date, end: date) -> dict:
                 "SELECT status, count(*) AS n FROM appointments "
                 "WHERE branch_id = :b AND start_at >= :lo AND start_at < :hi GROUP BY status"
             ),
-            p,
+            _period(branch_id, tz, start, end),
         )
     }
+    return {
+        "total": sum(counts.values()),
+        **{s: counts.get(s, 0) for s in ("confirmed", "completed", "cancelled", "no_show")},
+    }
+
+
+def _branch_raw(conn, branch_id: int, tz: str, start: date, end: date) -> dict:
+    p = _period(branch_id, tz, start, end)
     booked = conn.execute(
         text(
             "SELECT COALESCE(sum(EXTRACT(EPOCH FROM (end_at - start_at)) / 60), 0) "
@@ -131,10 +144,7 @@ def _branch_raw(conn, branch_id: int, tz: str, start: date, end: date) -> dict:
         p,
     ).scalar_one()
     return {
-        "bookings": {
-            "total": sum(counts.values()),
-            **{s: counts.get(s, 0) for s in ("confirmed", "completed", "cancelled", "no_show")},
-        },
+        "bookings": appointment_counts(conn, branch_id, tz, start, end),
         "utilization": {
             "booked_minutes": int(booked),
             "available_minutes": _available_minutes(hours, start, end),

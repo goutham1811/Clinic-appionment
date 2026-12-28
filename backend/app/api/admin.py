@@ -29,6 +29,7 @@ from app import admin_config as config
 from app.audit import DEFAULT_PAGE, MAX_PAGE, read_admin_audit
 from app.auth.staff import MIN_PASSWORD_LENGTH
 from app.auth.staff_deps import StaffSession, require_roles
+from app.dashboard import clinic_dashboard
 from app.reports import build_report
 from app.staffed_hours import WEEKDAYS
 
@@ -530,6 +531,13 @@ def monitoring(request: Request, staff: Admin) -> dict[str, Any]:
     data = state.monitor.snapshot()
     data["agents"] = _agent_state(state.rollout)
     return data
+
+
+@router.get("/dashboard")
+def dashboard(request: Request, _admin: Admin) -> dict[str, Any]:
+    """Dashboard counts per branch and overall. Numbers only: no appointment or patient data."""
+    with read_only(request) as conn:
+        return clinic_dashboard(conn, request.app.state.clock.now())
 
 
 @router.get("/reports")
