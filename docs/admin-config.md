@@ -13,6 +13,11 @@ The admin screens below also open inside the unified app, `frontend/app.html` (`
 addresses such as `#/admin/users`. There staff and admins share one sign-in form and the role the
 server returns chooses the menu.
 
+The admin dashboard (issue #227) opens only there, at `#/admin/dashboard`: tiles, a branch table and
+two charts from `GET /admin/dashboard`, each chart with the same figures as a table. Its "recent
+activity" panel reads `GET /admin/audit` and lists changes to settings only, never appointment,
+booking, account, handoff, consent or privacy events.
+
 Screens (issue #171): the admin portal is `frontend/admin.html` (`/admin.html` in the dev server). It
 signs in through `POST /staff/auth/login` with the authenticator code and takes only the `admin`
 role. Branches (add, edit, staffed hours, activate and deactivate, with the `missing` reasons in

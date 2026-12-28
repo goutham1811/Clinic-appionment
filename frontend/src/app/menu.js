@@ -33,14 +33,14 @@ export const MENUS = {
     privacy("memory", "delete", "sms", "notice"),
   ],
   staff: [
-    entry("Dashboard", "staff/dashboard"),
+    staff("Dashboard", ["dashboard"], { dashboard: "Dashboard" }),
     entry("Appointments", "staff/appointments"),
     entry("Patient Management", "staff/patients"),
     staff("Staff Schedule", ["schedule", "inbox"], { schedule: "Schedule", inbox: "Inbox" }),
     privacy("notice"),
   ],
   admin: [
-    entry("Dashboard", "admin/dashboard"),
+    group("Dashboard", "admin", ["dashboard"], { dashboard: "Dashboard" }),
     entry("Appointments", "admin/appointments"),
     admin("Staff Management", ["users", "alerts"]),
     admin("Doctor Management", ["doctors", "shifts"]),
