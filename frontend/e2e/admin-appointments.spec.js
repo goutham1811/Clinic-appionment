@@ -217,9 +217,9 @@ test("shows counts only: no appointment, no patient field and no way to one (STF
   }
   await expect(main(page).getByRole("link")).toHaveCount(0);
   await expect(main(page).getByRole("button")).toHaveText([P.period.show]);
-  // Asked for: the two counted answers, and nothing with rows.
+  // Asked for: the two counted answers, and nothing with rows. The top bar asks for the alerts and users it counts.
   const own = new Set(admin.calls.filter((c) => !/\/auth\/|\/admin\/audit$/.test(c)));
-  expect([...own]).toEqual(["GET /admin/dashboard"]);
+  expect([...own].toSorted()).toEqual(["GET /admin/dashboard", "GET /admin/users", "GET /staff/alerts"]);
   expect(reports.asked.length).toBe(8);
 });
 

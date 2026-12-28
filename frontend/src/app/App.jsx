@@ -6,6 +6,7 @@ import legal from "../legal-text.json";
 import text from "./app-text.json";
 import { MENUS, homeOf, resolve } from "./menu.js";
 import MyAppointments from "./MyAppointments.jsx";
+import Notifications from "./Notifications.jsx";
 import PrivacyScreen from "./PrivacyScreen.jsx";
 import { AreaBoundary, ComingSoon, Heading, Message, PatientSignIn, SignInLinks, SignInPage, SwitchUser } from "./Screens.jsx";
 import StaffSignIn from "./StaffSignIn.jsx";
@@ -32,7 +33,7 @@ function logout(token) {
 
 // The one signed-in user of this page, in memory only: a reload signs out. `session` is what is on
 // screen; `current` is the same, known at once to an answer that arrives late.
-function useSession({ go, setNotice, shownHash }) {
+function useSession({ go, setNotice, shownHash, feed }) {
   const [session, setSession] = useState(null);
   const current = useRef(null);
   const lastId = useRef(0);
@@ -103,17 +104,19 @@ function useSession({ go, setNotice, shownHash }) {
   // Bound to its session. After that session ends it sends nothing, and what was still on its way is
   // dropped, so no screen ever asks with, or shows, another user's session.
   const id = session?.id;
-  const call = useMemo(() => {
+  const [call, peek] = useMemo(() => {
     const checkCurrent = () => {
       if (current.current?.id !== id) throw new ApiError(0, { code: "session_over" });
     };
-    return async (path, options) => {
+    const ask = async (path, options) => {
       checkCurrent();
+      const settle = feed.current?.watch(path, options?.method);
       let result;
       try {
         result = await api(path, options);
       } catch (e) {
         checkCurrent();
+        settle?.(null);
         if (!(e instanceof ApiError && e.status === 401)) armIdle();
         else if (current.current?.role === "patient") endPatient(e.message);
         else end(adminText.session.expired, STAFF_SIGN_IN);
@@ -121,11 +124,18 @@ function useSession({ go, setNotice, shownHash }) {
       }
       checkCurrent();
       armIdle();
+      settle?.(result);
       return result;
     };
-  }, [id, armIdle, end, endPatient]);
+    // For what the page asks by itself: it neither restarts the idle time nor ends the session.
+    const askQuietly = async (path) => {
+      checkCurrent();
+      return api(path);
+    };
+    return [ask, askQuietly];
+  }, [id, armIdle, end, endPatient, feed]);
 
-  return { session, start, signOut, endPatient, call, chatId, chatEnded };
+  return { session, start, signOut, endPatient, call, peek, chatId, chatEnded };
 }
 
 function Sections({ item, screen }) {
@@ -159,6 +169,7 @@ export default function App() {
   const menuButton = useRef(null);
   const signOutButton = useRef(null);
   const signOutGuard = useRef(null); // set by the admin area while it has something to lose
+  const feed = useRef(null); // set by the notifications while someone is signed in
   const arrived = useRef(false);
 
   // A notice belongs to the screen it was raised on.
@@ -182,7 +193,7 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, [show]);
 
-  const { session, start, signOut, endPatient, call, chatId, chatEnded } = useSession({ go, setNotice, shownHash });
+  const { session, start, signOut, endPatient, call, peek, chatId, chatEnded } = useSession({ go, setNotice, shownHash, feed });
   const role = session?.role ?? "visitor";
   const route = resolve(role, hash);
   const { item, screen } = route;
@@ -196,6 +207,13 @@ export default function App() {
   const askSignOut = (target) => {
     setOpen(false);
     if (!signOutGuard.current?.(target)) signOut(target);
+  };
+
+  // A link above the content was followed. If its screen is already open no move follows, so focus goes now.
+  const follow = (same) => {
+    setOpen(false);
+    main.current.removeAttribute("inert"); // still set until the next render, and it refuses focus
+    ((same && heading.current) || main.current).focus();
   };
 
   useEffect(() => {
@@ -256,11 +274,11 @@ export default function App() {
           </button>
           <p className="font-semibold text-nav">{text.shell.name}</p>
           {/* Mounted before any change, so a screen reader announces what is put into it. */}
-          <section aria-label={text.shell.notifications} className={`text-sm lg:ml-auto ${notice ? "max-lg:order-last max-lg:w-full" : "max-lg:sr-only"}`}>
+          <section aria-label={text.shell.notifications} className="flex flex-wrap items-center gap-2 text-sm max-lg:order-last lg:ml-auto">
             <p role="alert" className={notice ? "rounded border border-red-300 bg-red-50 p-2 text-red-800" : ""}>
               {notice}
             </p>
-            {!notice && <p className="text-slate-600">{text.shell.noNotifications}</p>}
+            {session && <Notifications key={session.id} role={role} peek={peek} feed={feed} onFollow={(to) => follow(to === hash)} />}
           </section>
           <p className="text-sm max-lg:ml-auto">{text.profile[role]}</p>
           {session && (
@@ -281,11 +299,7 @@ export default function App() {
               key={entry.label}
               href={`#/${entry.screens[0].path}`}
               aria-current={entry === item ? "page" : undefined}
-              onClick={() => {
-                setOpen(false);
-                main.current.removeAttribute("inert"); // still set until the next render, and it refuses focus
-                ((entry === item && heading.current) || main.current).focus(); // the open screen again: no move follows
-              }}
+              onClick={() => follow(entry === item)}
               className={`flex min-h-11 items-center rounded border-l-4 px-3 text-white focus:outline-2 focus:-outline-offset-2 focus:outline-white ${
                 entry === item ? "border-white bg-nav-active font-bold" : "border-transparent hover:bg-nav-active"
               }`}
@@ -352,6 +366,7 @@ export default function App() {
               active={chatShown}
               onVerified={() => start({ role: "patient", token: getToken(), inChat: true })}
               onSessionEnded={chatEnded}
+              onAnswered={() => feed.current?.refresh()}
             />
           </div>
         )}

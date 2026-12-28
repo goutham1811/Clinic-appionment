@@ -17,6 +17,7 @@ async function stubPortal(page, { timezone = "Asia/Kolkata", doctors = [] } = {}
   );
   // The unified shell opens on the dashboard. Unstubbed, the real backend's 401 would end the session.
   await page.route("**/staff/dashboard", (route) => route.fulfill({ json: { ...SOUTH, name: "Test branch" } }));
+  await page.route("**/staff/handoffs", (route) => route.fulfill({ json: { handoffs: [] } })); // The top bar asks for it too.
   await page.route("**/staff/doctors", (route) => route.fulfill({ json: { doctors } }));
   await page.route("**/staff/calendar**", (route) => route.fulfill({ json: { appointments: [] } }));
   await page.route("**/services", (route) =>
