@@ -1,7 +1,8 @@
 # Staff scheduling portal
 
 Plan sections 9.7 and 9.9; D9, D36. Tests: `backend/tests/test_staff_schedule.py` (STF-01 to STF-07,
-STF-21, STF-22), `frontend/e2e/time-off-conflict.spec.js` (UI-08) and
+STF-21, STF-22), `backend/tests/test_dashboard.py` (dashboard counts),
+`frontend/e2e/time-off-conflict.spec.js` (UI-08) and
 `frontend/e2e/staff-portal.spec.js` (marking a visit completed).
 
 Everything under `/staff` here needs a front-desk (`staff`) session and works inside that
