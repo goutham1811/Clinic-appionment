@@ -111,6 +111,20 @@ _APPOINTMENT = (
 )
 
 
+# The fixed fields of a listed appointment, apart from its ``date``. None identifies a patient.
+_LISTED = (
+    "appointment_id",
+    "doctor_id",
+    "doctor_name",
+    "service_id",
+    "service_name",
+    "start_at",
+    "end_at",
+    "label",
+    "status",
+)
+
+
 def get_appointment(engine: Engine, staff: StaffSession, appointment_id: int) -> dict:
     with engine.connect() as conn:
         row = conn.execute(
@@ -123,7 +137,12 @@ def get_appointment(engine: Engine, staff: StaffSession, appointment_id: int) ->
 
 
 def calendar(
-    engine: Engine, staff: StaffSession, date_from: date, date_to: date, doctor_id: int | None
+    engine: Engine,
+    staff: StaffSession,
+    date_from: date,
+    date_to: date,
+    doctor_id: int | None,
+    status: str | None = None,
 ) -> list[dict]:
     """The branch's appointments for the branch-local days ``date_from`` to ``date_to``."""
     with engine.connect() as conn:
@@ -133,11 +152,38 @@ def calendar(
         rows = conn.execute(
             text(
                 _APPOINTMENT + "WHERE a.branch_id = :b AND a.start_at >= :s AND a.start_at < :e "
-                "AND (CAST(:d AS bigint) IS NULL OR a.doctor_id = :d) ORDER BY a.start_at, a.id"
+                "AND (CAST(:d AS bigint) IS NULL OR a.doctor_id = :d) "
+                "AND (CAST(:st AS text) IS NULL OR a.status = :st) ORDER BY a.start_at, a.id"
             ),
-            {"b": staff.branch_id, "s": start, "e": end, "d": doctor_id},
+            {"b": staff.branch_id, "s": start, "e": end, "d": doctor_id, "st": status},
         ).all()
     return [_appointment_out(row) for row in rows]
+
+
+def branch_week(engine: Engine, staff: StaffSession, now: datetime) -> tuple[date, date]:
+    """The branch's own today and the last of the six days after it."""
+    with engine.connect() as conn:
+        today = now.astimezone(_branch_tz(conn, staff.branch_id)).date()
+    return today, today + timedelta(days=6)
+
+
+def list_appointments(
+    engine: Engine,
+    staff: StaffSession,
+    date_from: date,
+    date_to: date,
+    doctor_id: int | None,
+    status: str | None,
+) -> list[dict]:
+    """The calendar's rows for the unified app, each with the branch-local day it starts on."""
+    rows = calendar(engine, staff, date_from, date_to, doctor_id, status)
+    with engine.connect() as conn:
+        tz = _branch_tz(conn, staff.branch_id)
+    return [
+        {key: row[key] for key in _LISTED}
+        | {"date": datetime.fromisoformat(row["start_at"]).astimezone(tz).date().isoformat()}
+        for row in rows
+    ]
 
 
 def list_doctors(engine: Engine, staff: StaffSession) -> list[dict]:

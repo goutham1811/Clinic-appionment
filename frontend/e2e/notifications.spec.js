@@ -75,6 +75,7 @@ async function signIn(page, role, { idle } = {}) {
     await fillStaffForm(page);
   }
   await expect(h1(page, "Dashboard")).toBeVisible();
+  await expect(link(page)).toContainText(ROLES[role].shows); // the first request is answered before a test counts or changes anything
   return source;
 }
 
@@ -204,7 +205,9 @@ for (const role of ["admin", "staff"]) {
       await page.clock.install();
       const source = await signIn(page, role);
       await expect(link(page)).toContainText(shows);
-      await page.clock.runFor(6 * MINUTE);
+      await page.keyboard.press("Shift"); // the last use, just after the first request
+      for (let i = 1; i <= 5; i += 1) await nextPoll(page, source); // each one seen, so none is still on its way below
+      await page.clock.runFor(MINUTE);
       await expect(link(page)).toHaveCount(0);
       const asked = source.asked.length;
       await page.clock.runFor(10 * MINUTE);

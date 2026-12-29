@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiContext } from "../api-context.js";
 import Inbox from "../Inbox.jsx";
 import Schedule from "../Schedule.jsx";
+import StaffAppointments from "./StaffAppointments.jsx";
 import StaffDashboard from "./StaffDashboard.jsx";
 import text from "./app-text.json";
 
@@ -21,6 +22,7 @@ export default function StaffArea({ view, call, branchId, dashboardHeading }) {
   return (
     <ApiContext.Provider value={call}>
       {view === "dashboard" && <StaffDashboard call={call} heading={dashboardHeading} />}
+      {view === "appointments" && <StaffAppointments call={call} heading={dashboardHeading} timeZone={timeZone} branchError={branchError} />}
       {inboxOpened && <Inbox as="div" active={view === "inbox"} timeZone={timeZone} branchError={branchError} />}
       {view === "schedule" && <Schedule as="div" timeZone={timeZone} branchError={branchError} />}
     </ApiContext.Provider>

@@ -218,14 +218,15 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    Exit 0 means p95 under `--p95-seconds` (5.0) and errors under `--max-error-rate` (1%), and no
    double hold or booking. The defaults are placeholders: set `--peak-per-hour` and `--users` to the
    clinic's accepted peak, and run on hardware like production. Details: `docs/load-test.md`.
-5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js e2e/app-shell.spec.js e2e/dashboard.spec.js e2e/appointments.spec.js e2e/admin-appointments.spec.js e2e/notifications.spec.js)`
+5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js e2e/app-shell.spec.js e2e/dashboard.spec.js e2e/appointments.spec.js e2e/admin-appointments.spec.js e2e/staff-appointments.spec.js e2e/notifications.spec.js)`
    Needs the `clinic_e2e` database from step 1. Runs the axe scan (serious and critical
    violations fail) and the keyboard-only booking walk, against a stubbed backend. The admin and
    privacy portals are scanned too; `app-shell.spec.js` scans the unified app, `dashboard.spec.js`
    its admin and staff dashboards, `appointments.spec.js` the patient's My Appointments,
-   `admin-appointments.spec.js` the admin's appointment counts and `notifications.spec.js` the top
-   bar's live counts. A human screen-reader pass by an
-   accessibility reviewer is not automated and is still to do; the owner names that reviewer.
+   `admin-appointments.spec.js` the admin's appointment counts, `staff-appointments.spec.js` the
+   staff Appointments and `notifications.spec.js` the top bar's live counts. A human screen-reader
+   pass by an accessibility reviewer is not automated and is still to do; the owner names that
+   reviewer.
 6. **NFR-08 timing run** (a booking, a reschedule and a cancel in chat, each under 2 minutes).
    `(cd assistant && python -m tests.nfr08_scripted)`
    Scripted model and stub backend, no key. Pass: exit 0 and `overall: PASS`, each journey under
