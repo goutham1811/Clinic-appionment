@@ -190,8 +190,8 @@ test.describe("menus", () => {
       for (const label of MENU[role]) {
         await menu(page).getByRole("link", { name: label, exact: true }).click();
         await expect(menu(page).locator("[aria-current]")).toHaveText([label]);
-        // The privacy screens, My Appointments, the staff and admin Appointments and the staff and admin dashboards start at their heading; the others at the content.
-        const atHeading = ["Privacy", "My Appointments"].includes(label) || (label === "Dashboard" && role !== "patient") || label === "Appointments";
+        // The privacy screens, My Appointments, Patient Management, the staff and admin Appointments and the staff and admin dashboards start at their heading; the others at the content.
+        const atHeading = ["Privacy", "My Appointments", "Patient Management"].includes(label) || (label === "Dashboard" && role !== "patient") || label === "Appointments";
         await expect(atHeading ? page.locator("h1:visible") : page.getByRole("main")).toBeFocused();
         await oneMainOneHeading(page);
       }
@@ -212,12 +212,18 @@ test.describe("menus", () => {
   });
 
   test("a screen that is not built says so and asks the API for nothing", async ({ page }) => {
-    const state = await stubStaff(page);
-    await signInOnStaffForm(page);
-    await expect.poll(() => state.calls.toSorted()).toEqual(["GET /branches/1", "GET /staff/dashboard", "GET /staff/handoffs"]);
-    await menu(page).getByRole("link", { name: "Patient Management" }).click();
+    await page.route("**/account/memory", (route) => route.fulfill({ json: { facts: [] } })); // The Privacy screen asks for it.
+    await signInPatient(page);
+    await menu(page).getByRole("link", { name: "Privacy", exact: true }).click();
+    await expect(page.locator("h1:visible")).toBeFocused();
+    await page.waitForLoadState("networkidle"); // what the sign-in itself asked for is answered
+    const calls = [];
+    page.on("request", (request) => {
+      if (["fetch", "xhr"].includes(request.resourceType())) calls.push(request.url());
+    });
+    await menu(page).getByRole("link", { name: "Dashboard", exact: true }).click(); // the patient's is still to come
     await expect(page.getByText(A.soon.title)).toBeVisible();
-    expect(state.calls).toHaveLength(3);
+    expect(calls).toEqual([]);
   });
 
   test("the admin screens are reached from their menu entries, and none is dropped", async ({ page }) => {

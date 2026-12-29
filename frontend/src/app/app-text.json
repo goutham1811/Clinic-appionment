@@ -268,5 +268,20 @@
     "yes": "Yes, mark completed",
     "done": "Visit marked completed: {when}."
   },
+  "patientManagement": {
+    "title": "Patient Management",
+    "intro": "Front-desk tasks for patients. There is no patient list or search.",
+    "walkIn": {
+      "title": "Walk-in booking",
+      "body": "Book a visit for a person at the desk. Enter the start in the branch's own time.",
+      "failed": "We could not load the doctors. Try again.",
+      "none": "This branch has no doctors to book."
+    },
+    "inbox": {
+      "title": "Handoff inbox",
+      "body": "Tickets from patients who asked for a person or need one.",
+      "open": "Open the inbox"
+    }
+  },
   "branchError": "We could not load the branch timezone. Reload the page before booking or blocking time."
 }
