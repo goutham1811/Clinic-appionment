@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { CREDENTIALS, T, stubAdmin } from "./admin-stub.js";
+import { stubAppointments } from "./appointments-stub.js";
 import { CLINIC, NORTH } from "./dashboard-stub.js";
 
 // The top bar's live counts (#233), with a stubbed backend and synthetic data. Each role has one source,
@@ -62,6 +63,7 @@ async function signIn(page, role, { idle } = {}) {
   const source = await stubSource(page, role);
   await page.route("**/branches", (route) => route.fulfill({ json: { branches: [{ id: 1, name: "Clinic North" }] } }));
   if (role === "patient") {
+    await stubAppointments(page); // The Dashboard asks for them.
     await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
     await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
     await page.goto("/#/sign-in/patient");

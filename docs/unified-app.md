@@ -23,6 +23,9 @@ The menus are one table, `MENUS` in `frontend/src/app/menu.js`. The first entry 
 An admin never sees an appointment or a patient, only counts (plan decision 34). Staff screens never show
 who a patient is.
 
+The patient Dashboard counts the patient's own appointments and shows the next few, from the same data as
+My Appointments. It loads once per visit, with no timer.
+
 More detail: [Patient chat](chat.md), [Privacy](privacy.md), [Staff scheduling](staff-scheduling.md),
 [Staff inbox](staff-inbox.md), [Admin configuration](admin-config.md).
 
@@ -126,9 +129,9 @@ Staff Schedule, Inbox:
 
 ### Patient and visitor
 
-Dashboard (still a placeholder):
+Dashboard:
 
-![Patient and visitor: Dashboard (still a placeholder)](screenshots/patient-dashboard.png)
+![Patient and visitor: Dashboard](screenshots/patient-dashboard.png)
 
 Patient Chat:
 

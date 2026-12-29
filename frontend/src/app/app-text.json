@@ -38,10 +38,6 @@
     "body": "To sign in as someone else, sign out first. Anything you have not saved is cleared.",
     "submit": "Sign out and continue"
   },
-  "soon": {
-    "title": "Coming soon",
-    "body": "This screen is not ready yet."
-  },
   "adminAppointments": {
     "title": "Appointments",
     "intro": "Counts only, for each branch, status and date. No appointment and no patient is shown here.",
@@ -126,6 +122,31 @@
       "failed": "We could not load the recent activity. Try again.",
       "none": "No settings have been changed yet.",
       "all": "Open the audit log"
+    }
+  },
+  "patientDashboard": {
+    "figures": "Your appointments in numbers",
+    "tiles": {
+      "upcoming": "Upcoming",
+      "awaiting": "Awaiting your confirmation",
+      "completed": "Completed",
+      "cancelled": "Cancelled"
+    },
+    "notes": {
+      "upcoming": "Confirmed, from now on.",
+      "awaiting": "Not booked or changed until you confirm."
+    },
+    "confirm": "Confirm or let go in My Appointments",
+    "next": {
+      "title": "Next appointment",
+      "none": "You have no upcoming appointment.",
+      "book": "Book one in the chat",
+      "link": "Open My Appointments"
+    },
+    "list": {
+      "title": "Coming up",
+      "item": "{label}: {what}",
+      "shown": "The next {shown} of {all} upcoming appointments."
     }
   },
   "appointments": {

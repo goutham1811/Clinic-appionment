@@ -4,11 +4,12 @@ import adminText from "../admin/admin-text.json";
 import Chat from "../chat/Chat.jsx";
 import legal from "../legal-text.json";
 import text from "./app-text.json";
-import { MENUS, afterSignIn, homeOf, resolve } from "./menu.js";
+import { APPOINTMENT, MENUS, afterSignIn, homeOf, resolve } from "./menu.js";
 import MyAppointments from "./MyAppointments.jsx";
+import PatientDashboard from "./PatientDashboard.jsx";
 import Notifications from "./Notifications.jsx";
 import PrivacyScreen from "./PrivacyScreen.jsx";
-import { AreaBoundary, ComingSoon, Heading, Message, PatientSignIn, SignInLinks, SignInPage, SwitchUser } from "./Screens.jsx";
+import { AreaBoundary, Heading, Message, PatientSignIn, SignInLinks, SignInPage, SwitchUser } from "./Screens.jsx";
 import StaffSignIn from "./StaffSignIn.jsx";
 
 const StaffArea = lazy(() => import("./StaffArea.jsx"));
@@ -335,9 +336,9 @@ export default function App() {
             )}
           </SignInPage>
         )}
-        {screen && !view && !chatShown && !screen.privacy && !screen.appointments && <ComingSoon title={screen.title} />}
         {/* In the patient's menu only, and keyed by the session, so a sign-out clears all of it. */}
-        {screen?.appointments && <MyAppointments key={session.id} heading={heading} call={call} />}
+        {screen?.appointments && <MyAppointments key={session.id} heading={heading} call={call} wanted={hash.split(APPOINTMENT)[1]} />}
+        {screen?.figures && <PatientDashboard key={session.id} heading={heading} call={call} />}
         {/* Not keyed by the session: a deletion ends it, and its confirmation must stay on screen. */}
         {screen?.privacy && (
           <PrivacyScreen

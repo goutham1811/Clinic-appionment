@@ -298,23 +298,6 @@ test.describe("staff dashboard", () => {
   });
 });
 
-test("the patient dashboard is still a placeholder and asks for no figures", async ({ page }) => {
-  const admin = await stubAdmin(page);
-  const staff = await stubStaff(page);
-  await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
-  await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
-  await page.route("**/handoffs/current", (route) => route.fulfill({ json: { handoff: null, assistant_active: true, desk: null, fallback: null } })); // The top bar asks for it at sign-in.
-  await page.goto("/#/sign-in/patient");
-  await page.getByLabel("Phone number").fill("+910000000000");
-  await page.getByRole("button", { name: "Send code" }).click();
-  await page.getByLabel("Code", { exact: true }).fill("000000");
-  await page.getByRole("button", { name: "Verify" }).click();
-  await expect(h1(page)).toBeVisible();
-  await expect(main(page).getByText(A.soon.title)).toBeVisible();
-  await expect(main(page).locator("dl")).toHaveCount(0);
-  expect([...admin.calls, ...staff.calls]).toEqual([]);
-});
-
 test.describe("switching users", () => {
   test("after an admin signs out, staff see only their own branch, and a late admin answer is dropped", async ({ page }) => {
     const admin = await stubAdmin(page);

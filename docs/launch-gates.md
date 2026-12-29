@@ -218,12 +218,13 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    Exit 0 means p95 under `--p95-seconds` (5.0) and errors under `--max-error-rate` (1%), and no
    double hold or booking. The defaults are placeholders: set `--peak-per-hour` and `--users` to the
    clinic's accepted peak, and run on hardware like production. Details: `docs/load-test.md`.
-5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js e2e/entry.spec.js e2e/app-shell.spec.js e2e/dashboard.spec.js e2e/appointments.spec.js e2e/admin-appointments.spec.js e2e/staff-appointments.spec.js e2e/patient-management.spec.js e2e/notifications.spec.js)`
+5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js e2e/entry.spec.js e2e/app-shell.spec.js e2e/dashboard.spec.js e2e/patient-dashboard.spec.js e2e/appointments.spec.js e2e/admin-appointments.spec.js e2e/staff-appointments.spec.js e2e/patient-management.spec.js e2e/notifications.spec.js)`
    Needs the `clinic_e2e` database from step 1. Runs the axe scan (serious and critical
    violations fail) and the keyboard-only booking walk, against a stubbed backend. `a11y.spec.js`
    scans the chat, staff, admin and privacy screens, `entry.spec.js` the first screen of each role at
    `/`, `app-shell.spec.js` the layout and its menus, `dashboard.spec.js`
-   its admin and staff dashboards, `appointments.spec.js` the patient's My Appointments,
+   its admin and staff dashboards, `patient-dashboard.spec.js` the patient's Dashboard,
+   `appointments.spec.js` the patient's My Appointments,
    `admin-appointments.spec.js` the admin's appointment counts, `staff-appointments.spec.js` the
    staff Appointments, `patient-management.spec.js` the staff Patient Management and
    `notifications.spec.js` the top bar's live counts. A human screen-reader pass by an accessibility

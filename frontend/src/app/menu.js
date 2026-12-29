@@ -4,7 +4,8 @@ import text from "./app-text.json";
 
 // The one role-to-menu table. A menu entry has one or more screens, and its link opens the first. A
 // screen with a `view` is an existing one, mounted by that role's area; one with a `privacy` page is
-// mounted by PrivacyScreen; one with `appointments` is MyAppointments; any other is "coming soon".
+// mounted by PrivacyScreen; one with `appointments` is MyAppointments, and with `figures`
+// PatientDashboard. The patient chat has none of these: it stays mounted beside them.
 // This is presentation only: the server checks the role on every request (plan section 12).
 const entry = (label, path) => ({ label, screens: [{ path, title: label }] });
 const group = (label, area, views, titles) => ({
@@ -28,7 +29,7 @@ export const MENUS = {
     entry("Staff sign-in", "sign-in/staff"),
   ],
   patient: [
-    entry("Dashboard", "patient/dashboard"),
+    { label: "Dashboard", screens: [{ path: "patient/dashboard", title: text.dashboard.title, figures: true }] },
     entry("Patient Chat", "patient/chat"),
     { label: "My Appointments", screens: [{ path: "patient/appointments", title: text.appointments.title, appointments: true }] },
     privacy("memory", "delete", "sms", "notice"),
@@ -57,6 +58,8 @@ export const MENUS = {
 
 // A staff sign-in address may name the screen to open afterwards: "#/sign-in/staff?next=admin/users".
 export const NEXT = "?next=";
+// The address of My Appointments may name one of them: "#/patient/appointments?appointment=13".
+export const APPOINTMENT = "?appointment=";
 
 export const homeOf = (role) => `#/${MENUS[role][0].screens[0].path}`;
 

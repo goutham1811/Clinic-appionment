@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { CREDENTIALS, T, stubAdmin } from "./admin-stub.js";
+import { stubAppointments } from "./appointments-stub.js";
 import { DOCTORS as BRANCH_DOCTORS, FAULT, refusal, stubStaffAppointments } from "./staff-appointments-stub.js";
 
 // Staff Patient Management in the unified shell (issue #238): the walk-in booking form and a link to the
@@ -77,7 +78,6 @@ test.describe("the grouped flows", () => {
     await expect(main(page).getByRole("heading", { level: 2 })).toHaveText([P.walkIn.title, P.inbox.title]);
     await expect(form(page)).toBeVisible();
     await expect(inbox(page)).toBeVisible();
-    await expect(page.getByText(A.soon.title)).toHaveCount(0);
     // No list, search or phone field: the only fields are those of the walk-in form.
     await expect(main(page).locator("input, select")).toHaveCount(5);
     await expect(main(page).locator('input[type="search"], input[type="tel"], table, li')).toHaveCount(0);
@@ -202,6 +202,7 @@ test.describe("sessions and roles", () => {
     await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
     await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
     await page.route("**/handoffs/current", (route) => route.fulfill({ json: { handoff: null, assistant_active: true, desk: null, fallback: null } })); // The top bar asks for it at sign-in.
+    await stubAppointments(page); // The Dashboard asks for them.
     await page.goto("/#/sign-in/patient");
     await page.getByLabel("Phone number").fill("+910000000000");
     await button(page, "Send code").click();
