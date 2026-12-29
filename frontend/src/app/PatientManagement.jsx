@@ -11,7 +11,7 @@ const nothing = () => {};
 export default function PatientManagement({ call, heading, timeZone, branchError }) {
   const walkIn = useRef(null);
   const answer = useAnswer(useCallback(() => call("/staff/doctors"), [call]), walkIn);
-  const doctors = answer.data?.doctors;
+  const doctors = answer.data?.doctors.filter((d) => d.active);
 
   return (
     <DashboardPage heading={heading} title={t.title}>

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { CREDENTIALS, T, stubAdmin } from "./admin-stub.js";
-import { FAULT, refusal, stubStaffAppointments } from "./staff-appointments-stub.js";
+import { DOCTORS as BRANCH_DOCTORS, FAULT, refusal, stubStaffAppointments } from "./staff-appointments-stub.js";
 
 // Staff Patient Management in the unified shell (issue #238): the walk-in booking form and a link to the
 // handoff inbox on one screen. Every answer is stubbed and synthetic.
@@ -97,6 +97,11 @@ test.describe("the grouped flows", () => {
     await expect(main(page)).not.toContainText(NAME);
   });
 
+  test("a deactivated doctor is not offered", async ({ page }) => {
+    await open(page);
+    await expect(form(page).getByLabel("Doctor").getByRole("option")).toHaveText(["Doctor", "Dr. Test Rao", "Dr. Test Iyer"]);
+  });
+
   test("a refused booking is explained, and a retry books the same person", async ({ page }) => {
     const state = await open(page, { bookings: [refusal("That time is taken.")] });
     await fillWalkIn(page);
@@ -144,6 +149,13 @@ test.describe("loading, failure and empty", () => {
 
   test("a branch with no doctors says so instead of showing the form", async ({ page }) => {
     await open(page, { prepare: (s) => { s.answers[DOCTORS] = [{ json: { doctors: [] } }]; } });
+    await expect(main(page).getByText(P.walkIn.none)).toBeVisible();
+    await expect(form(page)).toHaveCount(0);
+  });
+
+  test("a branch whose doctors are all deactivated says so instead of showing the form", async ({ page }) => {
+    const doctors = BRANCH_DOCTORS.map((d) => ({ ...d, active: false }));
+    await open(page, { prepare: (s) => { s.answers[DOCTORS] = [{ json: { doctors } }]; } });
     await expect(main(page).getByText(P.walkIn.none)).toBeVisible();
     await expect(form(page)).toHaveCount(0);
   });
