@@ -1,8 +1,6 @@
 {
   "_note": "Every word the admin pages show is here, in one place. Keys that start with an underscore are notes, not shown.",
   "site": {
-    "title": "Clinic admin",
-    "navLabel": "Admin sections",
     "signOut": "Sign out"
   },
   "nav": {
@@ -19,12 +17,10 @@
     "audit": "Audit log"
   },
   "login": {
-    "title": "Admin sign in",
     "email": "Email",
     "password": "Password",
     "code": "Authenticator code",
     "submit": "Sign in",
-    "notAdmin": "This portal is for clinic administrators. Front-desk staff sign in on the staff portal.",
     "failed": "We could not sign you in. Check the details and try again.",
     "network": "We could not reach the server. Try again."
   },

@@ -9,11 +9,10 @@ import { sendTurn } from "./turn.js";
 
 const EMERGENCY = "If this is a medical emergency, call 112 or 108 now.";
 
-function PrivacyNotice({ onAccept, embedded }) {
-  const Title = embedded ? "h2" : "h1";
+function PrivacyNotice({ onAccept }) {
   return (
-    <section role="region" aria-label="Privacy notice" className={`${embedded ? "" : "m-4 "}space-y-3 rounded-lg border border-slate-300 bg-white p-4 text-sm`}>
-      <Title className="text-lg font-semibold">Before you start</Title>
+    <section role="region" aria-label="Privacy notice" className="space-y-3 rounded-lg border border-slate-300 bg-white p-4 text-sm">
+      <h2 className="text-lg font-semibold">Before you start</h2>
       <p>This assistant can help you book, move or cancel an appointment and answer questions about the clinic. It cannot give medical advice.</p>
       <p>What you type in this chat is sent to an AI provider so it can reply. Your name and phone number are never sent to it. We do not keep your chat in your browser.</p>
       <p>Your phone number and appointment details are kept by the clinic to run your care, as our privacy policy describes.</p>
@@ -24,12 +23,11 @@ function PrivacyNotice({ onAccept, embedded }) {
   );
 }
 
-// On its own page (chat.html) the chat is the whole window. `embedded` puts it inside the unified app,
-// which draws the one `main`, the `h1` and the emergency line, and stays signed in and out together with
-// the chat: `onVerified` after the phone check here, `onSessionEnded` when the chat drops the session.
+// The chat inside the unified app, which draws the one `main`, the `h1` and the emergency line, and stays
+// signed in and out together with the chat: `onVerified` after the phone check here, `onSessionEnded` when the chat drops the session.
 // `onAnswered` runs after each reply and each request to the clinic, which may change the patient's ticket.
 // `active` is false while the app shows another screen.
-export default function Chat({ embedded = false, active = true, onVerified, onSessionEnded, onAnswered }) {
+export default function Chat({ active = true, onVerified, onSessionEnded, onAnswered }) {
   const [accepted, setAccepted] = useState(false);
   const [branches, setBranches] = useState([]);
   const [branchId, setBranchId] = useState(null);
@@ -133,13 +131,10 @@ export default function Chat({ embedded = false, active = true, onVerified, onSe
     setAccepted(false);
   };
 
-  if (!accepted) return <PrivacyNotice embedded={embedded} onAccept={() => setAccepted(true)} />;
-
-  const Conversation = embedded ? "div" : "main";
-  const scroller = embedded ? { role: "region", "aria-label": "Conversation", tabIndex: 0 } : {};
+  if (!accepted) return <PrivacyNotice onAccept={() => setAccepted(true)} />;
 
   return (
-    <div className={embedded ? "flex min-h-0 flex-1 flex-col border border-slate-200" : "mx-auto flex h-dvh max-w-xl flex-col"}>
+    <div className="flex min-h-0 flex-1 flex-col border border-slate-200">
       <header className="flex items-center gap-2 border-b border-slate-200 bg-white p-2">
         <label className="flex min-w-0 flex-1 items-center gap-2 text-sm">
           Branch
@@ -155,12 +150,7 @@ export default function Chat({ embedded = false, active = true, onVerified, onSe
           New chat
         </button>
       </header>
-      {!embedded && (
-        <p role="note" aria-label="Emergency" className="bg-red-50 px-3 py-1 text-xs text-red-800">
-          {EMERGENCY}
-        </p>
-      )}
-      <Conversation {...scroller} className="flex-1 space-y-3 overflow-y-auto p-3">
+      <div role="region" aria-label="Conversation" tabIndex={0} className="flex-1 space-y-3 overflow-y-auto p-3">
         {notice && <p className="rounded bg-amber-50 p-2 text-sm">{notice}</p>}
         {items.map((item) => (
           <Item key={item.key} item={item} onChip={send} onAsked={onAnswered} onSessionEnded={endSession} onDependentAdded={(p) => add({ role: "assistant", text: `${p.label} was added.`, chips: [] })} />
@@ -177,7 +167,7 @@ export default function Chat({ embedded = false, active = true, onVerified, onSe
           />
         )}
         <div ref={bottom} />
-      </Conversation>
+      </div>
       <form
         className="flex gap-2 border-t border-slate-200 bg-white p-2"
         onSubmit={(e) => {

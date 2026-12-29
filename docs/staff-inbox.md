@@ -45,11 +45,10 @@ a ticket. A test reads the OpenAPI schema and fails if a staff, admin or privacy
 transcripts, search or messages. Replying to a ticket (`POST /staff/handoffs/{id}/reply`) is in
 `docs/plan.md` section 8.6 and `backend/tests/test_handoffs.py`.
 
-The staff portal has an Inbox tab (`frontend/src/Inbox.jsx`), which the unified app (`/app.html`,
-issue #217) also shows at `#/staff/inbox`. The list shows ticket id, priority,
+The unified app shows the Inbox (`frontend/src/Inbox.jsx`) under Staff Schedule, at `/#/staff/inbox`. The list shows ticket id, priority,
 reason and opened time only. Opening a ticket calls `GET /staff/handoffs/{id}` (the audited view)
 and shows the summary plus the last 10 messages, with no search box. Times are shown in branch time
-with the full date. In the unified app the top bar shows the number of open tickets, from the same list
+with the full date. The top bar shows the number of open tickets, from the same list
 and with a link to the Inbox (issue #233, see `docs/staff-auth.md`), and the Patient Management screen
 links to it too (issue #238). The Playwright check for UI-10 is `frontend/e2e/staff-inbox.spec.js`
 (backend stubbed).

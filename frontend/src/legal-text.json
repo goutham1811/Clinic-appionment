@@ -67,8 +67,6 @@
     "contact": "[To be filled in by the clinic: who a patient contacts to raise a complaint, and how. Not decided yet.]"
   },
   "site": {
-    "title": "Your privacy",
-    "navLabel": "Privacy pages",
     "emergency": "If this is a medical emergency, call 112 or 108 now.",
     "signInPrompt": "Please verify your phone number to see this page."
   }

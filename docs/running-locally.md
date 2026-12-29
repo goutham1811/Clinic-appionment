@@ -1,6 +1,6 @@
 # Running it locally
 
-A fresh clone to a working local stack: backend, Celery worker, staff portal, patient chat, demo
+A fresh clone to a working local stack: backend, Celery worker, the unified app, demo
 logins, the sign-in code for a patient, and every test suite. Everything here is local only. The
 passwords, phones and secrets are invented and published in this file, so none of it may ever
 point at real data, a real SMS provider or a hosted environment.
@@ -9,7 +9,7 @@ Needs Python 3.11+, Node 22+ and Docker.
 
 ## 1. PostgreSQL and Redis
 
-First check that nothing else holds the ports this guide uses (a clash makes the portal and
+First check that nothing else holds the ports this guide uses (a clash makes the app and
 `curl localhost:8000/...` talk to the wrong server):
 
 ```bash
@@ -105,25 +105,25 @@ npm ci
 npm run dev                       # http://localhost:5173, proxies to the backend on port 8000
 ```
 
-If the backend is not on port 8000, start the portal with `BACKEND_URL=http://localhost:<port> npm run dev`.
+If the backend is not on port 8000, start the front end with `BACKEND_URL=http://localhost:<port> npm run dev`.
 
-| Page | Address | Sign in with |
-|---|---|---|
-| Unified app: one layout with a menu per role (issue #217), with the patient chat (issue #219), the privacy pages (issue #221), the staff and admin dashboards (issue #227), the patient's My Appointments (issue #229), the admin's appointment counts (issue #232), live counts in the top bar (issue #233), the staff Appointments (issue #231) and the staff Patient Management (issue #238). Screens that come in later steps say "coming soon" | http://localhost:5173/app.html | nothing for a visitor; "Patient sign-in" or "Staff sign-in" (staff and admin on one form) for the rest |
-| Staff portal (Schedule, Inbox) | http://localhost:5173/ | staff login above plus its authenticator code |
-| Admin portal (Branches, Shifts, Services and prices, Doctors, Policies, Retention, Users, Alerts, Reports, Monitoring, Audit log) | http://localhost:5173/admin.html | the admin login above plus its authenticator code |
-| Patient chat | http://localhost:5173/chat.html | a demo patient phone, then the SMS code (below) |
-| Privacy: what the assistant remembers | http://localhost:5173/privacy.html#/memory | a demo patient phone, then the SMS code |
-| Privacy: delete my data | http://localhost:5173/privacy.html#/delete | a demo patient phone, then the SMS code |
-| Privacy: SMS reminders | http://localhost:5173/privacy.html#/sms | a demo patient phone, then the SMS code |
-| Privacy notice and complaint contact | http://localhost:5173/privacy.html#/notice | nothing (no sign-in) |
+Everything is in one app at http://localhost:5173/, with a menu for each role. The menus, the screens
+with screenshots and the older addresses that redirect here are in [The unified app](unified-app.md).
+
+| Who | Address | Sign in with | Lands on |
+|---|---|---|---|
+| Visitor | http://localhost:5173/ | nothing: chat and read the privacy notice | Patient Chat |
+| Patient | http://localhost:5173/#/sign-in/patient | a demo patient phone, then the SMS code ([section 6](#6-patient-sign-in-code-and-the-local-chat)) | Dashboard |
+| Staff | http://localhost:5173/#/sign-in/staff | the staff login above plus its authenticator code | Dashboard |
+| Admin | http://localhost:5173/#/sign-in/staff | the admin login above plus its authenticator code | Dashboard |
+
+Staff and admins share one form; the role the server returns chooses the menu. To change role, sign out
+first. A reload also signs out, because the session is kept in memory only.
 
 Careful with the "Delete my data" page: it really runs the deletion on the demo patient you sign in
 as. Re-run `python -m seed.dev_users` to bring the demo patients back.
 
-The admin login now works in the portal at `/admin.html`, on the same `/staff/auth/login` as the staff
-portal, and it accepts only an admin (the staff portal still refuses an admin). What each page does,
-and its limits, are in [Admin configuration](admin-config.md).
+What each admin page does, and its limits, are in [Admin configuration](admin-config.md).
 
 ## 6. Patient sign-in code and the local chat
 

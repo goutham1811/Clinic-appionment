@@ -25,8 +25,8 @@ export default function StaffArea({ view, call, branchId, dashboardHeading }) {
       {view === "dashboard" && <StaffDashboard call={call} heading={dashboardHeading} />}
       {view === "appointments" && <StaffAppointments call={call} heading={dashboardHeading} timeZone={timeZone} branchError={branchError} />}
       {view === "patients" && <PatientManagement call={call} heading={dashboardHeading} timeZone={timeZone} branchError={branchError} />}
-      {inboxOpened && <Inbox as="div" active={view === "inbox"} timeZone={timeZone} branchError={branchError} />}
-      {view === "schedule" && <Schedule as="div" timeZone={timeZone} branchError={branchError} />}
+      {inboxOpened && <Inbox active={view === "inbox"} timeZone={timeZone} branchError={branchError} />}
+      {view === "schedule" && <Schedule timeZone={timeZone} branchError={branchError} />}
     </ApiContext.Provider>
   );
 }

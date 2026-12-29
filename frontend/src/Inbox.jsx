@@ -103,8 +103,7 @@ function Ticket({ id, timeZone, onChanged }) {
   );
 }
 
-// `as` is the element around the screen: the unified shell has its own <main>.
-export default function Inbox({ active, timeZone, branchError, as: Wrapper = "main" }) {
+export default function Inbox({ active, timeZone, branchError }) {
   const api = useApi();
   const [handoffs, setHandoffs] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -126,7 +125,7 @@ export default function Inbox({ active, timeZone, branchError, as: Wrapper = "ma
   }, [active, load]);
 
   return (
-    <Wrapper hidden={!active} className="mx-auto max-w-5xl space-y-4 p-4">
+    <div hidden={!active} className="mx-auto max-w-5xl space-y-4 p-4">
       <h1 className="text-xl font-semibold">Inbox</h1>
       {branchError && <p role="alert" className="text-sm text-red-700">{branchError}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
@@ -147,6 +146,6 @@ export default function Inbox({ active, timeZone, branchError, as: Wrapper = "ma
         </ul>
         {selected && <Ticket key={selected} id={selected} timeZone={timeZone} onChanged={load} />}
       </div>
-    </Wrapper>
+    </div>
   );
 }

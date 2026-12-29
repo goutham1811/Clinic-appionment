@@ -362,7 +362,6 @@ export default function App() {
             )}
             <Chat
               key={chatId}
-              embedded
               active={chatShown}
               onVerified={() => start({ role: "patient", token: getToken(), inChat: true })}
               onSessionEnded={chatEnded}

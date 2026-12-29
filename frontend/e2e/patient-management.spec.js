@@ -49,7 +49,7 @@ async function fillSignIn(page) {
 async function open(page, { bookings, prepare } = {}) {
   const state = await stub(page, bookings);
   prepare?.(state);
-  await page.goto("/app.html#/sign-in/staff");
+  await page.goto("/#/sign-in/staff");
   await fillSignIn(page);
   await follow(page, "#/staff/patients");
   await expect(h1(page, P.title)).toBeFocused();
@@ -67,7 +67,7 @@ async function fillWalkIn(page) {
 test.describe("the grouped flows", () => {
   test("the menu entry opens one screen with the walk-in form and the inbox link, and no patient data", async ({ page }) => {
     const state = await stub(page);
-    await page.goto("/app.html#/sign-in/staff");
+    await page.goto("/#/sign-in/staff");
     await fillSignIn(page);
     await menu(page).getByRole("link", { name: "Patient Management", exact: true }).click();
     await expect(page).toHaveURL(/#\/staff\/patients$/);
@@ -202,7 +202,7 @@ test.describe("sessions and roles", () => {
     await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
     await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
     await page.route("**/handoffs/current", (route) => route.fulfill({ json: { handoff: null, assistant_active: true, desk: null, fallback: null } })); // The top bar asks for it at sign-in.
-    await page.goto("/app.html#/sign-in/patient");
+    await page.goto("/#/sign-in/patient");
     await page.getByLabel("Phone number").fill("+910000000000");
     await button(page, "Send code").click();
     await page.getByLabel("Code", { exact: true }).fill("000000");
@@ -217,7 +217,7 @@ test.describe("sessions and roles", () => {
 
   test("a visitor is not shown the screen", async ({ page }) => {
     const state = await stub(page);
-    await page.goto("/app.html#/staff/patients");
+    await page.goto("/#/staff/patients");
     await expect(h1(page, A.denied.title)).toBeVisible();
     await expect(form(page)).toHaveCount(0);
     expect(state.calls).toEqual([]);

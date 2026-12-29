@@ -183,8 +183,7 @@ export function WalkInBooking({ doctors, timeZone, onBooked }) {
   );
 }
 
-// `as` is the element around the screen: the unified shell has its own <main>.
-export default function Schedule({ timeZone, branchError, as: Wrapper = "main" }) {
+export default function Schedule({ timeZone, branchError }) {
   const api = useApi();
   const [doctors, setDoctors] = useState([]);
   const [appointments, setAppointments] = useState([]);
@@ -275,7 +274,7 @@ export default function Schedule({ timeZone, branchError, as: Wrapper = "main" }
     });
 
   return (
-    <Wrapper className="mx-auto max-w-5xl space-y-6 p-4">
+    <div className="mx-auto max-w-5xl space-y-6 p-4">
       <header>
         <h1 className="text-xl font-semibold">Branch schedule</h1>
       </header>
@@ -356,6 +355,6 @@ export default function Schedule({ timeZone, branchError, as: Wrapper = "main" }
           </div>
         ))}
       </section>
-    </Wrapper>
+    </div>
   );
 }
