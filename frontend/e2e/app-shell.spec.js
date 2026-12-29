@@ -84,6 +84,7 @@ async function verifyPhone(page) {
   await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
   await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
   await page.route("**/handoffs/current", (route) => route.fulfill({ json: { handoff: null, assistant_active: true, desk: null, fallback: null } })); // The top bar asks for it at sign-in.
+  await stubAppointments(page); // The first screen, the Dashboard, asks for them.
   await page.getByLabel("Phone number").fill("+910000000000");
   await page.getByRole("button", { name: "Send code" }).click();
   await page.getByLabel("Code", { exact: true }).fill("000000");
@@ -185,13 +186,12 @@ test.describe("menus", () => {
     });
 
     test(`every ${role} menu entry opens a screen with one main and one h1`, async ({ page }) => {
-      if (role === "patient") await stubAppointments(page);
       await signInAs[role](page);
       for (const label of MENU[role]) {
         await menu(page).getByRole("link", { name: label, exact: true }).click();
         await expect(menu(page).locator("[aria-current]")).toHaveText([label]);
-        // The privacy screens, My Appointments, Patient Management, the staff and admin Appointments and the staff and admin dashboards start at their heading; the others at the content.
-        const atHeading = ["Privacy", "My Appointments", "Patient Management"].includes(label) || (label === "Dashboard" && role !== "patient") || label === "Appointments";
+        // The privacy screens, My Appointments, Patient Management, the staff and admin Appointments and every dashboard start at their heading; the others at the content.
+        const atHeading = ["Privacy", "My Appointments", "Patient Management", "Dashboard", "Appointments"].includes(label);
         await expect(atHeading ? page.locator("h1:visible") : page.getByRole("main")).toBeFocused();
         await oneMainOneHeading(page);
       }
@@ -209,21 +209,6 @@ test.describe("menus", () => {
     await page.goBack();
     await main.getByRole("link", { name: "Patient sign-in" }).click();
     await expect(h1(page, "Patient sign-in")).toBeVisible();
-  });
-
-  test("a screen that is not built says so and asks the API for nothing", async ({ page }) => {
-    await page.route("**/account/memory", (route) => route.fulfill({ json: { facts: [] } })); // The Privacy screen asks for it.
-    await signInPatient(page);
-    await menu(page).getByRole("link", { name: "Privacy", exact: true }).click();
-    await expect(page.locator("h1:visible")).toBeFocused();
-    await page.waitForLoadState("networkidle"); // what the sign-in itself asked for is answered
-    const calls = [];
-    page.on("request", (request) => {
-      if (["fetch", "xhr"].includes(request.resourceType())) calls.push(request.url());
-    });
-    await menu(page).getByRole("link", { name: "Dashboard", exact: true }).click(); // the patient's is still to come
-    await expect(page.getByText(A.soon.title)).toBeVisible();
-    expect(calls).toEqual([]);
   });
 
   test("the admin screens are reached from their menu entries, and none is dropped", async ({ page }) => {
@@ -250,7 +235,6 @@ test.describe("menus", () => {
         await expect(page).toHaveURL(new RegExp(`#/admin/${name}$`));
         await expect(page.getByText(A.shell.loading)).toHaveCount(0);
         await oneMainOneHeading(page);
-        await expect(page.getByText(A.soon.title)).toHaveCount(0);
         reached.push(name);
       }
     }
@@ -276,7 +260,6 @@ test.describe("menus", () => {
     await expect(page).toHaveURL(/#\/staff\/schedule$/);
     await expect(page.getByText(PATIENT_ROW)).toBeVisible();
     await expect(sections(page, "Staff Schedule").getByRole("link")).toHaveText(["Schedule", "Inbox"]);
-    await expect(page.getByText(A.soon.title)).toHaveCount(0);
   });
 });
 

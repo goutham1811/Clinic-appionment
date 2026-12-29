@@ -101,6 +101,14 @@ const GROUPS = {
 };
 export const COUNTS = Object.values(GROUPS).flat();
 
+export const Tile = ({ label, value, note }) => (
+  <div className="min-w-0 rounded border border-line bg-page p-3">
+    <dt className="break-words text-sm text-slate-700">{label}</dt>
+    <dd className="text-2xl font-semibold text-nav">{count(value)}</dd>
+    {note && <dd className="text-xs text-slate-700">{note}</dd>}
+  </div>
+);
+
 // `wholeClinic` counts patient profiles, not the patients of one branch: another figure, so another label.
 export const Tiles = ({ counts, wholeClinic = false }) =>
   Object.entries(GROUPS).map(([group, names]) => (
@@ -108,14 +116,7 @@ export const Tiles = ({ counts, wholeClinic = false }) =>
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {names.map((name) => {
           const all = wholeClinic && name === "patients";
-          const note = t.notes[all ? "allPatients" : name];
-          return (
-            <div key={name} className="min-w-0 rounded border border-line bg-page p-3">
-              <dt className="break-words text-sm text-slate-700">{all ? t.allPatients : t.tiles[name]}</dt>
-              <dd className="text-2xl font-semibold text-nav">{count(counts[name])}</dd>
-              {note && <dd className="text-xs text-slate-700">{note}</dd>}
-            </div>
-          );
+          return <Tile key={name} label={all ? t.allPatients : t.tiles[name]} value={counts[name]} note={t.notes[all ? "allPatients" : name]} />;
         })}
       </dl>
     </Section>

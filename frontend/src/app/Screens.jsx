@@ -34,15 +34,6 @@ export const SignInLinks = () => (
   </p>
 );
 
-export const ComingSoon = ({ title }) => (
-  <Page title={title}>
-    <div className={card}>
-      <p className="font-semibold">{text.soon.title}</p>
-      <p>{text.soon.body}</p>
-    </div>
-  </Page>
-);
-
 export const SwitchUser = ({ role, onSwitch }) => (
   <Page title={text.switchUser.title}>
     <div className={card}>

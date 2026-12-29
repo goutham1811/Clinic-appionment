@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminContext } from "../admin/context.js";
 import { fill } from "../admin/text.js";
 import { Confirm, Field, Select, holdsFocus, ignoreSecondPress, primary, secondary, useFocusTargets } from "../admin/ui.jsx";
@@ -83,10 +83,10 @@ function TimePicker({ row, call, run, pending, onChosen, onClose, dateRef }) {
   );
 }
 
-function Appointment({ row, picker, pending, onReschedule, onCancel, buttonRef }) {
+function Appointment({ row, picker, pending, onReschedule, onCancel, buttonRef, itemRef }) {
   const about = (action) => fill(t.about, { action, service: row.service_name, label: row.label });
   return (
-    <li className="space-y-2 rounded border border-line p-3">
+    <li ref={itemRef} tabIndex={itemRef && -1} className="space-y-2 rounded border border-line p-3 focus:outline-2 focus:outline-offset-2 focus:outline-accent">
       <p className="font-medium">{row.label}</p>
       <p className="text-sm">{fill(t.with, { service: row.service_name, doctor: row.doctor_name })}</p>
       <p className="text-sm">{row.branch_name}</p>
@@ -133,15 +133,21 @@ function HeldBooking({ held, lapsed, pending, confirmRef, onConfirm, onDiscard, 
   );
 }
 
-// The signed-in patient's own appointments (#229). The backend decides whose they are, which can change
-// and whether a change is allowed. A change is asked for first and waits; only Confirm makes it, and the
-// list is read again after every action. Mounted for one session, so a sign-out clears it.
-export default function MyAppointments({ heading, call }) {
+// The account's appointments, and what waits for its Confirm. The Dashboard counts the same answers.
+export function useMyAppointments(call, landing) {
   const load = useCallback(async () => {
     const [list, waiting] = await Promise.all([call("/appointments"), call("/pending-action")]);
     return { rows: list.appointments, waiting };
   }, [call]);
-  const answer = useAnswer(load, heading);
+  return useAnswer(load, landing);
+}
+
+// The signed-in patient's own appointments (#229). The backend decides whose they are, which can change
+// and whether a change is allowed. A change is asked for first and waits; only Confirm makes it, and the
+// list is read again after every action. Mounted for one session, so a sign-out clears it. `wanted` is the
+// id of the appointment the address names, if any.
+export default function MyAppointments({ heading, call, wanted }) {
+  const answer = useMyAppointments(call, heading);
   const [view, setView] = useState("list");
   const [filters, setFilters] = useState(NO_FILTERS);
   const [notice, setNotice] = useState({ done: "", error: "" });
@@ -195,6 +201,13 @@ export default function MyAppointments({ heading, call }) {
     });
 
   const { rows, waiting } = answer.data ?? { rows: null, waiting: null };
+  const wantedItem = useRef(null);
+  const listed = rows !== null;
+  // Once the list is in, the appointment the address names takes the focus, if it is still where the
+  // screen put it. One the account does not have changes nothing.
+  useEffect(() => {
+    if (listed && holdsFocus(heading.current)) wantedItem.current?.focus();
+  }, [listed, wanted, heading]);
   const held = waiting ?? lapsed;
   const base = held && `${held.type === "booking" ? "/holds" : "/pending-actions"}/${held.id}`;
   const confirm = () =>
@@ -227,6 +240,7 @@ export default function MyAppointments({ heading, call }) {
           row={row}
           pending={pending}
           buttonRef={register(`reschedule-${row.id}`)}
+          itemRef={String(row.id) === wanted ? wantedItem : undefined}
           onCancel={() => cancel(row)}
           onReschedule={() => {
             if (busy.current) return;

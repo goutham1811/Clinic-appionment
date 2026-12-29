@@ -40,9 +40,17 @@ async function signIn(page) {
   await expect(h1(page, "Dashboard")).toBeVisible();
 }
 
-async function open(page, options) {
+// The Dashboard, the first screen, asks for the same answers. A test starts once those are in.
+async function signedIn(page, options) {
   const state = await stubAppointments(page, options);
   await signIn(page);
+  await expect(page.getByRole("region", { name: A.patientDashboard.figures, exact: true })).toBeVisible();
+  state.calls.length = 0;
+  return state;
+}
+
+async function open(page, options) {
+  const state = await signedIn(page, options);
   await follow(page, "#/patient/appointments");
   await expect(h1(page, M.title)).toBeFocused();
   return state;
@@ -105,9 +113,8 @@ test.describe("list and filters", () => {
   });
 
   test("a failed load says so without the server's fault, and a second try works", async ({ page }) => {
-    const state = await stubAppointments(page);
+    const state = await signedIn(page);
     state.answers["GET /appointments"] = [FAULT];
-    await signIn(page);
     await follow(page, "#/patient/appointments");
     await expect(alert(page, M.failed)).toBeVisible();
     await expect(page.getByText("Synthetic failure")).toHaveCount(0);
@@ -317,11 +324,10 @@ test.describe("a booking held in the chat", () => {
 
 test.describe("sessions and roles", () => {
   test("an answer that arrives after sign-out shows nothing", async ({ page }) => {
-    const state = await stubAppointments(page);
+    const state = await signedIn(page);
     let release;
     const held = new Promise((done) => (release = done));
     state.hold = () => held;
-    await signIn(page);
     await follow(page, "#/patient/appointments");
     await expect(said(page, A.shell.loading)).toBeVisible();
     await signOut(page).click();

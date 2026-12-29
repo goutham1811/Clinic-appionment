@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { CREDENTIALS, T, stubAdmin } from "./admin-stub.js";
+import { stubAppointments } from "./appointments-stub.js";
 import { CLINIC, NORTH } from "./dashboard-stub.js";
 
 // The switch-over (issue #237): `/` is the one entry point, and each address the four older pages had
@@ -37,6 +38,7 @@ async function verifyPhone(page) {
   await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
   await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
   await page.route("**/handoffs/current", (route) => route.fulfill({ json: { handoff: null, assistant_active: true, desk: null, fallback: null } }));
+  await stubAppointments(page); // The first screen, the Dashboard, asks for them.
   await page.getByLabel("Phone number").fill("+910000000000");
   await page.getByRole("button", { name: "Send code" }).click();
   await page.getByLabel("Code", { exact: true }).fill("000000");
