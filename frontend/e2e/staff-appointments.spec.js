@@ -51,8 +51,11 @@ async function open(page, options, prepare) {
   prepare?.(state);
   await page.goto("/app.html#/sign-in/staff");
   await fillSignIn(page);
+  // The first list is answered before a test goes on, so what it sets or counts next is for later requests.
+  const answered = page.waitForResponse((response) => new URL(response.url()).pathname === "/staff/appointments");
   await follow(page, "#/staff/appointments");
   await expect(h1(page, S.title)).toBeFocused();
+  await answered;
   return state;
 }
 
