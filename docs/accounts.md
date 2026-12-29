@@ -38,6 +38,7 @@ Plan sections 6, 9.7 and 12 (D3, D10, D15, D23, D30). Rules live in `backend/app
   included, is theirs (audited as `account.walk_in_claimed`).
 - Phone change: `POST /staff/accounts/{id}/phone` needs `in_person_check: true`, moves the number,
   signs out the account's sessions and writes `account.phone_changed` to the audit log with only the
-  last four digits of each number.
+  last four digits of each number. No screen offers it: the Patient Management screen
+  (`docs/staff-scheduling.md`) leaves it out on purpose.
 - Read-back codes are stored as keyed hashes in `phone_read_backs` and deleted with the OTP request
   log (class `otp_request_log`).

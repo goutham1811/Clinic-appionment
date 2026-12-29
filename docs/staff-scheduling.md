@@ -4,7 +4,8 @@ Plan sections 9.7 and 9.9; D9, D36. Tests: `backend/tests/test_staff_schedule.py
 STF-21, STF-22), `backend/tests/test_staff_appointments.py` (the Appointments list),
 `backend/tests/test_dashboard.py` (dashboard counts),
 `frontend/e2e/time-off-conflict.spec.js` (UI-08), `frontend/e2e/staff-portal.spec.js` (marking a
-visit completed) and `frontend/e2e/staff-appointments.spec.js` (the Appointments screen).
+visit completed), `frontend/e2e/staff-appointments.spec.js` (the Appointments screen) and
+`frontend/e2e/patient-management.spec.js` (the Patient Management screen).
 
 Everything under `/staff` here needs a front-desk (`staff`) session and works inside that
 account's one branch. A doctor or appointment of another branch returns the same `404` as a missing
@@ -43,6 +44,14 @@ calendar always asks for its whole month. A confirmed appointment can be marked 
 or no-show, moved or cancelled, through the routes above and each after a confirm step.
 Confirming a booking stays the patient's action. After every action, refused or not, the screen reads
 the list again from the backend.
+
+## The Patient Management screen
+
+`/app.html#/staff/patients` (issue #238) groups what the front desk can already do for a patient: the
+walk-in booking form, the same component as on the Schedule screen, and a link to the handoff inbox
+(`docs/staff-inbox.md`). It has no patient list, search or profile. The in-person phone-number change
+(`docs/accounts.md`) is not part of this screen: its route needs an account id, which staff are never
+shown, and a mistyped id would hand one patient's account to another. Admins do not get the screen.
 
 ## How a visit ended
 

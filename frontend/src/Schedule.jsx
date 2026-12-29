@@ -115,7 +115,7 @@ function TimeOffForm({ doctor, timeZone, onChanged }) {
   );
 }
 
-function WalkInBooking({ doctors, timeZone, onBooked }) {
+export function WalkInBooking({ doctors, timeZone, onBooked }) {
   const api = useApi();
   const [services, setServices] = useState([]);
   const [form, setForm] = useState({ name: "", date_of_birth: "", doctor_id: "", service_id: "", start: "" });

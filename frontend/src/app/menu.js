@@ -36,7 +36,7 @@ export const MENUS = {
   staff: [
     staff("Dashboard", ["dashboard"], { dashboard: "Dashboard" }),
     staff("Appointments", ["appointments"], { appointments: text.staffAppointments.title }),
-    entry("Patient Management", "staff/patients"),
+    staff("Patient Management", ["patients"], { patients: text.patientManagement.title }),
     staff("Staff Schedule", ["schedule", "inbox"], { schedule: "Schedule", inbox: "Inbox" }),
     privacy("notice"),
   ],
