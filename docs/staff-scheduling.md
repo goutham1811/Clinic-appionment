@@ -48,10 +48,11 @@ the list again from the backend.
 ## The Patient Management screen
 
 `/app.html#/staff/patients` (issue #238) groups what the front desk can already do for a patient: the
-walk-in booking form, the same component as on the Schedule screen, and a link to the handoff inbox
-(`docs/staff-inbox.md`). It has no patient list, search or profile. The in-person phone-number change
-(`docs/accounts.md`) is not part of this screen: its route needs an account id, which staff are never
-shown, and a mistyped id would hand one patient's account to another. Admins do not get the screen.
+walk-in booking form, the same component as on the Schedule screen but offering active doctors only,
+and a link to the handoff inbox (`docs/staff-inbox.md`). It has no patient list, search or profile.
+The in-person phone-number change (`docs/accounts.md`) is not part of this screen: its route needs an
+account id, which staff are never shown, and a mistyped id would hand one patient's account to
+another. Admins do not get the screen.
 
 ## How a visit ended
 

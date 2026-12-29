@@ -212,6 +212,7 @@ test.describe("menus", () => {
   });
 
   test("a screen that is not built says so and asks the API for nothing", async ({ page }) => {
+    await page.route("**/account/memory", (route) => route.fulfill({ json: { facts: [] } })); // The Privacy screen asks for it.
     await signInPatient(page);
     await menu(page).getByRole("link", { name: "Privacy", exact: true }).click();
     await expect(page.locator("h1:visible")).toBeFocused();
