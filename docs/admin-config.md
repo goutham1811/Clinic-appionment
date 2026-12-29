@@ -70,7 +70,7 @@ plain words) and Shifts have screens, and so do:
 - Users: the accounts with role, branch, last sign-in, whether each is turned on and whether it is
   locked; add a staff or admin account; unlock a locked account (with a confirm step; the API
   refuses your own). The TOTP secret and setup link of a new account are hidden until asked for and
-  kept in the portal's memory only: moving between pages keeps them. They are gone once closed (with
+  kept in the app's memory only: moving between pages keeps them. They are gone once closed (with
   a confirm step), on signing out (which asks first while they are open), when the session ends or
   on reload. Change the role of a staff or admin account, or turn it off or on
   (`PATCH /admin/users/{id}`), each with a confirm step that says what will happen. From admin to staff asks

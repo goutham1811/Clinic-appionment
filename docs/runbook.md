@@ -92,7 +92,7 @@ other agents keep working. Re-enable it once `error_rate_high` and `allowlist_vi
 
 The chat shows the clinic's phone number (`503 assistant_unavailable`, or the same text in the turn
 if the model call fails). The urgent pre-screen still runs first, so emergency guidance still
-shows. The portals, the backend and the Confirm button for an already staged hold keep working,
+shows. The staff and admin screens, the backend and the Confirm button for an already staged hold keep working,
 because Confirm never goes through the model. Watch `error_rate_high`.
 
 ### Redis down
@@ -113,7 +113,7 @@ that could not reach Redis; treat it as that process's own outage.
 
 ## Changing a retention period
 
-- An admin changes a retention period (`keep_days` of a data class) on the Retention page of the admin portal, which uses `GET /admin/retention` and `PUT /admin/retention/{data_class}`. See [admin-config.md](admin-config.md#retention-periods) for the limits and refusals.
+- An admin changes a retention period (`keep_days` of a data class) on the admin's Retention screen (under Privacy Management), which uses `GET /admin/retention` and `PUT /admin/retention/{data_class}`. See [admin-config.md](admin-config.md#retention-periods) for the limits and refusals.
 - The route audits the change as `admin.retention.update` with who, when, the data class and the old and new value. Record the approver in the change ticket: the audit entry does not hold it.
 - The owner approves each change, and every value must match what the legal advisor has signed off under #23.
 - The legal advisor's final retention values (#23) must be set in the table before launch. Until then the 30-day waitlist period (D58) and the other defaults in plan section 12 are provisional.

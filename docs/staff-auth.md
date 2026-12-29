@@ -32,10 +32,9 @@ exists, is locked or is inactive.
   On an error the figure is hidden, not kept.
 - `POST /staff/auth/logout` ends the caller's own session on the server at once, so its token stops
   working. Other sessions of the same account stay open. It is written to `audit_log`
-  (`staff.logout`) with the account id and no token. The "Sign out" button in the
-  portals and in the unified app calls it and signs the browser out at once. If the call fails, the
-  portal's sign-in form (in the unified app, the top bar's notifications area) says the sign-out
-  could not be confirmed, because the session may still be open on the server. A `401` shows no
+  (`staff.logout`) with the account id and no token. The "Sign out" button in
+  the unified app calls it for staff and admins and signs the browser out at once. If the call fails,
+  the top bar's notifications area says the sign-out could not be confirmed, because the session may still be open on the server. A `401` shows no
   notice: the session had already ended.
 - Every login attempt, successful or not, is written to `audit_log` (`staff.login`). Entries hold the
   account id, the result, a coarse reason and a keyed hash of the client IP. They never hold
@@ -51,7 +50,7 @@ exists, is locked or is inactive.
   zero.
 - A lock writes `staff.account_locked` to the audit log, adds a row to `admin_alerts` and emails
   the other admins (no name, address or credential in the message). An admin reads the alerts at
-  `GET /staff/alerts`, shown on the admin portal's Alerts page. The person locked out sees only the generic error.
+  `GET /staff/alerts`, shown on the admin's Alerts screen (under Settings). The person locked out sees only the generic error.
 - A lock ends every open session of that account at once, and a session of an account that is
   locked is refused as signed out.
 
@@ -75,7 +74,7 @@ lockout emails and does not count as another admin who could unlock the last one
 
 Use this only when every active admin account is locked (or there is one and it is locked) and
 waiting 15 minutes is not acceptable. If another admin can sign in, they unlock the account
-from the portal instead.
+from the Users screen instead.
 
 1. Confirm who is asking, in person or by a call back to a number already on file. Never act on
    an unverified request.
@@ -95,6 +94,6 @@ from the portal instead.
 ## Creating accounts
 
 `app.auth.staff.create_staff_user` creates a login and returns the TOTP secret and the
-`otpauth://` link once. It refuses any role other than the four above. The admin portal's
-Users page calls it through `POST /admin/users` for staff and admin accounts. Privacy-officer
+`otpauth://` link once. It refuses any role other than the four above. The admin's
+Users screen (under Staff Management) calls it through `POST /admin/users` for staff and admin accounts. Privacy-officer
 and agent-operator accounts, and the first admin, are created from a Python shell with a database connection.
