@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { T, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { T, alert, fill, signIn, status, strangers, stubAdmin } from "./admin-stub.js";
 
 // A save from an inline form that finishes late (#203): it closes and clears only the very form it came
 // from, not another one and not the same one opened again, and takes focus only if focus is still in that
@@ -13,8 +13,6 @@ const READ_RAO = "GET /admin/doctors/1";
 const PATCH_IYER = "PATCH /admin/doctors/2";
 const PUT_FOLLOW_UP = "PUT /admin/doctors/1/services/2";
 
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const heading = (page, name, level) => page.getByRole("heading", { name, level, exact: true });
 const calls = (api, call) => api.calls.filter((c) => c === call).length;

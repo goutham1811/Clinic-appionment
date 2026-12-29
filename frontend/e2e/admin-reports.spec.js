@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, alert, expectSessionOver, fill, signIn, status, strangers, stubAdmin, visit, sectionLink, SHELL_PATHS, expectArrived, pastSections, menuLink } from "./admin-stub.js";
 
 // Reports, Monitoring, the audit log and a doctor's shift change (#171, PR D). Real clicks and real
 // keys, the API stubbed from the contract fixture. The clock is fixed: 2 March 2026, 11:30 in India.
@@ -15,8 +15,6 @@ const DAY_AFTER = "2026-03-03"; // the API's end is the day after the last one c
 const SESSION_HASH = "9f8e7d6c5b4a"; // an alert's extra key, never shown
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name, exact: true });
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2, exact: true }) });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const calls = (api, call) => api.calls.filter((c) => c === call).length;
@@ -38,7 +36,7 @@ async function start(page, route, options) {
   return api;
 }
 async function goTo(page, route) {
-  await page.getByRole("link", { name: T.nav[route], exact: true }).click();
+  await visit(page, route);
   await expect(heading(page, T[route].title)).toBeVisible();
 }
 async function signInAgain(page) {
@@ -532,7 +530,8 @@ for (const [route, path, words, loaded, next] of [
 
     test("keyboard only: Try again fails and keeps focus, then loads the page, and Tab goes on into it", async ({ page }) => {
       await openBroken(page);
-      await expect(heading(page, T[route].title)).toBeFocused();
+      await expectArrived(page, T[route].title);
+      await pastSections(page);
       await tab(page, "Try again");
       const failed = page.waitForResponse(pattern);
       await page.keyboard.press("Enter");
@@ -557,7 +556,7 @@ for (const [route, path, words, loaded, next] of [
       await retry(page).dblclick();
       await expect(retry(page)).toHaveAttribute("aria-disabled", "true");
       await expect(page.getByText(T.common.loading)).toBeVisible();
-      const link = page.getByRole("link", { name: T.nav[route], exact: true });
+      const link = menuLink(page, route);
       await link.focus();
       late.release(0);
       await expect(loaded(page)).toBeVisible();
@@ -571,8 +570,7 @@ for (const [route, path, words, loaded, next] of [
       await page.unroute(pattern);
       api.expire = true;
       await retry(page).click();
-      await expect(heading(page, T.login.title)).toBeFocused();
-      await expect(alert(page)).toHaveText(T.session.expired);
+      await expectSessionOver(page);
       api.expire = false;
       await signInAgain(page);
       await goTo(page, route);
@@ -707,7 +705,8 @@ test.describe("a doctor's shift", () => {
 test.describe("keyboard only (NFR-17)", () => {
   test("reports: type the days, choose the branch, show it, and Tab goes on", async ({ page }) => {
     await start(page, "reports");
-    await expect(heading(page, R.title)).toBeFocused();
+    await expectArrived(page, R.title);
+    await pastSections(page);
     await expect(card(page, "Clinic North")).toBeVisible();
     await tab(page, R.fieldFrom);
     await tabPast(page, R.fieldFrom, R.fieldTo);
@@ -727,7 +726,8 @@ test.describe("keyboard only (NFR-17)", () => {
     api.audit = manyLogins(120);
     await goTo(page, "audit");
     await expect(entries(page)).toHaveCount(50);
-    await expect(heading(page, A.title)).toBeFocused();
+    await expectArrived(page, A.title);
+    await pastSections(page);
     await tab(page, A.fieldKind);
     await page.keyboard.type(A.kinds.staff);
     await tab(page, A.show);
@@ -784,16 +784,15 @@ test.describe("session end and late answers", () => {
       await button(form, T.common.save).click();
     }],
     ["the monitoring page", "monitoring", async (page, api) => {
-      await goTo(page, "branches");
+      await goTo(page, "reports");
       api.expire = true;
-      await page.getByRole("link", { name: T.nav.monitoring, exact: true }).click();
+      await sectionLink(page, "monitoring").click();
     }],
   ])
     test(`a session that ends during ${what} leaves no stale alert or form after signing in again`, async ({ page }) => {
       const api = await start(page, route);
       await act(page, api);
-      await expect(heading(page, T.login.title)).toBeFocused();
-      await expect(alert(page)).toHaveText(T.session.expired);
+      await expectSessionOver(page);
       api.expire = false;
       await signInAgain(page);
       await goTo(page, route);
@@ -816,7 +815,7 @@ test.describe("session end and late answers", () => {
       await goTo(page, "alerts");
       api.audit = api.audit.slice(0, 1);
       api.reports.branches = api.reports.branches.slice(1);
-      await page.getByRole("link", { name: T.nav[route], exact: true }).click();
+      await visit(page, route);
       await expect.poll(late.held).toBe(2);
       await deliver(page, late, 1, call);
       const newer = async () => {
@@ -840,10 +839,10 @@ test.describe("session end and late answers", () => {
     await button(form, T.common.save).click();
     await expect.poll(late.held).toBe(1);
     await goTo(page, "monitoring");
-    await expect(heading(page, M.title)).toBeFocused();
+    await expectArrived(page, M.title);
     await deliver(page, late, 0, "/admin/doctors/1");
     await expect(status(page)).toHaveText("");
-    await expect(heading(page, M.title)).toBeFocused();
+    await expectArrived(page, M.title);
   });
 
   test("a notice already shown, saved or error, is gone on the next page and does not come back", async ({ page }) => {
@@ -894,9 +893,9 @@ test("no patient field an API might add is shown on the new screens, only admin 
   await expect(alert(page)).toHaveText(fill(T.errors.appointment_conflicts, { count: 1 }));
   await expect(alert(page)).not.toContainText("1 upcoming appointments"); // the words fit a count of one too
   await clean();
-  const allowed = /^\/(staff\/auth\/login|admin\/(reports|monitoring|audit|users|branches|shifts|services|specialties|doctors(\/\d+)?))$/;
+  const allowed = /^\/(staff\/auth\/login|admin\/(reports|monitoring|retention|audit|branches|shifts|services|specialties|doctors(\/\d+)?))$/;
   expect(requested.length).toBeGreaterThan(7);
-  expect(requested.filter((p) => !allowed.test(p))).toEqual([]);
+  expect(requested.filter((p) => !SHELL_PATHS.includes(p) && !allowed.test(p))).toEqual([]);
   expect(logged.some((line) => [...values, TOKEN, CREDENTIALS.password].some((v) => line.includes(v)))).toBe(false);
 });
 

@@ -4,7 +4,7 @@ import adminText from "../admin/admin-text.json";
 import Chat from "../chat/Chat.jsx";
 import legal from "../legal-text.json";
 import text from "./app-text.json";
-import { MENUS, homeOf, resolve } from "./menu.js";
+import { MENUS, afterSignIn, homeOf, resolve } from "./menu.js";
 import MyAppointments from "./MyAppointments.jsx";
 import Notifications from "./Notifications.jsx";
 import PrivacyScreen from "./PrivacyScreen.jsx";
@@ -327,7 +327,7 @@ export default function App() {
           <SignInPage title={title}>
             {route.who === "staff" ? (
               <StaffSignIn
-                onSignedIn={(s) => start({ role: s.role, token: s.session_token, branchId: s.branch_id, idleSeconds: s.idle_timeout_seconds })}
+                onSignedIn={(s) => start({ role: s.role, token: s.session_token, branchId: s.branch_id, idleSeconds: s.idle_timeout_seconds, target: afterSignIn(s.role, hash) })}
                 onRefused={(s) => logout(s.session_token).catch(() => {})}
               />
             ) : (

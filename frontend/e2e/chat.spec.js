@@ -46,7 +46,7 @@ async function stubBackend(page, { turns = [], branches = BRANCHES } = {}) {
 }
 
 async function openChat(page) {
-  await page.goto("/chat.html");
+  await page.goto("/");
   await page.getByRole("button", { name: "I understand, start chat" }).click();
 }
 
@@ -58,7 +58,7 @@ async function say(page, text) {
 // PRV-10: the notice comes first, in plain language, and says chat text goes to an AI provider.
 test("PRV-10: a privacy notice is shown before the chat and mentions the AI provider", async ({ page }) => {
   await stubBackend(page);
-  await page.goto("/chat.html");
+  await page.goto("/");
 
   const notice = page.getByRole("region", { name: "Privacy notice" });
   await expect(notice).toBeVisible();
@@ -632,11 +632,11 @@ test("emergency guidance shows on every message, including when the turn fails",
   await page.route("**/assistant/turn", (route) => route.fulfill({ status: 500, json: { detail: { message: "boom" } } }));
   await openChat(page);
 
-  await expect(page.getByRole("note", { name: "Emergency" })).toContainText("112 or 108");
+  await expect(page.getByText("If this is a medical emergency, call 112 or 108 now.").first()).toBeVisible();
   await say(page, "hello");
 
   await expect(page.getByRole("alert").filter({ hasText: "112 or 108" })).toBeVisible();
-  await expect(page.getByRole("note", { name: "Emergency" })).toContainText("112 or 108");
+  await expect(page.getByText("If this is a medical emergency, call 112 or 108 now.").first()).toBeVisible();
 });
 
 // NFR-11: with the assistant down, the chat shows the clinic phone and the emergency guidance.

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { A, CONTRACT, CREDENTIALS, LEAK, MENU, SHELL_PATHS, T, TOKEN, alert, expectArrived, expectSessionOver, expectSignedOut, fill, pastSections, sectionLink, signIn, status, strangers, stubAdmin, visit } from "./admin-stub.js";
 
 // Issue #171, PR A: admin sign-in, the navigation shell, Branches and Shifts. The backend is stubbed
 // with synthetic data; the rules behind it are the backend's (backend/tests/test_admin_config.py).
@@ -8,9 +8,14 @@ import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdm
 // scan is in a11y.spec.js). A screen-reader pass and the clinic-team review are human steps.
 
 const heading = (page, name) => page.getByRole("heading", { level: 1, name });
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2 }) });
+
+const menuLinks = (page) => page.getByRole("navigation", { name: A.shell.navLabel }).getByRole("link");
+// The front desk's own reads, which its menu makes after a sign-in.
+async function stubStaff(page) {
+  await page.route("**/staff/dashboard", (route) => route.fulfill({ status: 503, json: {} }));
+  await page.route("**/staff/handoffs", (route) => route.fulfill({ json: [] }));
+}
 
 test.describe("sign-in", () => {
   test("an admin signs in with the authenticator code and the session is a Bearer token", async ({ page }) => {
@@ -27,14 +32,16 @@ test.describe("sign-in", () => {
     expect(api.auth.every((a) => a === `Bearer ${TOKEN}`)).toBe(true);
   });
 
-  test("a staff session is refused in plain words, nothing is stored, and the server session is ended", async ({ page }) => {
+  test("a staff account that signs in from an admin address gets its own menu, and no admin request is made", async ({ page }) => {
     const api = await stubAdmin(page, { role: "staff" });
+    await stubStaff(page);
     await signIn(page);
-    await expect(alert(page)).toHaveText(T.login.notAdmin);
-    await expect(heading(page, T.login.title)).toBeVisible();
-    expect(api.calls).toEqual([]); // no admin request was made with that session
-    expect(api.logouts).toHaveLength(1);
-    expect(api.logouts[0] === `Bearer ${TOKEN}`).toBe(true);
+    await expect(page.getByText(A.profile.staff)).toBeVisible();
+    await expect(heading(page, "Dashboard")).toBeVisible();
+    await expect(menuLinks(page).filter({ hasText: "Settings" })).toHaveCount(0);
+    await page.goto("/#/admin/branches"); // only the part after "#" changes, so the session goes on
+    await expect(heading(page, A.denied.title)).toBeVisible();
+    expect(api.calls).toEqual([]);
   });
 
   test("wrong credentials show the server's refusal in the page's words", async ({ page }) => {
@@ -53,22 +60,25 @@ test.describe("sign-in", () => {
     expect(seen.some((s) => [CREDENTIALS.password, CREDENTIALS.code, TOKEN].some((secret) => s.includes(secret)))).toBe(false);
   });
 
-  test("the STAFF portal still refuses an admin", async ({ page }) => {
-    await stubAdmin(page, { role: "admin" });
-    await page.goto("/");
-    await page.getByLabel("Email").fill(CREDENTIALS.email);
-    await page.getByLabel("Password").fill(CREDENTIALS.password);
-    await page.getByLabel("Authenticator code").fill(CREDENTIALS.code);
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByText("This portal is for front-desk staff.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Inbox" })).toHaveCount(0);
+  test("an admin gets the admin menu, and the front desk's screens are refused", async ({ page }) => {
+    await stubAdmin(page);
+    const desk = [];
+    page.on("request", (r) => /\/staff\/(dashboard|schedule|handoffs|appointments)/.test(new URL(r.url()).pathname) && desk.push(r.url()));
+    await signIn(page);
+    await expect(page.getByText(A.profile.admin)).toBeVisible();
+    await expect(menuLinks(page)).toHaveText(MENU);
+    for (const screen of ["schedule", "inbox", "appointments", "dashboard"]) {
+      await page.goto(`/#/staff/${screen}`);
+      await expect(heading(page, A.denied.title)).toBeVisible();
+    }
+    expect(desk).toEqual([]);
   });
 
-  test("sign out clears the screen and returns to sign-in", async ({ page }) => {
+  test("sign out clears the screen and returns to a visitor's first screen", async ({ page }) => {
     const api = await stubAdmin(page);
     await signIn(page);
     await page.getByRole("button", { name: T.site.signOut }).click();
-    await expect(heading(page, T.login.title)).toBeFocused();
+    await expectSignedOut(page);
     await expect.poll(() => api.logouts).toHaveLength(1);
     expect(api.logouts[0] === `Bearer ${TOKEN}`).toBe(true);
     await expect(page.getByText("Clinic North")).toHaveCount(0);
@@ -85,8 +95,7 @@ test.describe("session end", () => {
     await page.clock.fastForward(590 * 1000);
     await expect(heading(page, T.branches.title)).toBeVisible();
     await page.clock.fastForward(20 * 1000);
-    await expect(heading(page, T.login.title)).toBeFocused();
-    await expect(alert(page)).toHaveText(T.session.idle);
+    await expectSessionOver(page, T.session.idle);
   });
 
   test("a request resets the idle timer", async ({ page }) => {
@@ -95,7 +104,7 @@ test.describe("session end", () => {
     await signIn(page);
     await expect(heading(page, T.branches.title)).toBeVisible();
     await page.clock.fastForward(500 * 1000);
-    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await visit(page, "shifts");
     await expect(heading(page, T.shifts.title)).toBeVisible();
     await page.clock.fastForward(500 * 1000);
     await expect(heading(page, T.shifts.title)).toBeVisible();
@@ -108,13 +117,12 @@ test.describe("session end", () => {
     await expect(heading(page, T.branches.title)).toBeVisible();
     api.slow = 1500;
     const before = api.answered;
-    await page.getByRole("link", { name: T.nav.shifts }).click(); // a request is now in flight
+    await visit(page, "shifts"); // a request is now in flight
     await page.getByRole("button", { name: T.site.signOut }).click();
-    await expect(heading(page, T.login.title)).toBeFocused();
+    await expectSignedOut(page);
     await expect.poll(() => api.answered, { timeout: 8000 }).toBeGreaterThan(before); // the answer has come back
     await page.clock.fastForward(1000 * 1000);
-    await expect(heading(page, T.login.title)).toBeVisible();
-    await expect(alert(page)).toHaveText(""); // no idle or expired notice from a timer the sign-out should have ended
+    await expectSignedOut(page); // no idle or expired notice from a timer the sign-out should have ended
   });
 
   test("a refused session (401) signs out with the expired notice", async ({ page }) => {
@@ -123,9 +131,8 @@ test.describe("session end", () => {
     await expect(heading(page, T.branches.title)).toBeVisible();
     await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible(); // the branch list has been answered
     api.expire = true;
-    await page.getByRole("link", { name: T.nav.shifts }).click();
-    await expect(heading(page, T.login.title)).toBeFocused();
-    await expect(alert(page)).toHaveText(T.session.expired);
+    await visit(page, "shifts");
+    await expectSessionOver(page);
   });
 });
 
@@ -250,7 +257,7 @@ test.describe("the stub's rows are the contract's rows", () => {
     await form.getByLabel(T.branches.fieldEmergency).fill("+910000000008");
     await form.getByRole("button", { name: T.common.save }).click();
     await expect(status(page)).toHaveText(fill(T.branches.created, { name: "Clinic West" }));
-    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await visit(page, "shifts");
     await page.getByRole("button", { name: T.shifts.add }).click();
     const shift = page.getByRole("form", { name: T.shifts.addTitle });
     await shift.getByLabel(T.shifts.fieldName).fill("Evening");
@@ -330,7 +337,7 @@ test.describe("shifts", () => {
 });
 
 test.describe("no patient-level data (STF-08, STF-16)", () => {
-  test("every screen asks only admin and sign-in routes, and shows none of the patient fields an API might add", async ({ page }) => {
+  test("every screen asks only admin and sign-in routes and the shell's own, and shows none of the patient fields an API might add", async ({ page }) => {
     const api = await stubAdmin(page, { leak: true });
     const requested = [];
     page.on("request", (r) => {
@@ -339,16 +346,16 @@ test.describe("no patient-level data (STF-08, STF-16)", () => {
     });
     await signIn(page);
     await expect(card(page, "Clinic North")).toBeVisible();
-    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await visit(page, "shifts");
     await expect(card(page, "Morning")).toBeVisible();
     for (const route of ["branches", "shifts"]) {
-      await page.getByRole("link", { name: T.nav[route] }).click();
+      await visit(page, route);
       await expect(heading(page, T[route].title)).toBeVisible();
       const text = await page.locator("body").innerText();
       for (const value of [LEAK.patient_name, LEAK.patient_phone, LEAK.transcript, LEAK.message_body, "Monday 2 March 2026"]) expect(text).not.toContain(value);
     }
     const allowed = /^\/(staff\/auth\/(login|logout)|admin\/(branches|shifts)(\/\d+(\/activate|\/deactivate)?)?)$/;
-    expect(requested.filter((p) => !allowed.test(p))).toEqual([]);
+    expect(requested.filter((p) => !SHELL_PATHS.includes(p) && !allowed.test(p))).toEqual([]);
     expect(api.calls.length).toBeGreaterThan(0);
   });
 });
@@ -379,7 +386,7 @@ test("a double click on Activate or Save sends one request", async ({ page }) =>
   expect(api.calls.filter((c) => c === "POST /admin/branches/2/activate")).toHaveLength(1);
   await expect(alert(page)).toHaveText("");
 
-  await page.getByRole("link", { name: T.nav.shifts }).click();
+  await visit(page, "shifts");
   await page.getByRole("button", { name: T.shifts.add }).click();
   const form = page.getByRole("form", { name: T.shifts.addTitle });
   await form.getByLabel(T.shifts.fieldName).fill("Evening");
@@ -398,14 +405,14 @@ test.describe("one request per click, and the button says it is busy", () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
       await route.fallback();
     });
-    await page.goto("/admin.html");
+    await page.goto("/#/sign-in/staff");
     await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
     await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
     await page.getByLabel(T.login.code).fill(CREDENTIALS.code);
     const button = page.getByRole("button", { name: T.login.submit });
     await button.dblclick();
     await expect(button).toHaveAttribute("aria-disabled", "true");
-    await expect(heading(page, T.branches.title)).toBeVisible();
+    await expect(heading(page, "Dashboard")).toBeVisible();
     expect(api.loginBodies).toHaveLength(1);
   });
 
@@ -517,7 +524,7 @@ test.describe("keyboard only (NFR-17)", () => {
 
   test("sign in, activate fails, edit, save, activate, deactivate: focus is sensible at every stop", async ({ page }) => {
     const api = await stubAdmin(page);
-    await page.goto("/admin.html");
+    await page.goto("/#/sign-in/staff?next=admin/branches");
     await page.getByLabel(T.login.email).focus();
     await page.keyboard.type(CREDENTIALS.email);
     await tab(page, T.login.password);
@@ -526,8 +533,9 @@ test.describe("keyboard only (NFR-17)", () => {
     await page.keyboard.type(CREDENTIALS.code);
     await tab(page, T.login.submit);
     await page.keyboard.press("Enter");
-    await expect(heading(page, T.branches.title)).toBeFocused(); // landing on the new page's heading
+    await expectArrived(page, T.branches.title); // landing at the new screen's content
     await expect(card(page, "Clinic South")).toBeVisible(); // the list has loaded
+    await pastSections(page);
 
     const south = {
       edit: fill(T.branches.editButton, { name: "Clinic South" }),
@@ -591,8 +599,9 @@ test.describe("keyboard only (NFR-17)", () => {
   test("shifts: add by keyboard, cancel returns to Add, save lands on the new shift", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "shifts");
-    await expect(heading(page, T.shifts.title)).toBeFocused();
+    await expectArrived(page, T.shifts.title);
     await expect(card(page, "Morning")).toBeVisible(); // the list has loaded
+    await pastSections(page);
     await tab(page, T.shifts.add);
     await page.keyboard.press("Enter");
     await focusIs(page, T.shifts.fieldName);
@@ -618,14 +627,19 @@ test.describe("keyboard only (NFR-17)", () => {
   test("the navigation links and Sign out are reachable by Tab and work with Enter", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page);
-    await page.getByRole("link", { name: T.nav.branches }).focus();
+    await expect(heading(page, T.branches.title)).toBeVisible();
+    await sectionLink(page, "branches").focus();
     await tab(page, T.nav.shifts);
     await page.keyboard.press("Enter");
-    await expect(heading(page, T.shifts.title)).toBeFocused();
-    await page.getByRole("link", { name: T.nav.audit }).focus(); // the last page in the navigation
-    await tab(page, T.site.signOut);
+    await expectArrived(page, T.shifts.title);
+    await page.getByRole("button", { name: T.site.signOut }).focus();
+    for (const label of MENU) await tab(page, label); // the menu follows the top bar
+    await page.keyboard.press("Enter"); // Settings, the last entry
+    await expectArrived(page, T.branches.title);
+    await menuLinks(page).first().focus();
+    await tab(page, T.site.signOut, "Shift+Tab");
     await page.keyboard.press("Enter");
-    await expect(heading(page, T.login.title)).toBeFocused();
+    await expectSignedOut(page);
   });
 });
 
@@ -637,7 +651,7 @@ test.describe("mobile width", () => {
     await page.getByRole("button", { name: T.branches.add }).click();
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await overflow()).toBeLessThanOrEqual(0);
-    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await visit(page, "shifts");
     await expect(heading(page, T.shifts.title)).toBeVisible();
     expect(await overflow()).toBeLessThanOrEqual(0);
   });
@@ -651,7 +665,7 @@ test.describe("wording in one file", () => {
     api.upcoming = 2;
     const seen = [];
     const check = async () => seen.push(...(await strangers(page, api)));
-    await page.goto("/admin.html#/branches");
+    await page.goto("/#/sign-in/staff?next=admin/branches");
     await check(); // sign-in
     await signIn(page);
     await expect(heading(page, T.branches.title)).toBeVisible();
@@ -685,7 +699,7 @@ test.describe("wording in one file", () => {
     await expect(status(page)).toHaveText(fill(T.branches.created, { name: "Clinic East" }));
     await check(); // saved notice
 
-    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await visit(page, "shifts");
     await expect(heading(page, T.shifts.title)).toBeVisible();
     await check(); // shifts list
     await card(page, "Morning").getByRole("button", { name: fill(T.shifts.editButton, { name: "Morning" }) }).click();
@@ -707,7 +721,7 @@ test.describe("wording in one file", () => {
     await expect(page.getByText(T.common.empty)).toBeVisible();
     expect(await strangers(page, api)).toEqual([]);
     await page.route("**/admin/shifts", (route) => route.fulfill({ status: 500, json: {} }));
-    await page.getByRole("link", { name: T.nav.shifts }).click();
+    await visit(page, "shifts");
     await expect(page.getByText(T.common.loadFailed)).toBeVisible();
     expect(await strangers(page, api)).toEqual([]);
   });
@@ -729,7 +743,8 @@ test.describe("wording in one file", () => {
     test(`the check can fail: "${words}" has the shape of a sentence in the file and is still reported`, async ({ page }) => {
       const api = await stubAdmin(page);
       await signIn(page);
-      await heading(page, T.branches.title).evaluate((el, t) => (el.textContent = t), words);
+      await expect(card(page, "Clinic North")).toBeVisible(); // loaded, so the heading stays the one changed here
+      await page.getByRole("main").getByRole("heading", { level: 1, name: T.branches.title }).evaluate((el, t) => (el.textContent = t), words);
       expect(await strangers(page, api)).toEqual([words]);
     });
 });

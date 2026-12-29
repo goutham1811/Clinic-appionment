@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, alert, expectSessionOver, fill, signIn, status, strangers, stubAdmin, visit, expectArrived, menuLink } from "./admin-stub.js";
 
 // How long each kind of record is kept (#171, stories 52 and 134, over the routes from #197). Real
 // clicks and real keys; the API is stubbed from the contract fixture. The axe scan is in a11y.spec.js.
@@ -10,8 +10,6 @@ const nameOf = (id) => R.classes[id].name;
 const period = (days) => (days === 1 ? R.oneDay : fill(R.days, { count: days }));
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name, exact: true });
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const calls = (api, call) => api.calls.filter((c) => c === call).length;
 const card = (page, id) => page.getByRole("listitem").filter({ has: heading(page, nameOf(id), 2) });
@@ -44,7 +42,7 @@ async function ask(page, id, days) {
   await expect(question(page, id)).toBeVisible();
 }
 async function goTo(page, route) {
-  await page.getByRole("link", { name: T.nav[route], exact: true }).click();
+  await visit(page, route);
   await expect(heading(page, T[route].title)).toBeVisible();
 }
 // Every save of this class reaches the server, but the page gets no answer, or a 500.
@@ -423,7 +421,7 @@ test.describe("another admin changed it meanwhile", () => {
     const held = holdNext(api, GET);
     await save(page, "chat_transcript").click();
     await held.arrived();
-    const policies = page.getByRole("link", { name: T.nav.policies, exact: true });
+    const policies = menuLink(page, "policies");
     await policies.focus();
     held.release();
     await expect(alert(page)).toHaveText(fill(R.moved, { name: nameOf("chat_transcript"), period: period(30) }));
@@ -577,8 +575,7 @@ test.describe("session end and late answers", () => {
     await ask(page, "chat_transcript", 30);
     api.expire = true;
     await yes(page).click();
-    await expect(heading(page, T.login.title)).toBeFocused();
-    await expect(alert(page)).toHaveText(T.session.expired);
+    await expectSessionOver(page);
     api.expire = false;
     await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
     await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
@@ -600,11 +597,11 @@ test.describe("session end and late answers", () => {
       await yes(page).click();
       await held.arrived();
       await goTo(page, "branches");
-      await expect(heading(page, T.branches.title)).toBeFocused();
+      await expectArrived(page, T.branches.title);
       await settled(page, "/admin/retention/chat_transcript", held.release);
       await expect(status(page)).toHaveText("");
       await expect(alert(page)).toHaveText("");
-      await expect(heading(page, T.branches.title)).toBeFocused();
+      await expectArrived(page, T.branches.title);
     });
 
   test("a check that answers after the admin left the page saves nothing", async ({ page }) => {

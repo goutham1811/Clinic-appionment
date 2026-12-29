@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, LEAK, T, TOKEN, alert, expectSessionOver, fill, signIn, status, strangers, stubAdmin, visit, SHELL_PATHS, expectArrived } from "./admin-stub.js";
 
 // Issue #171, after PR B: Add service (Services and prices) and Add doctor (Doctors), now that
 // GET /admin/specialties lists the specialties (issue #180, merged in #183). The backend is stubbed with synthetic data built
@@ -9,8 +9,6 @@ import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdm
 // what is not built yet are listed in docs/admin-config.md.
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2 }) });
 const serviceForm = (page) => page.getByRole("form", { name: T.services.addTitle });
 const doctorForm = (page) => page.getByRole("form", { name: T.doctors.newTitle });
@@ -387,7 +385,7 @@ test.describe("keyboard only (NFR-17)", () => {
   test("add a service: open, Cancel, open again, a refusal, then save; focus is sensible at every stop", async ({ page }) => {
     const api = await stubAdmin(page);
     await signIn(page, "services");
-    await expect(heading(page, T.services.title)).toBeFocused();
+    await expectArrived(page, T.services.title);
     await expect(card(page, "Night check")).toBeVisible();
     await tab(page, T.services.add);
     await page.keyboard.press("Enter");
@@ -435,7 +433,7 @@ test.describe("keyboard only (NFR-17)", () => {
   test("add a doctor: open, Cancel, open again, choose by keyboard, save; Tab goes on from the new doctor", async ({ page }) => {
     const api = await stubAdmin(page);
     await signIn(page, "doctors");
-    await expect(heading(page, T.doctors.title)).toBeFocused();
+    await expectArrived(page, T.doctors.title);
     await expect(card(page, "Dr. Test Rao")).toBeVisible();
     await tab(page, T.doctors.add);
     await page.keyboard.press("Enter");
@@ -524,7 +522,7 @@ test.describe("no patient-level data (STF-08, STF-16)", () => {
     await form.getByRole("button", { name: T.common.save }).click();
     await expect(status(page)).toContainText("650.50");
     await noPatientData();
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     const doctor = await openAddDoctor(page);
     await noPatientData();
     await fillDoctor(doctor);
@@ -535,7 +533,7 @@ test.describe("no patient-level data (STF-08, STF-16)", () => {
     await expect(card(page, "Dr. Test Menon").getByText(T.doctors.noServices)).toBeVisible();
     await noPatientData();
     const allowed = /^\/(staff\/auth\/(login|logout)|admin\/(branches|shifts|services|doctors|policies|specialties)(\/[a-z0-9_]+(\/services\/\d+)?)?)$/;
-    expect(requested.filter((p) => !allowed.test(p))).toEqual([]);
+    expect(requested.filter((p) => !SHELL_PATHS.includes(p) && !allowed.test(p))).toEqual([]);
     expect(api.calls).toContain("GET /admin/specialties");
     expect(logged.some((s) => [...patientValues, TOKEN].some((v) => s.includes(v)))).toBe(false);
   });
@@ -564,7 +562,7 @@ test.describe("wording in one file", () => {
     await expect(status(page)).toContainText("650.50");
     await check("service added");
 
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     const doctor = await openAddDoctor(page);
     await check("empty doctor form");
     await fillDoctor(doctor, { branch: null });
@@ -631,7 +629,7 @@ test.describe("the stub's answers are the contract's shapes", () => {
     await fillService(form);
     await form.getByRole("button", { name: T.common.save }).click();
     await expect(status(page)).toContainText("650.50");
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     const doctor = await openAddDoctor(page);
     await fillDoctor(doctor);
     await doctor.getByRole("button", { name: T.common.save }).click();
@@ -652,13 +650,6 @@ test.describe("the stub's answers are the contract's shapes", () => {
 
 // ---- session end and late answers ----
 
-async function signInAgain(page) {
-  await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
-  await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
-  await page.getByLabel(T.login.code).fill(CREDENTIALS.code);
-  await page.getByRole("button", { name: T.login.submit }).click();
-}
-
 test.describe("notices and session end", () => {
   for (const [route, open, fillIn] of [
     ["services", openAddService, fillService],
@@ -671,10 +662,9 @@ test.describe("notices and session end", () => {
       await fillIn(form);
       api.expire = true;
       await form.getByRole("button", { name: T.common.save }).click();
-      await expect(heading(page, T.login.title)).toBeFocused();
-      await expect(alert(page)).toHaveText(T.session.expired);
+      await expectSessionOver(page);
       api.expire = false;
-      await signInAgain(page);
+      await signIn(page, route);
       await expect(heading(page, T[route].title)).toBeVisible();
       await expect(alert(page)).toHaveText("");
       await expect(status(page)).toHaveText("");
@@ -706,13 +696,13 @@ test.describe("notices and session end", () => {
     await fillService(form);
     api.slow = 600;
     await form.getByRole("button", { name: T.common.save }).click();
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     await expect(heading(page, T.doctors.title)).toBeVisible();
     api.slow = 0;
     await expect.poll(() => api.services.length).toBe(4);
-    await page.getByRole("link", { name: T.nav.services }).click();
+    await visit(page, "services");
     await expect(card(page, "Child check-up")).toHaveCount(1);
-    await expect(heading(page, T.services.title)).toBeFocused(); // a late answer does not pull focus
+    await expectArrived(page, T.services.title); // a late answer does not pull focus
   });
 
   for (const [route, open, fillIn, path, next] of [
@@ -727,15 +717,15 @@ test.describe("notices and session end", () => {
       api.slow = 600;
       const answered = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === path);
       await form.getByRole("button", { name: T.common.save }).click();
-      await page.getByRole("link", { name: T.nav[next] }).click();
-      await expect(heading(page, T[next].title)).toBeFocused();
+      await visit(page, next);
+      await expectArrived(page, T[next].title);
       api.slow = 0;
       await answered;
       // Let the page take the answer in: the next frame and a turn of its event loop.
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
       await expect(status(page)).toHaveText("");
       await expect(alert(page)).toHaveText("");
-      await expect(heading(page, T[next].title)).toBeFocused();
+      await expectArrived(page, T[next].title);
     });
   }
 });
@@ -752,7 +742,7 @@ test.describe("mobile width", () => {
     await form.getByRole("button", { name: T.common.save }).click();
     await expect(alert(page)).toHaveText(T.services.specialtyFirst);
     expect(await overflow()).toBeLessThanOrEqual(0);
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     const doctor = await openAddDoctor(page);
     expect(await overflow()).toBeLessThanOrEqual(0);
     await fillDoctor(doctor);

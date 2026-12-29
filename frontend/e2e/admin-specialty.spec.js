@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { CREDENTIALS, LEAK, T, TOKEN, alert, expectSessionOver, fill, signIn, status, strangers, stubAdmin, visit, expectArrived } from "./admin-stub.js";
 
 // Moving a doctor to another specialty (#171, over PATCH /admin/doctors/{id} from #185). Real clicks
 // and real keys; the API is stubbed from the contract fixture. The axe scan is in a11y.spec.js.
@@ -9,8 +9,6 @@ const IYER = "Dr. Test Iyer"; // Night care, offers none: free to move
 const PATCH_IYER = "PATCH /admin/doctors/2";
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name, exact: true });
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2, exact: true }) });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const calls = (api, call) => api.calls.filter((c) => c === call).length;
@@ -40,7 +38,7 @@ async function ask(page, specialty, name = IYER) {
   await expect(confirm(page, name, specialty)).toBeVisible();
 }
 async function goTo(page, route) {
-  await page.getByRole("link", { name: T.nav[route], exact: true }).click();
+  await visit(page, route);
   await expect(heading(page, T[route].title)).toBeVisible();
 }
 const focusName = (page) =>
@@ -335,8 +333,7 @@ test.describe("session end and late answers", () => {
     await ask(page, "Paediatrics");
     api.expire = true;
     await yes(page).click();
-    await expect(heading(page, T.login.title)).toBeFocused();
-    await expect(alert(page)).toHaveText(T.session.expired);
+    await expectSessionOver(page);
     api.expire = false;
     await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
     await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
@@ -359,14 +356,14 @@ test.describe("session end and late answers", () => {
       await yes(page).click();
       await expect.poll(() => typeof release).toBe("function");
       await goTo(page, "branches");
-      await expect(heading(page, T.branches.title)).toBeFocused();
+      await expectArrived(page, T.branches.title);
       const answered = page.waitForResponse((r) => new URL(r.url()).pathname === "/admin/doctors/2");
       release();
       await (await answered).finished();
       await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
       await expect(status(page)).toHaveText("");
       await expect(alert(page)).toHaveText("");
-      await expect(heading(page, T.branches.title)).toBeFocused();
+      await expectArrived(page, T.branches.title);
     });
 
   // Holds the next answer to `name`; the function it gives back waits for the call and lets it go.

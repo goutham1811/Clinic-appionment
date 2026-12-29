@@ -32,7 +32,7 @@ async function signIn(page) {
   await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
   await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token-1", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
   await page.route("**/handoffs/current", (route) => route.fulfill({ json: { handoff: null, assistant_active: true, desk: null, fallback: null } })); // The top bar asks for it at sign-in.
-  await page.goto("/app.html#/sign-in/patient");
+  await page.goto("/#/sign-in/patient");
   await page.getByLabel("Phone number").fill("+910000000000");
   await button(page, "Send code").click();
   await page.getByLabel("Code", { exact: true }).fill("000000");
@@ -353,7 +353,7 @@ test.describe("sessions and roles", () => {
 
   test("an admin and a visitor cannot open it", async ({ page }) => {
     const state = await stubAppointments(page);
-    await page.goto("/app.html#/patient/appointments");
+    await page.goto("/#/patient/appointments");
     await expect(page.getByRole("main")).toBeVisible();
     await expect(h1(page, M.title)).toHaveCount(0);
     await stubAdmin(page);

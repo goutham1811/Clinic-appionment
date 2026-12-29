@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, LEAK, T, TOKEN, alert, expectSessionOver, fill, signIn, status, strangers, stubAdmin, sectionLink, visit, SHELL_PATHS, expectArrived, pastSections } from "./admin-stub.js";
 
 // Issue #171, PR B: Services and prices, Doctors (details, per-doctor price, unassign, edit, status)
 // and Policies. The backend is stubbed with synthetic data built from the contract
@@ -13,8 +13,6 @@ import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdm
 // a route: removing a typed policy's text once set (the API refuses an empty or null text).
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2 }) });
 const offered = (page) => page.getByRole("list", { name: T.doctors.servicesTitle });
 const row = (page, name) => offered(page).getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 4 }) });
@@ -413,7 +411,7 @@ test.describe("no patient-level data (STF-08, STF-16)", () => {
     };
     await expect(card(page, "General consultation")).toBeVisible();
     await noPatientData();
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     await openDetails(page);
     await noPatientData();
     await row(page, "General consultation").getByRole("button", { name: fill(T.doctors.setPrice, { name: "General consultation" }) }).click();
@@ -421,11 +419,11 @@ test.describe("no patient-level data (STF-08, STF-16)", () => {
     await page.getByRole("button", { name: T.common.save }).click();
     await expect(status(page)).toContainText("900.00");
     await noPatientData();
-    await page.getByRole("link", { name: T.nav.policies }).click();
+    await visit(page, "policies");
     await expect(card(page, "Cancellation terms")).toBeVisible();
     await noPatientData();
     const allowed = /^\/(staff\/auth\/(login|logout)|admin\/(branches|shifts|services|doctors|policies|specialties)(\/[a-z0-9_]+(\/services\/\d+)?)?)$/;
-    expect(requested.filter((p) => !allowed.test(p))).toEqual([]);
+    expect(requested.filter((p) => !SHELL_PATHS.includes(p) && !allowed.test(p))).toEqual([]);
     expect(api.calls.length).toBeGreaterThan(0);
     // Nothing identifying a person and no session token in the console or a page error.
     expect(logged.some((s) => [...patientValues, TOKEN].some((v) => s.includes(v)))).toBe(false);
@@ -569,7 +567,7 @@ test.describe("keyboard only (NFR-17)", () => {
   test("services: edit, save, take off sale with a confirm step: focus is sensible at every stop", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "services");
-    await expect(heading(page, T.services.title)).toBeFocused();
+    await expectArrived(page, T.services.title);
     await expect(card(page, "Night check")).toBeVisible(); // the list has loaded
     const general = { edit: fill(T.services.editButton, { name: "General consultation" }), off: fill(T.services.offSale, { name: "General consultation" }) };
     await tab(page, T.services.add); // Add service comes before the list
@@ -624,7 +622,7 @@ test.describe("keyboard only (NFR-17)", () => {
   test("doctors: details, set and clear a price, unassign with a confirm step, offer a service: focus is sensible at every stop", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "doctors");
-    await expect(heading(page, T.doctors.title)).toBeFocused();
+    await expectArrived(page, T.doctors.title);
     await expect(card(page, RAO)).toBeVisible(); // the list has loaded
     const rao = { edit: fill(T.doctors.editButton, { name: RAO }), show: fill(T.doctors.showDetails, { name: RAO }), hide: fill(T.doctors.hideDetails, { name: RAO }), off: fill(T.doctors.deactivate, { name: RAO }) };
     await pastIyer(page);
@@ -684,7 +682,7 @@ test.describe("keyboard only (NFR-17)", () => {
     await stubAdmin(page);
     await signIn(page, "doctors");
     const rao = { edit: fill(T.doctors.editButton, { name: RAO }), show: fill(T.doctors.showDetails, { name: RAO }), off: fill(T.doctors.deactivate, { name: RAO }), on: fill(T.doctors.activate, { name: RAO }) };
-    await expect(heading(page, T.doctors.title)).toBeFocused();
+    await expectArrived(page, T.doctors.title);
     await expect(card(page, RAO)).toBeVisible(); // the list has loaded
     await pastIyer(page);
     await tab(page, rao.edit);
@@ -716,7 +714,8 @@ test.describe("keyboard only (NFR-17)", () => {
   test("policies: edit a value by keyboard; cancel returns to Edit; save lands on the policy", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "policies");
-    await expect(heading(page, T.policies.title)).toBeFocused();
+    await expectArrived(page, T.policies.title);
+    await pastSections(page);
     await expect(card(page, "Cancellation terms")).toBeVisible(); // the list has loaded
     const edit = fill(T.policies.editButton, { name: "Booking window (days ahead)" });
     await tab(page, edit);
@@ -752,14 +751,33 @@ test.describe("keyboard only (NFR-17)", () => {
   test("the new pages are in the navigation, reachable by Tab, and open with Enter on their heading", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page);
-    await page.getByRole("link", { name: T.nav.shifts }).focus();
-    for (const id of ["services", "doctors", "policies", "retention", "users", "alerts", "reports", "monitoring", "audit"]) {
-      await tab(page, T.nav[id]);
+    await expectArrived(page, T.branches.title);
+    const link = (name) => page.getByRole("link", { name, exact: true }).first(); // the sidebar comes first
+    // Down the sidebar, and at each entry on through its own section links.
+    await link("Appointments").focus();
+    for (const [entry, first, ...others] of [
+      ["Staff Management", "users"],
+      ["Doctor Management", "doctors"],
+      ["Services and Pricing", "services"],
+      ["Reports", "reports", "monitoring"],
+      ["Privacy Management", "retention", "audit"],
+      ["Settings", "branches", "shifts", "policies", "alerts"],
+    ]) {
+      await tab(page, entry);
       await page.keyboard.press("Enter");
-      await expect(heading(page, T[id].title)).toBeFocused();
-      await page.getByRole("link", { name: T.nav[id] }).focus();
+      await expectArrived(page, T[first].title);
+      for (const id of others) {
+        const section = sectionLink(page, id);
+        await sectionLink(page, first).focus();
+        for (let i = 0; i < 4 && !(await section.evaluate((el) => el === document.activeElement)); i += 1) await page.keyboard.press("Tab");
+        await expect(section).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expectArrived(page, T[id].title);
+      }
+      await link(entry).focus();
     }
-    await tab(page, T.site.signOut);
+    await link("Dashboard").focus();
+    await tab(page, T.site.signOut, "Shift+Tab");
   });
 });
 
@@ -771,11 +789,11 @@ test.describe("mobile width", () => {
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     await card(page, "Follow-up visit").getByRole("button", { name: fill(T.services.editButton, { name: "Follow-up visit" }) }).click();
     expect(await overflow()).toBeLessThanOrEqual(0);
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     await openDetails(page);
     await row(page, "General consultation").getByRole("button", { name: fill(T.doctors.setPrice, { name: "General consultation" }) }).click();
     expect(await overflow()).toBeLessThanOrEqual(0);
-    await page.getByRole("link", { name: T.nav.policies }).click();
+    await visit(page, "policies");
     await card(page, "Cancellation terms").getByRole("button", { name: fill(T.policies.editButton, { name: "Cancellation terms" }) }).click();
     expect(await overflow()).toBeLessThanOrEqual(0);
   });
@@ -805,7 +823,7 @@ test.describe("wording in one file", () => {
     await expect(status(page)).toContainText("310.00");
     await check("service saved");
 
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     await expect(card(page, RAO)).toBeVisible();
     await check("doctors list");
     await openDetails(page);
@@ -829,7 +847,7 @@ test.describe("wording in one file", () => {
     await openDetails(page, "Dr. Test Iyer");
     await check("details with no services");
 
-    await page.getByRole("link", { name: T.nav.policies }).click();
+    await visit(page, "policies");
     await expect(card(page, "Cancellation terms")).toBeVisible();
     await check("policies list");
     await card(page, "Booking window (days ahead)").getByRole("button", { name: fill(T.policies.editButton, { name: "Booking window (days ahead)" }) }).click();
@@ -851,12 +869,12 @@ test.describe("wording in one file", () => {
     await expect(page.getByText(T.common.empty)).toBeVisible();
     expect(await strangers(page, api)).toEqual([]);
     await page.route("**/admin/doctors/1", (route) => route.fulfill({ status: 500, json: {} }));
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     await card(page, RAO).getByRole("button", { name: fill(T.doctors.showDetails, { name: RAO }) }).click();
     await expect(card(page, RAO).getByText(T.common.loadFailed)).toBeVisible();
     expect(await strangers(page, api)).toEqual([]);
     api.policies.length = 0;
-    await page.getByRole("link", { name: T.nav.policies }).click();
+    await visit(page, "policies");
     await expect(page.getByText(T.common.empty)).toBeVisible();
     expect(await strangers(page, api)).toEqual([]);
   });
@@ -890,7 +908,7 @@ test.describe("the stub's answers are the contract's shapes", () => {
     await page.getByLabel(T.services.fieldPrice).fill("310");
     await page.getByRole("button", { name: T.common.save }).click();
     await expect(status(page)).toContainText("310.00");
-    await page.getByRole("link", { name: T.nav.doctors }).click();
+    await visit(page, "doctors");
     await openDetails(page);
     await row(page, "General consultation").getByRole("button", { name: fill(T.doctors.setPrice, { name: "General consultation" }) }).click();
     await page.getByLabel(T.doctors.fieldOwnPrice).fill("900");
@@ -899,7 +917,7 @@ test.describe("the stub's answers are the contract's shapes", () => {
     await row(page, "Follow-up visit").getByRole("button", { name: fill(T.doctors.unassign, { name: "Follow-up visit" }) }).click();
     await page.getByRole("button", { name: T.doctors.unassignYes }).click();
     await expect(row(page, "Follow-up visit")).toHaveCount(0);
-    await page.getByRole("link", { name: T.nav.policies }).click();
+    await visit(page, "policies");
     await card(page, "Booking window (days ahead)").getByRole("button", { name: fill(T.policies.editButton, { name: "Booking window (days ahead)" }) }).click();
     await page.getByLabel(T.policies.fieldValue).fill("61");
     await page.getByRole("button", { name: T.common.save }).click();
@@ -931,13 +949,6 @@ test.describe("the stub's answers are the contract's shapes", () => {
 // ---- independent review of PR B: notices, session end, focus targets and late answers ----
 
 // Signs in again on the sign-in screen the page is showing, without reloading it.
-async function signInAgain(page) {
-  await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
-  await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
-  await page.getByLabel(T.login.code).fill(CREDENTIALS.code);
-  await page.getByRole("button", { name: T.login.submit }).click();
-}
-
 test.describe("notices and session end", () => {
   test("an Offer with no service chosen after a saved change shows only the new error, not the old saved notice", async ({ page }) => {
     await stubAdmin(page);
@@ -963,10 +974,9 @@ test.describe("notices and session end", () => {
       await save(edit);
       api.expire = true;
       await edit.getByRole("button", { name: T.common.save }).click();
-      await expect(heading(page, T.login.title)).toBeFocused();
-      await expect(alert(page)).toHaveText(T.session.expired);
+      await expectSessionOver(page);
       api.expire = false;
-      await signInAgain(page);
+      await signIn(page, route);
       await expect(heading(page, T[route].title)).toBeVisible();
       await expect(alert(page)).toHaveText("");
       await expect(status(page)).toHaveText("");
