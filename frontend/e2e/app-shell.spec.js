@@ -74,7 +74,7 @@ async function fillStaffForm(page) {
 }
 
 async function signInOnStaffForm(page) {
-  await page.goto("/app.html#/sign-in/staff");
+  await page.goto("/#/sign-in/staff");
   await fillStaffForm(page);
   await expect(h1(page, "Dashboard")).toBeVisible();
 }
@@ -91,13 +91,13 @@ async function verifyPhone(page) {
 }
 
 async function signInPatient(page) {
-  await page.goto("/app.html#/sign-in/patient");
+  await page.goto("/#/sign-in/patient");
   await verifyPhone(page);
   await expect(h1(page, "Dashboard")).toBeVisible();
 }
 
 const signInAs = {
-  visitor: (page) => page.goto("/app.html"),
+  visitor: (page) => page.goto("/"),
   patient: signInPatient,
   staff: async (page) => {
     await stubStaff(page);
@@ -199,7 +199,7 @@ test.describe("menus", () => {
   }
 
   test("the chat is the first screen, open without sign-in, with both sign-in entries", async ({ page }) => {
-    await page.goto("/app.html");
+    await page.goto("/");
     const main = page.getByRole("main");
     await expect(h1(page, "Patient Chat")).toBeVisible();
     await expect(main.getByRole("region", { name: "Privacy notice" })).toBeVisible();
@@ -311,7 +311,7 @@ test.describe("a direct link to a screen of another role", () => {
   test("a patient and a visitor get no staff or admin screen", async ({ page }) => {
     const admin = await stubAdmin(page);
     const staff = await stubStaff(page);
-    await page.goto("/app.html#/admin/users");
+    await page.goto("/#/admin/users");
     await expect(h1(page, A.denied.title)).toBeVisible();
     await expect(page.getByText(A.denied.visitor)).toBeVisible();
     await signInPatient(page);
@@ -324,7 +324,7 @@ test.describe("a direct link to a screen of another role", () => {
 
   test("an address that is no screen says so", async ({ page }) => {
     for (const hash of ["#/nowhere", "#/admin/constructor", "#/__proto__"]) {
-      await page.goto(`/app.html${hash}`);
+      await page.goto(`/${hash}`);
       await expect(h1(page, A.notFound.title)).toBeVisible();
     }
   });
@@ -429,7 +429,7 @@ test.describe("sessions", () => {
       await new Promise((resolve) => { release = resolve; });
       return route.fallback();
     });
-    await page.goto("/app.html#/sign-in/staff");
+    await page.goto("/#/sign-in/staff");
     await fillStaffForm(page);
     await expect.poll(() => Boolean(release)).toBe(true);
     await follow(page, "#/");
@@ -462,7 +462,7 @@ test.describe("sessions", () => {
 
   test("a role with no menu here is refused and its session is ended", async ({ page }) => {
     const state = await stubAdmin(page, { role: "privacy_officer" });
-    await page.goto("/app.html#/sign-in/staff");
+    await page.goto("/#/sign-in/staff");
     await fillStaffForm(page);
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(A.signIn.unsupported);
     await expect.poll(() => state.logouts).toEqual(["Bearer admin-token-1"]);
@@ -472,7 +472,7 @@ test.describe("sessions", () => {
 
   test("a refused sign-in keeps the email and clears the password", async ({ page }) => {
     await stubAdmin(page, { loginStatus: 401 });
-    await page.goto("/app.html#/sign-in/staff");
+    await page.goto("/#/sign-in/staff");
     await fillStaffForm(page);
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(T.errors.invalid_credentials);
     expect(await page.getByLabel(T.login.email).inputValue()).toBe(CREDENTIALS.email);
@@ -529,7 +529,7 @@ test.describe("the patient chat in the shell (issue #219)", () => {
   test("the conversation, the draft and the branch are kept while another screen is open", async ({ page }) => {
     const long = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join("\n");
     const sent = await stubChat(page, [reply(long)]);
-    await page.goto("/app.html");
+    await page.goto("/");
     await accept(page);
     await page.getByLabel("Branch").selectOption({ label: "Clinic South" });
     await say(page, "When are you open?");
@@ -553,7 +553,7 @@ test.describe("the patient chat in the shell (issue #219)", () => {
       await new Promise((resolve) => { release = resolve; });
       return route.fulfill(reply("Late answer."));
     });
-    await page.goto("/app.html");
+    await page.goto("/");
     await accept(page);
     await say(page, "Hello");
     await expect.poll(() => Boolean(release)).toBe(true);
@@ -565,7 +565,7 @@ test.describe("the patient chat in the shell (issue #219)", () => {
 
   test("verifying the phone inside the chat signs the patient in and keeps the conversation", async ({ page }) => {
     const sent = await stubChat(page, [turn({ type: "otp_required" }), turn({ type: "text", delta: "That time is held." }, { type: "ui", component: HOLD })]);
-    await page.goto("/app.html");
+    await page.goto("/");
     await accept(page);
     await say(page, "Book me a doctor");
     await verifyPhone(page);
@@ -618,7 +618,7 @@ test.describe("the patient chat in the shell (issue #219)", () => {
     test(`signing in as ${role} on the sign-in screen clears a visitor's conversation`, async ({ page }) => {
       await stubStaff(page);
       await stubChat(page);
-      await page.goto("/app.html");
+      await page.goto("/");
       await accept(page);
       await say(page, "Visitor question");
       await expect(page.getByText("Okay.")).toBeVisible();
@@ -673,7 +673,7 @@ test.describe("the patient chat in the shell (issue #219)", () => {
 test.describe("privacy in the shell (issue #221)", () => {
   test("PRV-10: a visitor reads the notice and the complaint contact without signing in", async ({ page }) => {
     const api = await stubPrivacy(page);
-    await page.goto("/app.html");
+    await page.goto("/");
     await menu(page).getByRole("link", { name: "Privacy", exact: true }).click();
     await expect(page).toHaveURL(/#\/privacy\/notice$/);
     await expect(h1(page, L.notice.title)).toBeFocused();
@@ -685,7 +685,7 @@ test.describe("privacy in the shell (issue #221)", () => {
 
   test("the personal pages ask a visitor for the phone code, then open the page that was asked for", async ({ page }) => {
     const api = await stubPrivacy(page);
-    await page.goto("/app.html");
+    await page.goto("/");
     for (const view of PERSONAL) {
       await follow(page, `#/privacy/${view}`);
       await expect(h1(page, PRIVACY[view])).toBeFocused();
@@ -890,7 +890,7 @@ for (const [size, viewport] of Object.entries({ phone: PHONE, desktop: DESKTOP }
     test("the chat fills the content area, with one main, one h1, the emergency line and no serious violation", async ({ page }) => {
       const long = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join("\n");
       await stubChat(page, [turn({ type: "emergency", text: "Synthetic emergency card" }, { type: "text", delta: long }, { type: "chips", items: ["Clinic hours"] }, { type: "ui", component: HOLD }, { type: "otp_required" })]);
-      await page.goto("/app.html");
+      await page.goto("/");
       await scan(page);
       await accept(page);
       await say(page, "Hello");
@@ -925,7 +925,7 @@ for (const [size, viewport] of Object.entries({ phone: PHONE, desktop: DESKTOP }
     });
 
     test("the skip link is the first stop and moves to the content without changing the address", async ({ page }) => {
-      await page.goto("/app.html");
+      await page.goto("/");
       await page.keyboard.press("Tab");
       await expect(page.getByRole("link", { name: A.shell.skip })).toBeFocused();
       await page.keyboard.press("Enter");

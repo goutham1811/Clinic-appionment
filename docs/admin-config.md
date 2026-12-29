@@ -9,11 +9,11 @@ Every change runs in one transaction with its audit entry (`admin.<thing>.<verb>
 `user:<id>`, `before` and `after`). A refused change leaves nothing behind. Audit entries never
 hold passwords, TOTP secrets, or an account's name or email address.
 
-The admin screens below also open inside the unified app, `frontend/app.html` (`/app.html`, issue #217), under
-addresses such as `#/admin/users`. There staff and admins share one sign-in form and the role the
+The admin screens below are part of [the unified app](unified-app.md), under addresses such as
+`/#/admin/users`. The older `/admin.html` redirects there. Staff and admins share one sign-in form and the role the
 server returns chooses the menu.
 
-The admin dashboard (issue #227) opens only there, at `#/admin/dashboard`: tiles, a branch table and
+The admin dashboard (issue #227) is at `#/admin/dashboard`: tiles, a branch table and
 two charts from `GET /admin/dashboard`, each chart with the same figures as a table. Its "recent
 activity" panel reads `GET /admin/audit` and lists changes to settings only, never appointment,
 booking, account, handoff, consent or privacy events.
@@ -33,15 +33,14 @@ more than one screen has links between them at the top of the page:
 
 Break-glass access is not in the menu: the API refuses it to an admin.
 
-Appointments (`#/admin/appointments`, only there) shows counts and never an appointment or a patient
+Appointments (`#/admin/appointments`) shows counts and never an appointment or a patient
 (plan decision 34, STF-08). Today's counts by branch and by status come from `GET /admin/dashboard`.
 A period's counts by branch, status and date come from `GET /admin/reports`, which gives one total per
 period, so the chart by date asks once per day and is drawn for periods of 2 to 14 days. Every chart
 has the same figures as a table.
 
-Screens (issue #171): the admin portal is `frontend/admin.html` (`/admin.html` in the dev server). It
-signs in through `POST /staff/auth/login` with the authenticator code and takes only the `admin`
-role. Branches (add, edit, staffed hours, activate and deactivate, with the `missing` reasons in
+Screens (issue #171): the sign-in is `POST /staff/auth/login` with the authenticator code, and only the
+`admin` role gets these screens. Branches (add, edit, staffed hours, activate and deactivate, with the `missing` reasons in
 plain words) and Shifts have screens, and so do:
 
 - Services and prices: add a service (`POST /admin/services`, the specialty chosen by name from
@@ -71,7 +70,7 @@ plain words) and Shifts have screens, and so do:
 - Users: the accounts with role, branch, last sign-in, whether each is turned on and whether it is
   locked; add a staff or admin account; unlock a locked account (with a confirm step; the API
   refuses your own). The TOTP secret and setup link of a new account are hidden until asked for and
-  kept in the portal's memory only: moving between pages keeps them. They are gone once closed (with
+  kept in the app's memory only: moving between pages keeps them. They are gone once closed (with
   a confirm step), on signing out (which asks first while they are open), when the session ends or
   on reload. Change the role of a staff or admin account, or turn it off or on
   (`PATCH /admin/users/{id}`), each with a confirm step that says what will happen. From admin to staff asks

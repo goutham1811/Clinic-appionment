@@ -64,14 +64,14 @@ async function signIn(page, role, { idle } = {}) {
   if (role === "patient") {
     await page.route("**/auth/otp/request", (route) => route.fulfill({ json: {} }));
     await page.route("**/auth/otp/verify", (route) => route.fulfill({ json: { session_token: "patient-token", session_id: 5, expires_at: "2026-03-04T18:00:00Z" } }));
-    await page.goto("/app.html#/sign-in/patient");
+    await page.goto("/#/sign-in/patient");
     await page.getByLabel("Phone number").fill("+910000000000");
     await page.getByRole("button", { name: "Send code" }).click();
     await page.getByLabel("Code", { exact: true }).fill("000000");
     await page.getByRole("button", { name: "Verify" }).click();
   } else {
     await stubLogin(page, role, idle);
-    await page.goto("/app.html#/sign-in/staff");
+    await page.goto("/#/sign-in/staff");
     await fillStaffForm(page);
   }
   await expect(h1(page, "Dashboard")).toBeVisible();
@@ -224,7 +224,7 @@ test("a visitor sees nothing and nothing is asked", async ({ page }) => {
   const sources = [];
   for (const role of Object.keys(ROLES)) sources.push(await stubSource(page, role));
   await page.route("**/branches", (route) => route.fulfill({ json: { branches: [] } }));
-  await page.goto("/app.html");
+  await page.goto("/");
   await expect(bar(page)).toHaveText("");
   await page.clock.runFor(3 * MINUTE);
   await expect(link(page)).toHaveCount(0);
@@ -289,13 +289,13 @@ test("an alert counts only while its account is locked, and an unlock lowers the
   const api = await stubAdmin(page); // accounts 2 and 4 are locked, 1 is not, 99 is not in the list
   await stubLogin(page, "admin");
   await page.route("**/staff/alerts", (route) => route.fulfill({ json: source.answer }));
-  await page.goto("/app.html#/sign-in/staff");
+  await page.goto("/#/sign-in/staff");
   await fillStaffForm(page);
   await expect(link(page)).toContainText(many("admin", 2));
   await link(page).click();
   await expect(page.getByText(T.alerts.stillLocked)).toHaveCount(2); // the screen and the bar agree
 
-  await page.goto("/app.html#/admin/users");
+  await page.goto("/#/admin/users");
   await page.getByRole("button", { name: T.users.unlock.replace("{email}", "desk@example.test") }).click();
   await page.getByRole("button", { name: T.users.confirmYes }).click();
   await expect(link(page)).toContainText(N.admin.one);
@@ -327,7 +327,7 @@ test("a switch from staff to admin drops the staff count and its late answer", a
   await stubAdmin(page);
   await stubLogin(page, "admin");
   const admin = await stubSource(page, "admin");
-  await page.goto("/app.html#/sign-in/staff");
+  await page.goto("/#/sign-in/staff");
   await fillStaffForm(page);
   await expect(link(page)).toContainText(many("admin", 2));
   const late = page.waitForResponse("**/staff/handoffs");

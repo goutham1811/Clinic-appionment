@@ -30,7 +30,7 @@ sends a name once to create the profile and does not show it again.
   `PUT /staff/doctors/{id}/shift` (`{"shift_id"}`; keeps the weekdays the doctor works now).
 - `GET /staff/dashboard`: dashboard counts for the session's branch, no parameters. The same line an
   admin gets for that branch from `GET /admin/dashboard`; `backend/app/dashboard.py` defines each count.
-  The staff dashboard in the unified app (`/app.html#/staff/dashboard`, issue #227) shows it.
+  The staff dashboard in the unified app (`/#/staff/dashboard`, issue #227) shows it.
 - `GET /staff/appointments/{id}`, `POST .../cancel`, `POST .../move`, `POST .../no-show`,
   `POST .../completed`.
 - `POST /staff/bookings`: a walk-in booking, stored with `created_via='portal'`, no hold step.
@@ -38,7 +38,7 @@ sends a name once to create the profile and does not show it again.
 
 ## The Appointments screen
 
-`/app.html#/staff/appointments` (issue #231) shows that list, or a month calendar with the same rows
+`/#/staff/appointments` (issue #231) shows that list, or a month calendar with the same rows
 listed below it. Doctor and status filter both; the date filter is on the list only, since the
 calendar always asks for its whole month. A confirmed appointment can be marked completed
 or no-show, moved or cancelled, through the routes above and each after a confirm step.
@@ -47,7 +47,7 @@ the list again from the backend.
 
 ## The Patient Management screen
 
-`/app.html#/staff/patients` (issue #238) groups what the front desk can already do for a patient: the
+`/#/staff/patients` (issue #238) groups what the front desk can already do for a patient: the
 walk-in booking form, the same component as on the Schedule screen but offering active doctors only,
 and a link to the handoff inbox (`docs/staff-inbox.md`). It has no patient list, search or profile.
 The in-person phone-number change (`docs/accounts.md`) is not part of this screen: its route needs an

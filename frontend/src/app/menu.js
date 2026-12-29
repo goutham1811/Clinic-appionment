@@ -55,6 +55,9 @@ export const MENUS = {
   ],
 };
 
+// A staff sign-in address may name the screen to open afterwards: "#/sign-in/staff?next=admin/users".
+export const NEXT = "?next=";
+
 export const homeOf = (role) => `#/${MENUS[role][0].screens[0].path}`;
 
 const find = (role, path) => {
@@ -68,9 +71,15 @@ const find = (role, path) => {
 // What an address shows to a role: a screen of its own menu, a sign-in form, a refusal for a screen of
 // another role's menu, or nothing known.
 export function resolve(role, hash) {
-  const path = hash.replace(/^#?\/?/, "") || MENUS[role][0].screens[0].path;
+  const path = hash.split("?")[0].replace(/^#?\/?/, "") || MENUS[role][0].screens[0].path;
   const own = find(role, path);
   if (path.startsWith("sign-in/") && find("visitor", path)) return { kind: "sign-in", who: path.slice("sign-in/".length), item: own?.item };
   if (own) return { kind: "screen", ...own };
   return { kind: Object.keys(MENUS).some((other) => find(other, path)) ? "denied" : "not-found" };
+}
+
+// Where a sign-in leads: the screen its address names, if that role has it, or else the role's first one.
+export function afterSignIn(role, hash) {
+  const next = `#/${hash.split(NEXT)[1] ?? ""}`;
+  return next !== "#/" && resolve(role, next).kind === "screen" ? next : homeOf(role);
 }

@@ -1,10 +1,10 @@
 # Patient chat (frontend)
 
-The patient chat is its own page of the front-end app: `frontend/chat.html`, code in `frontend/src/chat/`. Run it with `npm run dev` and open `/chat.html`. The unified app (`/app.html`) shows the same chat, the same code, as its Patient Chat screen.
+The patient chat is the Patient Chat screen of [the unified app](unified-app.md), at `/#/patient/chat`, and the first screen a visitor sees. The code is in `frontend/src/chat/`. The older address `/chat.html` redirects to it.
 
 ## Inside the unified app
 
-`frontend/src/app/App.jsx` mounts `Chat` with `embedded` (issue #219). The turn contract and the chat rules below do not change. What differs from `/chat.html`:
+`frontend/src/app/App.jsx` mounts `Chat` (issue #219):
 
 - The app draws the one `main`, the `h1` and the emergency line, which stays above the menu and the phone drawer. The chat fills the content area.
 - The chat stays mounted while another screen is shown, so the conversation and the draft are kept.
@@ -15,7 +15,7 @@ The patient chat is its own page of the front-end app: `frontend/chat.html`, cod
 ## What the page does
 
 - Shows a privacy notice first (plan section 12). Chat text goes to an AI provider; names and phone numbers do not.
-- Shows the emergency line (112 or 108) on every screen, and again as an alert when a turn fails.
+- The app shows the emergency line (112 or 108) on every screen, and the chat repeats it as an alert when a turn fails.
 - Lists branches from `GET /branches`, so a branch an admin adds is offered with no code change (E2E-15).
 - Confirm, Discard and Hold again are buttons that call the backend (`/holds/{id}/...` or `/pending-actions/{id}/...`). Typed words never confirm. The confirmation text is the server's, shown as is.
 - Phone verification and adding a dependent are host forms that call `/auth/otp/*` and `/profiles`. Nothing from them goes through chat.

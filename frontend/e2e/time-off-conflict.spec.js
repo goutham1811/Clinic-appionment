@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { signInStaff } from "./staff-stub.js";
 
 // UI-08: a staff time-off change with conflicts shows the conflict list and is not applied.
 // The backend is stubbed: STF-01 and STF-04 prove the refusal itself against real PostgreSQL.
@@ -15,6 +16,7 @@ test("time off with conflicts shows the list and applies nothing", async ({ page
     route.fulfill({ json: { doctors: [{ id: 7, display_name: "Dr. A", shift_name: "Morning", working_hours: [] }] } }),
   );
   await page.route("**/staff/calendar**", (route) => route.fulfill({ json: { appointments: [] } }));
+  await page.route("**/staff/handoffs", (route) => route.fulfill({ json: { handoffs: [] } })); // the top bar counts them
   await page.route("**/services", (route) => route.fulfill({ json: { services: [] } }));
   await page.route("**/staff/doctors/7/time-off", (route) => {
     timeOffPosts += 1;
@@ -32,11 +34,7 @@ test("time off with conflicts shows the list and applies nothing", async ({ page
     });
   });
 
-  await page.goto("/");
-  await page.getByLabel("Email").fill("desk@example.test");
-  await page.getByLabel("Password").fill("not-a-real-password");
-  await page.getByLabel("Authenticator code").fill("000000");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await signInStaff(page);
 
   const form = page.getByRole("form", { name: "Time off for Dr. A" });
   await form.getByLabel("From").fill("2026-03-04T09:00");

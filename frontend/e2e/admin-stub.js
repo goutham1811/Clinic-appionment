@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
+import { expect } from "@playwright/test";
 import { CLINIC } from "./dashboard-stub.js";
 
 // A stateful stand-in for the admin API, with synthetic data. Shapes follow backend/app/admin_config.py
 // and backend/app/api/admin.py. `calls` records "METHOD path"; `auth` the Authorization header of
 // each admin call, so a test can see what was sent and what was not.
 export const T = JSON.parse(readFileSync(new URL("../src/admin/admin-text.json", import.meta.url), "utf8"));
+export const A = JSON.parse(readFileSync(new URL("../src/app/app-text.json", import.meta.url), "utf8"));
+const L = JSON.parse(readFileSync(new URL("../src/legal-text.json", import.meta.url), "utf8"));
 export const CONTRACT = JSON.parse(readFileSync(new URL("./fixtures/admin-contract.json", import.meta.url), "utf8"));
 export const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, k) => values[k]);
 
@@ -609,15 +612,84 @@ function setRetention(state, dataClass, body) {
   return { json: pick(CONTRACT.retentionChangeFields, { ...row, shortened, message }) };
 }
 
+// The content of the one page. Its top bar has an alert and a status of its own, for the shell's notices.
+export const status = (page) => page.getByRole("main").getByRole("status");
+export const alert = (page) => page.getByRole("main").getByRole("alert");
+const heading = (page, name) => page.getByRole("main").getByRole("heading", { level: 1, name, exact: true });
+
+// The server ended the session: the sign-in form, with the reason in the top bar and focus at the content.
+export async function expectSessionOver(page, message = T.session.expired) {
+  await expect(heading(page, A.signIn.staff)).toBeVisible();
+  await expect(page.getByRole("main")).toBeFocused();
+  await expect(page.getByRole("region", { name: A.shell.notifications }).getByRole("alert")).toHaveText(message);
+}
+
+// A move to another screen leaves focus at the content, which is named after the screen, so that Tab goes
+// on from the top of it: first through the section links, if the menu entry has several screens.
+export async function expectArrived(page, title) {
+  await expect(heading(page, title)).toBeVisible();
+  await expect(page.getByRole("main")).toBeFocused();
+}
+export async function pastSections(page) {
+  const links = page.getByRole("main").getByRole("navigation").getByRole("link");
+  const count = await links.count();
+  for (let i = 0; i < count; i += 1) await page.keyboard.press("Tab");
+  await expect(links.last()).toBeFocused();
+}
+
+// The user signed out: the first screen of a visitor, with no notice and focus at the content.
+export async function expectSignedOut(page) {
+  await expect(heading(page, "Patient Chat")).toBeVisible();
+  await expect(page.getByRole("main")).toBeFocused();
+  await expect(page.getByRole("region", { name: A.shell.notifications }).getByRole("alert")).toHaveText("");
+}
+
+// Also signs in again on a page already open: only the part after "#" changes, so nothing is loaded anew.
 export async function signIn(page, route = "branches") {
-  await page.goto(`/admin.html#/${route}`);
+  await page.goto(`/#/sign-in/staff?next=admin/${route}`);
   await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
   await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
   await page.getByLabel(T.login.code).fill(CREDENTIALS.code);
   await page.getByRole("button", { name: T.login.submit }).click();
 }
 
-// ---- every word on screen comes from admin-text.json or from the API ----
+// The menu entry that holds each admin screen, and its screens in order, as src/app/menu.js has them. The
+// entry's link opens the first; the others are section links above the content.
+const ENTRIES = {
+  "Staff Management": ["users"],
+  "Doctor Management": ["doctors"],
+  "Services and Pricing": ["services"],
+  Reports: ["reports", "monitoring"],
+  "Privacy Management": ["retention", "notice", "audit"],
+  Settings: ["branches", "shifts", "policies", "alerts"],
+};
+const entryOf = (route) => Object.entries(ENTRIES).find(([, screens]) => screens.includes(route));
+const menu = (page) => page.getByRole("navigation", { name: A.shell.navLabel });
+export const menuLink = (page, route) => menu(page).getByRole("link", { name: entryOf(route)[0], exact: true });
+export const sectionLink = (page, route) =>
+  page.getByRole("main").getByRole("navigation").getByRole("link", { name: T.nav[route], exact: true });
+
+// Goes to an admin screen by the links an admin has: from the open drawer on a phone, then the section.
+export async function visit(page, route) {
+  const [, screens] = entryOf(route);
+  if (!screens.some((screen) => page.url().endsWith(`#/admin/${screen}`)) || screens.length === 1) {
+    const drawer = page.getByRole("button", { name: A.shell.menu, exact: true });
+    if (await drawer.isVisible()) await drawer.click();
+    await menuLink(page, route).click();
+    if (route === screens[0]) return;
+  }
+  await sectionLink(page, route).click();
+}
+
+// What the shell itself asks for, on any screen: the page, the branches for a visitor's chat, and the two
+// lists that the top bar counts locked accounts from.
+export const SHELL_PATHS = ["/", "/branches", "/staff/alerts", "/admin/users"];
+
+// ---- every word on screen comes from a wording file or from the API ----
+
+// The menus, which src/app/menu.js names in place: a visitor's, seen at sign-in, and the admin's.
+const VISITOR_MENU = ["Patient Chat", "Privacy"];
+export const MENU = ["Dashboard", "Appointments", "Staff Management", "Doctor Management", "Services and Pricing", "Reports", "Privacy Management", "Settings"];
 
 const PLACEHOLDER = /\{(\w+)\}/;
 const NUMBER = /^\d[\d,]*(\.\d+)?%?$/; // a count, a price, a share or an account number
@@ -627,8 +699,10 @@ const DATE = new RegExp(`^${LONG_DAY}$`);
 const WHEN = new RegExp(`^\\w+day,? ${LONG_DAY}(,| at) \\d{2}:\\d{2} [ap]m (IST|GMT\\+5:30)$`, "i");
 const NAMES = ["name", "doctor", "service", "specialty", "from", "field"]; // filled with words, so never a bare number
 const textLeaves = (node) => (typeof node === "string" ? [node.trim()] : Object.entries(node).flatMap(([k, v]) => (k.startsWith("_") ? [] : textLeaves(v))));
-const LITERALS = new Set(textLeaves(T).filter((t) => !PLACEHOLDER.test(t)));
-const TEMPLATES = textLeaves(T).filter((t) => PLACEHOLDER.test(t)).map((t) => t.split(/\{(\w+)\}/)); // words, placeholder, words, …
+const LINKS = ["one", "many"].map((n) => A.notifications.admin[n] + A.notifications.admin.goTo); // a notice's accessible name
+const WORDING = [...textLeaves(T), ...textLeaves(A), ...textLeaves(L), ...VISITOR_MENU, ...MENU, ...LINKS];
+const LITERALS = new Set(WORDING.filter((t) => !PLACEHOLDER.test(t)));
+const TEMPLATES = WORDING.filter((t) => PLACEHOLDER.test(t)).map((t) => t.split(/\{(\w+)\}/)); // words, placeholder, words, …
 const values = (v) => (v && typeof v === "object" ? Object.values(v).flatMap(values) : v === null || v === undefined ? [] : [String(v).trim()]);
 
 // Whether a text is a wording-file sentence, an API value, or a sentence whose every filled-in part is one
@@ -651,16 +725,16 @@ const checker = (data) => {
   return (t) => known(t) || list(t) || sentence(t);
 };
 
-// What the page shows, as text or as a text attribute, that is neither the
-// wording file's nor the API's. `secrets` are left out inside the page, so a failure can never print them;
+// What the page shows (a visitor's chat is kept, hidden, behind other screens), as text or as a text attribute, that is neither the
+// wording files' nor the API's. `secrets` are left out inside the page, so a failure can never print them;
 // what a field holds is the admin's own typing and is not looked at.
 export async function strangers(page, api, { secrets = [] } = {}) {
   const found = await page.locator("body").evaluate((el, hidden) => {
     const out = [];
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!["SCRIPT", "STYLE", "TEXTAREA"].includes(n.parentElement?.tagName)) out.push(n.textContent.trim());
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!["SCRIPT", "STYLE", "TEXTAREA"].includes(n.parentElement?.tagName) && !n.parentElement?.closest("[hidden]")) out.push(n.textContent.trim());
     const attributes = ["aria-label", "title", "placeholder", "alt", "aria-description"];
-    for (const node of [el, ...el.querySelectorAll("*")]) for (const a of attributes) out.push((node.getAttribute(a) ?? "").trim());
+    for (const node of [el, ...el.querySelectorAll("*")]) if (!node.closest("[hidden]")) for (const a of attributes) out.push((node.getAttribute(a) ?? "").trim());
     return out.filter((t) => t && !hidden.some((s) => t.includes(s)));
   }, secrets);
   const { branches, shifts, services, doctors, policies, specialties, users, monitoring, audit } = api;

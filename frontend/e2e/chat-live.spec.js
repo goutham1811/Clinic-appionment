@@ -7,7 +7,7 @@ import { expect, test } from "@playwright/test";
 const PHONE = "+910000007790";
 
 async function openChat(page) {
-  await page.goto("/chat.html");
+  await page.goto("/");
   await page.getByRole("button", { name: "I understand, start chat" }).click();
 }
 
@@ -80,7 +80,7 @@ test("E2E-14: an anonymous visitor asks a question, then asks to book: OTP appea
 // a handoff when a message is not in English (plan 8.1, D25). This patient is used only here, because
 // an open ticket keeps the assistant out of the conversation.
 test("in the unified shell, asking the clinic to make contact opens a staff ticket", async ({ page, request }) => {
-  await page.goto("/app.html");
+  await page.goto("/");
   await page.getByRole("button", { name: "I understand, start chat" }).click();
   await say(page, "Please book me a doctor");
   await verify(page, request, "+910000007791");

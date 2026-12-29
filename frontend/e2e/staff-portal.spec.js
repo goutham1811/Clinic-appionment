@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { SOUTH } from "./dashboard-stub.js";
+import { signInStaff } from "./staff-stub.js";
 
 // Staff portal behaviour from the #98 review notes (A1, A3, B1, B2). The backend is stubbed with
 // synthetic data; the backend's own rules are proved against real PostgreSQL in backend/tests.
@@ -25,13 +26,8 @@ async function stubPortal(page, { timezone = "Asia/Kolkata", doctors = [] } = {}
   );
 }
 
-async function signIn(page) {
-  await page.goto("/");
-  await page.getByLabel("Email").fill("desk@example.test");
-  await page.getByLabel("Password").fill("not-a-real-password");
-  await page.getByLabel("Authenticator code").fill("000000");
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
+const signIn = signInStaff;
+const section = (page, name) => page.getByRole("navigation", { name: "Staff Schedule sections" }).getByRole("link", { name });
 
 const VISIT = JSON.parse(readFileSync(new URL("../src/app/app-text.json", import.meta.url), "utf8")).visit;
 const DOCTOR = { id: 7, display_name: "Dr. A", shift_name: "Morning", working_hours: [] };
@@ -119,7 +115,7 @@ test("a failed reply or acknowledge keeps the ticket and the draft on screen", a
     replies: (route) => route.fulfill({ status: 500, json: { detail: { message: "Could not send the reply." } } }),
   });
   await signIn(page);
-  await page.getByRole("button", { name: "Inbox" }).click();
+  await section(page, "Inbox").click();
   await page.getByRole("button", { name: /Ticket 3/ }).click();
 
   const ticket = page.getByRole("article", { name: "Ticket 3" });
@@ -138,14 +134,14 @@ test("switching tabs keeps the selected ticket and the reply draft", async ({ pa
   await stubPortal(page);
   await stubInbox(page, { replies: (route) => route.fulfill({ json: {} }) });
   await signIn(page);
-  await page.getByRole("button", { name: "Inbox" }).click();
+  await section(page, "Inbox").click();
   await page.getByRole("button", { name: /Ticket 3/ }).click();
   await page.getByRole("article", { name: "Ticket 3" }).getByLabel("Reply text").fill("Draft reply");
 
-  await page.getByRole("button", { name: "Schedule" }).click();
+  await section(page, "Schedule").click();
   await expect(page.getByRole("heading", { name: "Branch schedule" })).toBeVisible();
   await expect(page.getByRole("article", { name: "Ticket 3" })).toBeHidden();
-  await page.getByRole("button", { name: "Inbox" }).click();
+  await section(page, "Inbox").click();
 
   const ticket = page.getByRole("article", { name: "Ticket 3" });
   await expect(ticket).toBeVisible();
@@ -157,7 +153,7 @@ test("inbox times are shown in the branch timezone from the server, not a fixed 
   await stubPortal(page, { timezone: "Asia/Dubai" });
   await stubInbox(page, { replies: (route) => route.fulfill({ json: {} }) });
   await signIn(page);
-  await page.getByRole("button", { name: "Inbox" }).click();
+  await section(page, "Inbox").click();
 
   const listed = page.getByRole("button", { name: /Ticket 3/ });
   await expect(listed).toContainText(/Opened .*4 March 2026.*09:00\s*pm/i);
@@ -169,119 +165,106 @@ test("inbox times are shown in the branch timezone from the server, not a fixed 
   await expect(message).not.toContainText(/10:30/);
 });
 
-// Issue #223, on the old staff page and in the unified shell: the same screen.
+// Issue #223.
 const WHEN = "Monday 2 March 2026, 08:00 IST";
-for (const [where, open] of Object.entries({
-  "the staff page": signIn,
-  "the unified shell": async (page) => {
-    await page.goto("/app.html#/sign-in/staff");
-    await page.getByLabel("Email").fill("desk@example.test");
-    await page.getByLabel("Password").fill("not-a-real-password");
-    await page.getByLabel("Authenticator code").fill("000000");
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
-    await page.evaluate(() => { window.location.hash = "#/staff/schedule"; });
-  },
-})) {
-  test.describe(`mark a visit completed on ${where} (issue #223)`, () => {
-    const button = (page) => page.getByRole("button", { name: VISIT.complete, exact: true });
-    const question = (page) => page.getByRole("group", { name: VISIT.title });
-    const yes = (page) => question(page).getByRole("button", { name: VISIT.yes });
-    const keep = (page) => question(page).getByRole("button", { name: VISIT.keep });
-    const announced = (page) => page.getByRole("status").filter({ hasText: VISIT.done.replace("{when}", WHEN) });
+test.describe("mark a visit completed (issue #223)", () => {
+  const button = (page) => page.getByRole("button", { name: VISIT.complete, exact: true });
+  const question = (page) => page.getByRole("group", { name: VISIT.title });
+  const yes = (page) => question(page).getByRole("button", { name: VISIT.yes });
+  const keep = (page) => question(page).getByRole("button", { name: VISIT.keep });
+  const announced = (page) => page.getByRole("status").filter({ hasText: VISIT.done.replace("{when}", WHEN) });
 
-    // `refuse` is the backend's answer to the action, when it is not a success.
-    async function openSchedule(page, { refuse } = {}) {
-      const state = { status: "confirmed", posts: [], hold: null };
-      await stubPortal(page);
-      await page.route("**/staff/calendar**", (route) =>
-        route.fulfill({ json: { appointments: [{ appointment_id: 41, doctor_id: 7, doctor_name: "Dr. A", service_name: "Consultation", label: WHEN, status: state.status, created_via: "portal" }] } }),
-      );
-      await page.route("**/staff/appointments/41/*", async (route) => {
-        state.posts.push({ path: new URL(route.request().url()).pathname, body: route.request().postData() });
-        await state.hold;
-        if (refuse) return route.fulfill({ status: 409, json: { detail: refuse } });
-        state.status = "completed";
-        return route.fulfill({ json: { appointment_id: 41, status: "completed" } });
-      });
-      await open(page);
-      await expect(button(page)).toBeVisible();
-      return state;
-    }
-
-    test("asks first, sends one request while busy, and announces the result", async ({ page }) => {
-      const state = await openSchedule(page);
-      await button(page).click();
-      await expect(question(page)).toContainText(`Consultation with Dr. A, ${WHEN}`);
-      await expect(keep(page)).toBeFocused();
-      expect(state.posts).toEqual([]);
-
-      let release;
-      state.hold = new Promise((resolve) => { release = resolve; });
-      await yes(page).click();
-      await expect(yes(page)).toHaveAttribute("aria-disabled", "true");
-      // Pressed again, and the other actions pressed, while the first is still running.
-      await yes(page).press("Enter");
-      await keep(page).press("Enter");
-      await page.getByRole("button", { name: "No-show" }).press("Enter");
-      await expect(question(page)).toBeVisible();
-      release();
-
-      await expect(announced(page)).toBeVisible();
-      await expect(page.getByRole("cell", { name: "completed", exact: true })).toBeVisible();
-      await expect(question(page)).toHaveCount(0);
-      await expect(button(page)).toHaveCount(0);
-      expect(state.posts).toEqual([{ path: "/staff/appointments/41/completed", body: null }]);
+  // `refuse` is the backend's answer to the action, when it is not a success.
+  async function openSchedule(page, { refuse } = {}) {
+    const state = { status: "confirmed", posts: [], hold: null };
+    await stubPortal(page);
+    await page.route("**/staff/calendar**", (route) =>
+      route.fulfill({ json: { appointments: [{ appointment_id: 41, doctor_id: 7, doctor_name: "Dr. A", service_name: "Consultation", label: WHEN, status: state.status, created_via: "portal" }] } }),
+    );
+    await page.route("**/staff/appointments/41/*", async (route) => {
+      state.posts.push({ path: new URL(route.request().url()).pathname, body: route.request().postData() });
+      await state.hold;
+      if (refuse) return route.fulfill({ status: 409, json: { detail: refuse } });
+      state.status = "completed";
+      return route.fulfill({ json: { appointment_id: 41, status: "completed" } });
     });
+    await signIn(page);
+    await expect(button(page)).toBeVisible();
+    return state;
+  }
 
-    test("works with the keyboard alone, and keeping the visit sends nothing", async ({ page }) => {
-      const state = await openSchedule(page);
-      await button(page).focus();
-      await page.keyboard.press("Enter");
-      await expect(keep(page)).toBeFocused();
-      await page.keyboard.press("Escape");
-      await expect(question(page)).toHaveCount(0);
-      await expect(button(page)).toBeFocused();
-      await page.keyboard.press("Enter");
-      await expect(keep(page)).toBeFocused();
-      await page.keyboard.press("Enter");
-      await expect(button(page)).toBeFocused();
-      expect(state.posts).toEqual([]);
+  test("asks first, sends one request while busy, and announces the result", async ({ page }) => {
+    const state = await openSchedule(page);
+    await button(page).click();
+    await expect(question(page)).toContainText(`Consultation with Dr. A, ${WHEN}`);
+    await expect(keep(page)).toBeFocused();
+    expect(state.posts).toEqual([]);
 
-      await page.keyboard.press("Enter");
-      await expect(keep(page)).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(yes(page)).toBeFocused();
-      await page.keyboard.press("Enter");
-      await expect(announced(page)).toBeVisible();
-      await expect(page.getByRole("region", { name: "Appointments" })).toBeFocused();
-      expect(state.posts).toHaveLength(1);
-    });
+    let release;
+    state.hold = new Promise((resolve) => { release = resolve; });
+    await yes(page).click();
+    await expect(yes(page)).toHaveAttribute("aria-disabled", "true");
+    // Pressed again, and the other actions pressed, while the first is still running.
+    await yes(page).press("Enter");
+    await keep(page).press("Enter");
+    await page.getByRole("button", { name: "No-show" }).press("Enter");
+    await expect(question(page)).toBeVisible();
+    release();
 
-    test("a visit that has not started is refused in words, and the row stays", async ({ page }) => {
-      const message = "That appointment has not started yet.";
-      await openSchedule(page, { refuse: { code: "not_started", message } });
-      await button(page).click();
-      await yes(page).click();
-      await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible();
-      await expect(question(page)).toHaveCount(0);
-      await expect(button(page)).toBeFocused();
-      await expect(announced(page)).toHaveCount(0);
-      // Asking again clears the old error.
-      await button(page).click();
-      await expect(page.getByText(message)).toHaveCount(0);
-    });
-
-    for (const [size, viewport] of Object.entries({ phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } })) {
-      test(`the question is in view and has no serious violation at ${size} width`, async ({ page }) => {
-        await page.setViewportSize(viewport);
-        await openSchedule(page);
-        await button(page).click();
-        await expect(keep(page)).toBeInViewport({ ratio: 1 });
-        await expect(yes(page)).toBeInViewport({ ratio: 1 });
-        const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-        expect(violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => v.id)).toEqual([]);
-      });
-    }
+    await expect(announced(page)).toBeVisible();
+    await expect(page.getByRole("cell", { name: "completed", exact: true })).toBeVisible();
+    await expect(question(page)).toHaveCount(0);
+    await expect(button(page)).toHaveCount(0);
+    expect(state.posts).toEqual([{ path: "/staff/appointments/41/completed", body: null }]);
   });
-}
+
+  test("works with the keyboard alone, and keeping the visit sends nothing", async ({ page }) => {
+    const state = await openSchedule(page);
+    await button(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(keep(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(question(page)).toHaveCount(0);
+    await expect(button(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(keep(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(button(page)).toBeFocused();
+    expect(state.posts).toEqual([]);
+
+    await page.keyboard.press("Enter");
+    await expect(keep(page)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(yes(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(announced(page)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Appointments" })).toBeFocused();
+    expect(state.posts).toHaveLength(1);
+  });
+
+  test("a visit that has not started is refused in words, and the row stays", async ({ page }) => {
+    const message = "That appointment has not started yet.";
+    await openSchedule(page, { refuse: { code: "not_started", message } });
+    await button(page).click();
+    await yes(page).click();
+    await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible();
+    await expect(question(page)).toHaveCount(0);
+    await expect(button(page)).toBeFocused();
+    await expect(announced(page)).toHaveCount(0);
+    // Asking again clears the old error.
+    await button(page).click();
+    await expect(page.getByText(message)).toHaveCount(0);
+  });
+
+  for (const [size, viewport] of Object.entries({ phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } })) {
+    test(`the question is in view and has no serious violation at ${size} width`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await openSchedule(page);
+      await button(page).click();
+      await expect(keep(page)).toBeInViewport({ ratio: 1 });
+      await expect(yes(page)).toBeInViewport({ ratio: 1 });
+      const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => v.id)).toEqual([]);
+    });
+  }
+});

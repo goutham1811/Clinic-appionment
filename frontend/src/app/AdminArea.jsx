@@ -30,7 +30,7 @@ const VIEWS = {
   users: Users,
 };
 
-// The admin screens inside the shell, with what admin/Admin.jsx gives them. The shell mounts a new one
+// The admin screens inside the shell. The shell mounts a new one
 // for every session and keeps it for that whole session, with `view` null while another kind of screen
 // is shown, so an open enrolment survives. `signOutGuard` is asked before a sign-out: true means that
 // this area is asking the admin first, and calls `onSignOut` itself.

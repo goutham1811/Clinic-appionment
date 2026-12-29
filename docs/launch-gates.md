@@ -218,10 +218,11 @@ Run from the repository root unless a line starts with `cd`. Steps 1 to 6 need n
    Exit 0 means p95 under `--p95-seconds` (5.0) and errors under `--max-error-rate` (1%), and no
    double hold or booking. The defaults are placeholders: set `--peak-per-hour` and `--users` to the
    clinic's accepted peak, and run on hardware like production. Details: `docs/load-test.md`.
-5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js e2e/app-shell.spec.js e2e/dashboard.spec.js e2e/appointments.spec.js e2e/admin-appointments.spec.js e2e/staff-appointments.spec.js e2e/patient-management.spec.js e2e/notifications.spec.js)`
+5. **Accessibility scan (NFR-17).** `(cd frontend && npx playwright test e2e/a11y.spec.js e2e/entry.spec.js e2e/app-shell.spec.js e2e/dashboard.spec.js e2e/appointments.spec.js e2e/admin-appointments.spec.js e2e/staff-appointments.spec.js e2e/patient-management.spec.js e2e/notifications.spec.js)`
    Needs the `clinic_e2e` database from step 1. Runs the axe scan (serious and critical
-   violations fail) and the keyboard-only booking walk, against a stubbed backend. The admin and
-   privacy portals are scanned too; `app-shell.spec.js` scans the unified app, `dashboard.spec.js`
+   violations fail) and the keyboard-only booking walk, against a stubbed backend. `a11y.spec.js`
+   scans the chat, staff, admin and privacy screens, `entry.spec.js` the first screen of each role at
+   `/`, `app-shell.spec.js` the layout and its menus, `dashboard.spec.js`
    its admin and staff dashboards, `appointments.spec.js` the patient's My Appointments,
    `admin-appointments.spec.js` the admin's appointment counts, `staff-appointments.spec.js` the
    staff Appointments, `patient-management.spec.js` the staff Patient Management and
@@ -299,7 +300,7 @@ All of the following, on the production model, with nothing UNVERIFIED or NOT ME
   agent. Read the column, not the exit code: a completed run exits 0 even with a `miss`. Any miss
   means recording the NFR-04 fold decision.
 - NFR-08: each flow under 2 minutes (scripted run: `overall: PASS`; the live run is still blocked).
-- Load test and accessibility scan exit 0; no blocking issue open on the chat or the portals.
+- Load test and accessibility scan exit 0; no blocking issue open on the unified app.
 - Step 2 (both test suites, lint and the traceability check) is green, and step 3 runs with no
   FAIL; its UNVERIFIED and NOT MEASURED lines are expected there and are only cleared by a verified
   live run on the production model (step 7 runs the D56 model but on the free endpoint, so its

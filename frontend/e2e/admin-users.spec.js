@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, ENROLMENT, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, ENROLMENT, LEAK, MENU, T, TOKEN, alert, expectSessionOver, expectSignedOut, fill, signIn, status, strangers, stubAdmin, visit, menuLink, SHELL_PATHS, expectArrived } from "./admin-stub.js";
 
 // Users, unlock and lockout alerts (#171, PR C). Real clicks and real keys, the API stubbed from the
 // contract fixture. A password, the TOTP secret and the setup link are never put in an assertion that
@@ -9,8 +9,6 @@ const NEW = { name: "New Desk", email: "new.desk@example.test", password: "synth
 const SECRETS = [NEW.password, ENROLMENT.totp_secret, ENROLMENT.provisioning_uri];
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name });
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2, exact: true }) });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const addForm = (page) => page.getByRole("form", { name: U.addTitle });
@@ -57,7 +55,7 @@ function holdAnswers(api, call) {
 }
 
 async function goTo(page, route) {
-  await page.getByRole("link", { name: T.nav[route], exact: true }).click();
+  await visit(page, route);
   await expect(heading(page, T[route].title)).toBeVisible();
 }
 const signOutGroup = (page) => page.getByRole("group", { name: U.signOutTitle });
@@ -97,7 +95,7 @@ test.describe("users list", () => {
   test("each account shows its role, branch, last sign-in with the full branch date, and whether it is locked", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "users");
-    await expect(heading(page, U.title)).toBeFocused();
+    await expectArrived(page, U.title);
     await expect(page.getByRole("list", { name: U.listLabel }).getByRole("listitem")).toHaveCount(4);
     const admin = card(page, "First Admin");
     await expect(admin).toContainText("Email: first.admin@example.test");
@@ -281,7 +279,7 @@ test.describe("the one-time enrolment", () => {
     await expect(enrolment(page)).toHaveCount(0);
     expect(await secretOnPage(page)).toBe(false);
     await goTo(page, "users");
-    await expect(heading(page, U.title)).toBeFocused();
+    await expectArrived(page, U.title);
     await expect(enrolment(page)).toBeVisible();
     expect(await secretOnPage(page)).toBe(false);
     await expectSecretWhenShown(page);
@@ -301,7 +299,7 @@ test.describe("the one-time enrolment", () => {
     await goTo(page, "shifts");
     await answer();
     await expect(status(page)).toHaveText("");
-    await expect(heading(page, T.shifts.title)).toBeFocused();
+    await expectArrived(page, T.shifts.title);
     expect(await secretOnPage(page)).toBe(false);
     await goTo(page, "users");
     await expectSecretWhenShown(page);
@@ -357,7 +355,7 @@ test.describe("the one-time enrolment", () => {
     await expectSecretWhenShown(page);
     await button(page, T.site.signOut).click();
     await button(page, U.signOutYes).click();
-    await expect(heading(page, T.login.title)).toBeFocused();
+    await expectSignedOut(page);
     await expect.poll(() => api.logouts).toHaveLength(1);
     expect(await secretOnPage(page)).toBe(false);
     await signInAgain(page);
@@ -374,14 +372,14 @@ test.describe("the one-time enrolment", () => {
     await button(page, T.site.signOut).click();
     await expect(button(page, U.signOutKeep)).toBeFocused();
     await button(page, U.signOutYes).click();
-    await expect(heading(page, T.login.title)).toBeFocused();
+    await expectSignedOut(page);
     await signInAgain(page);
     await expect(card(page, "Test Desk")).toBeVisible();
     await answer();
     await expect(enrolment(page)).toHaveCount(0);
     expect(await secretOnPage(page)).toBe(false);
     await button(page, T.site.signOut).click(); // nothing to lose: no question
-    await expect(heading(page, T.login.title)).toBeFocused();
+    await expectSignedOut(page);
   });
 
   test("closing it, or a refused create, ends the sign-out question", async ({ page }) => {
@@ -398,15 +396,15 @@ test.describe("the one-time enrolment", () => {
     await save(form);
     await expect(alert(page)).toHaveText(U.emailInUse);
     await button(page, T.site.signOut).click();
-    await expect(heading(page, T.login.title)).toBeFocused();
+    await expectSignedOut(page);
   });
 
-  for (const [how, end] of [
+  for (const [how, end, ended] of [
     ["a refused session (401)", async (page, api) => {
       api.expire = true;
-      await page.getByRole("link", { name: T.nav.shifts, exact: true }).click();
-    }],
-    ["the idle sign-out", (page) => page.clock.fastForward(1801 * 1000)],
+      await menuLink(page, "shifts").click();
+    }, expectSessionOver],
+    ["the idle sign-out", (page) => page.clock.fastForward(1801 * 1000), (page) => expectSessionOver(page, T.session.idle)],
   ]) {
     test(`${how} clears it with no question, and the next sign-in never sees it`, async ({ page }) => {
       await page.clock.install();
@@ -417,7 +415,7 @@ test.describe("the one-time enrolment", () => {
       await button(page, T.site.signOut).click();
       await expect(signOutGroup(page)).toBeVisible();
       await end(page, api);
-      await expect(heading(page, T.login.title)).toBeFocused();
+      await ended(page);
       expect(await secretOnPage(page)).toBe(false);
       api.expire = false;
       await signInAgain(page);
@@ -543,7 +541,7 @@ test.describe("alerts (AUTH-25)", () => {
   test("a lockout shows the staff account, the full branch date and whether it is still locked; newest first", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "alerts");
-    await expect(heading(page, T.alerts.title)).toBeFocused();
+    await expectArrived(page, T.alerts.title);
     const rows = page.getByRole("list", { name: T.alerts.listLabel }).getByRole("listitem");
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText("Account locked");
@@ -566,8 +564,8 @@ test.describe("alerts (AUTH-25)", () => {
     await expect(page.getByText(T.alerts.stillLocked)).toHaveCount(0);
     await expect(page.getByText("something_new")).toHaveCount(0);
     api.alerts = [];
-    await page.getByRole("link", { name: T.nav.users, exact: true }).click();
-    await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
+    await visit(page, "users");
+    await visit(page, "alerts");
     await expect(page.getByText(T.alerts.none)).toBeVisible();
   });
 
@@ -596,7 +594,7 @@ test.describe("keyboard only (NFR-17)", () => {
   test("create an account, a refusal on the way, close the enrolment, and Tab goes on from the new account", async ({ page }) => {
     await stubAdmin(page);
     await signIn(page, "users");
-    await expect(heading(page, U.title)).toBeFocused();
+    await expectArrived(page, U.title);
     await expect(button(page, U.add)).toBeVisible(); // the list has loaded
     await tab(page, U.add);
     await page.keyboard.press("Enter");
@@ -635,19 +633,20 @@ test.describe("keyboard only (NFR-17)", () => {
     await stubAdmin(page);
     await signIn(page, "users");
     await createUser(page);
-    await page.getByRole("link", { name: T.nav.audit, exact: true }).focus(); // the last page in the navigation
-    await tab(page, T.site.signOut);
+    await page.getByRole("link", { name: MENU[0], exact: true }).focus(); // the first entry of the menu
+    await tab(page, T.site.signOut, "Shift+Tab");
     await page.keyboard.press("Enter");
     await expect(button(page, U.signOutKeep)).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(button(page, T.site.signOut)).toBeFocused();
-    await tab(page, U.enrolShow);
+    for (const entry of [...MENU, U.enrolShow]) await tab(page, entry);
+    for (const entry of [...MENU].reverse()) await tab(page, entry, "Shift+Tab");
     await tab(page, T.site.signOut, "Shift+Tab");
     await page.keyboard.press("Enter");
     await expect(button(page, U.signOutKeep)).toBeFocused();
     await tab(page, U.signOutYes);
     await page.keyboard.press("Enter");
-    await expect(heading(page, T.login.title)).toBeFocused();
+    await expectSignedOut(page);
   });
 
   test("Cancel returns focus to Add account", async ({ page }) => {
@@ -711,12 +710,7 @@ test.describe("no break-glass for an admin (STF-12)", () => {
 
 // ---- no patient data, no secrets, one wording file, the contract's shapes ----
 
-async function signInAgain(page) {
-  await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
-  await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
-  await page.getByLabel(T.login.code).fill(CREDENTIALS.code);
-  await button(page, T.login.submit).click();
-}
+const signInAgain = (page) => signIn(page, "users");
 
 test("no patient field an API might add is shown, only staff routes are asked, and nothing secret is logged", async ({ page }) => {
   await stubAdmin(page, { leak: true });
@@ -741,12 +735,12 @@ test("no patient field an API might add is shown, only staff routes are asked, a
   await button(page, U.confirmYes).click();
   await expect(status(page)).toHaveText(fill(U.unlocked, { email: DESK }));
   await noPatientData();
-  await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
+  await visit(page, "alerts");
   await expect(page.getByRole("list", { name: T.alerts.listLabel }).getByRole("listitem")).toHaveCount(2);
   await noPatientData();
   const allowed = /^\/(staff\/auth\/login|staff\/alerts|staff\/users\/\d+\/unlock|admin\/(users|branches))$/;
   expect(requested.length).toBeGreaterThan(5);
-  expect(requested.filter((p) => !allowed.test(p))).toEqual([]);
+  expect(requested.filter((p) => !SHELL_PATHS.includes(p) && !allowed.test(p))).toEqual([]);
   expect(logged.some((line) => [...patientValues, ...SECRETS, TOKEN].some((v) => line.includes(v)))).toBe(false);
 });
 
@@ -767,7 +761,7 @@ test("every word on the two pages is in the wording file or the API's data, and 
   await button(page, T.site.signOut).click();
   await button(page, unlockName(DESK)).click();
   expect(await strangers(page, api, { secrets: SECRETS })).toEqual([]);
-  await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
+  await visit(page, "alerts");
   await expect(page.getByText(T.alerts.stillLocked)).toBeVisible();
   expect(await strangers(page, api, { secrets: SECRETS })).toEqual([]);
   await heading(page, T.alerts.title).evaluate((el) => (el.textContent = "Hard-coded"));
@@ -780,7 +774,8 @@ test("the stub's answers are the contract's shapes", async ({ page }) => {
   page.on("response", async (r) => {
     const path = new URL(r.url()).pathname;
     if (!/^\/(admin\/users|staff\/(alerts|users\/\d+\/unlock))$/.test(path)) return;
-    const body = await r.json();
+    const body = await r.json().catch(() => null); // the top bar's own request may still run as the test ends
+    if (!body) return;
     shapes[`${r.request().method()} ${path}`] = Object.keys((body.users ?? body.alerts)?.[0] ?? body); // key names only
   });
   await signIn(page, "users");
@@ -788,7 +783,7 @@ test("the stub's answers are the contract's shapes", async ({ page }) => {
   await button(page, unlockName(DESK)).click();
   await button(page, U.confirmYes).click();
   await expect(status(page)).toHaveText(fill(U.unlocked, { email: DESK }));
-  await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
+  await visit(page, "alerts");
   await expect(page.getByText(T.alerts.stillLocked)).toHaveCount(0);
   await expect.poll(() => shapes["GET /staff/alerts"]?.length).toBeGreaterThan(0);
   expect(shapes["GET /admin/users"]).toEqual(CONTRACT.userFields);
@@ -815,8 +810,7 @@ test.describe("session end and late answers", () => {
       const api = await stubAdmin(page);
       await signIn(page, "users");
       await act(page, api);
-      await expect(heading(page, T.login.title)).toBeFocused();
-      await expect(alert(page)).toHaveText(T.session.expired);
+      await expectSessionOver(page);
       api.expire = false;
       await signInAgain(page);
       await expect(card(page, "Test Desk")).toBeVisible();
@@ -834,14 +828,14 @@ test.describe("session end and late answers", () => {
     const late = holdAnswers(api, "POST /staff/users/2/unlock");
     await button(page, U.confirmYes).click();
     await expect.poll(late.held).toBe(1);
-    await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
-    await expect(heading(page, T.alerts.title)).toBeFocused();
+    await visit(page, "alerts");
+    await expectArrived(page, T.alerts.title);
     const answered = page.waitForResponse((r) => r.url().endsWith("/staff/users/2/unlock"));
     late.release(0);
     await answered;
     await page.waitForLoadState("networkidle");
     await expect(status(page)).toHaveText("");
-    await expect(heading(page, T.alerts.title)).toBeFocused();
+    await expectArrived(page, T.alerts.title);
   });
 
   // Holds the answers to both unlocks. `deliver` lets one go and waits for the page to have read it.
@@ -860,12 +854,12 @@ test.describe("session end and late answers", () => {
     };
   }
 
-  for (const [how, end] of [
-    ["signing out", (page) => button(page, T.site.signOut).click()],
+  for (const [how, end, ended] of [
+    ["signing out", (page) => button(page, T.site.signOut).click(), expectSignedOut],
     ["a refused session (401)", async (page, api) => {
       api.expire = true;
-      await page.getByRole("link", { name: T.nav.shifts, exact: true }).click();
-    }],
+      await menuLink(page, "shifts").click();
+    }, expectSessionOver],
   ]) {
     test(`${how} while an unlock runs leaves no button locked in the next session, and its late answer changes nothing there`, async ({ page }) => {
       const api = await stubAdmin(page);
@@ -875,7 +869,7 @@ test.describe("session end and late answers", () => {
       await button(page, U.confirmYes).click();
       await unlocks.held(2);
       await end(page, api);
-      await expect(heading(page, T.login.title)).toBeFocused();
+      await ended(page);
       api.expire = false;
       await signInAgain(page);
       await goTo(page, "users");
@@ -902,7 +896,7 @@ test.describe("session end and late answers", () => {
     const answer = await saveHeld(page, api);
     await button(page, T.site.signOut).click();
     await button(page, U.signOutYes).click();
-    await expect(heading(page, T.login.title)).toBeFocused();
+    await expectSignedOut(page);
     await signInAgain(page);
     const form = await openAdd(page);
     await expect(button(form, T.common.save)).not.toHaveAttribute("aria-disabled", "true");
@@ -927,7 +921,7 @@ test.describe("mobile width", () => {
     await button(page, T.site.signOut).click();
     await button(page, unlockName(DESK)).click();
     expect(await overflow()).toBeLessThanOrEqual(0);
-    await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
+    await visit(page, "alerts");
     await expect(page.getByText(T.alerts.stillLocked)).toBeVisible();
     expect(await overflow()).toBeLessThanOrEqual(0);
   });

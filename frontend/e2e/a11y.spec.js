@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { ENROLMENT, T, fill, signIn as signInAdmin, stubAdmin } from "./admin-stub.js";
+import { ENROLMENT, T, alert, fill, signIn as signInAdmin, status, stubAdmin, visit } from "./admin-stub.js";
+import { signInStaff } from "./staff-stub.js";
 
 // NFR-17 (slice B6 of #56): an automated accessibility scan of every route plus a keyboard-only walk
 // of booking and Confirm/Discard. The backend is stubbed with synthetic data. A human screen-reader
@@ -53,6 +54,7 @@ async function stubStaff(page) {
       json: { session_token: "t", session_id: 1, user_id: 1, role: "staff", branch_id: 1, idle_timeout_seconds: 1800 },
     }),
   );
+  await page.route("**/staff/dashboard", (route) => route.fulfill({ status: 500, json: {} })); // not scanned here
   await page.route("**/branches/1", (route) => route.fulfill({ json: { id: 1, name: "Test branch", timezone: "Asia/Kolkata" } }));
   await page.route("**/staff/doctors", (route) =>
     route.fulfill({ json: { doctors: [{ id: 7, display_name: "Dr. A", shift_name: "Morning", working_hours: [] }] } }),
@@ -86,25 +88,17 @@ async function stubStaff(page) {
   );
 }
 
-async function signIn(page) {
-  await page.goto("/");
-  await page.getByLabel("Email").fill("desk@example.test");
-  await page.getByLabel("Password").fill("not-a-real-password");
-  await page.getByLabel("Authenticator code").fill("000000");
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
-
 test.describe("axe scan: serious and critical violations fail", () => {
   test("chat: privacy notice", async ({ page }) => {
     await stubChat(page);
-    await page.goto("/chat.html");
+    await page.goto("/");
     await expect(page.getByRole("region", { name: "Privacy notice" })).toBeVisible();
     await scan(page);
   });
 
   test("chat: conversation with a hold card", async ({ page }) => {
     await stubChat(page, [stream({ type: "text", delta: "That time is held for you." }, { type: "ui", component: HOLD_CARD }, { type: "done" })]);
-    await page.goto("/chat.html");
+    await page.goto("/");
     await page.getByRole("button", { name: "I understand, start chat" }).click();
     await page.getByLabel("Message").fill("Book me a doctor");
     await page.getByRole("button", { name: "Send" }).click();
@@ -112,25 +106,18 @@ test.describe("axe scan: serious and critical violations fail", () => {
     await scan(page);
   });
 
-  test("staff: sign in", async ({ page }) => {
-    await stubStaff(page);
-    await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Staff sign in" })).toBeVisible();
-    await scan(page);
-  });
-
   test("staff: schedule", async ({ page }) => {
     await stubStaff(page);
-    await signIn(page);
-    await expect(page.getByRole("button", { name: "Inbox" })).toBeVisible();
+    await signInStaff(page);
+    await expect(page.getByRole("link", { name: "Inbox" })).toBeVisible();
     await expect(page.getByRole("form", { name: "Time off for Dr. A" })).toBeVisible();
     await scan(page);
   });
 
   test("staff: inbox and an open ticket", async ({ page }) => {
     await stubStaff(page);
-    await signIn(page);
-    await page.getByRole("button", { name: "Inbox" }).click();
+    await signInStaff(page);
+    await page.getByRole("link", { name: "Inbox", exact: true }).click();
     await page.getByRole("button", { name: /Ticket 3/ }).click();
     await expect(page.getByText("Patient asked for a call back.")).toBeVisible();
     await scan(page);
@@ -139,17 +126,17 @@ test.describe("axe scan: serious and critical violations fail", () => {
   // The admin portal (#171): sign-in, Branches and Shifts (PR A), Services, Doctors and Policies (PR B),
   // Add service and Add doctor (issue #180, merged in #183), each also with its forms, confirm steps and a refusal on
   // screen, and at phone width. Pages added later add their routes here.
-  test("admin: sign in", async ({ page }) => {
-    await stubAdmin(page);
-    await page.goto("/admin.html");
-    await expect(page.getByRole("heading", { name: T.login.title })).toBeVisible();
+  // Staff and admins share one sign-in form.
+  test("staff and admin: sign in", async ({ page }) => {
+    await page.goto("/#/sign-in/staff");
+    await expect(page.getByRole("heading", { level: 1, name: "Staff sign-in" })).toBeVisible();
     await scan(page);
   });
 
-  test("admin: sign in refused (error shown)", async ({ page }) => {
-    await stubAdmin(page, { role: "staff" });
+  test("staff and admin: sign in refused (error shown)", async ({ page }) => {
+    await stubAdmin(page, { loginStatus: 401 });
     await signInAdmin(page);
-    await expect(page.getByRole("alert")).toHaveText(T.login.notAdmin);
+    await expect(alert(page)).toHaveText(T.errors.invalid_credentials);
     await scan(page);
   });
 
@@ -174,7 +161,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
       await page.getByRole("button", { name: T.branches.confirmKeep }).click();
       await page.getByRole("button", { name: fill(T.branches.activate, { name: "Clinic South" }) }).click();
-      await expect(page.getByRole("alert")).toContainText(T.missing.staffed_hours); // a refusal on screen
+      await expect(alert(page)).toContainText(T.missing.staffed_hours); // a refusal on screen
       await scan(page);
     });
 
@@ -191,7 +178,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await form.getByLabel(T.shifts.fieldStart).fill("10:00");
       await form.getByLabel(T.shifts.fieldEnd).fill("10:00");
       await form.getByRole("button", { name: T.common.save }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.errors.invalid_shift);
+      await expect(alert(page)).toHaveText(T.errors.invalid_shift);
       await scan(page);
       await form.getByRole("button", { name: T.common.cancel }).click();
       await page.getByRole("button", { name: fill(T.shifts.editButton, { name: "Morning" }) }).click();
@@ -209,7 +196,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("button", { name: fill(T.services.editButton, { name: "Follow-up visit" }) }).click();
       await page.getByLabel(T.services.fieldPrice).fill("-1");
       await page.getByRole("button", { name: T.common.save }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.common.priceFormat);
+      await expect(alert(page)).toHaveText(T.common.priceFormat);
       await scan(page);
       await page.getByRole("button", { name: T.common.cancel }).click();
       await page.getByRole("button", { name: fill(T.services.offSale, { name: "General consultation" }) }).click();
@@ -235,7 +222,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(page.getByRole("group", { name: fill(T.doctors.unassignTitle, { name: "Follow-up visit" }) })).toBeVisible();
       await scan(page); // the unassign confirm step itself
       await page.getByRole("button", { name: T.doctors.unassignYes }).click();
-      await expect(page.getByRole("alert")).toContainText("1"); // a refusal on screen
+      await expect(alert(page)).toContainText("1"); // a refusal on screen
       await scan(page);
       await page.getByRole("button", { name: fill(T.doctors.editButton, { name: "Dr. Test Rao" }) }).click();
       await expect(page.getByRole("form", { name: fill(T.doctors.editTitle, { name: "Dr. Test Rao" }) })).toBeVisible();
@@ -262,7 +249,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await form.getByLabel(T.services.fieldPrice).fill("650");
       await form.getByRole("button", { name: T.common.save }).click();
       await expect(form.getByLabel(T.services.fieldName)).toHaveAttribute("aria-invalid", "true");
-      await expect(page.getByRole("alert")).not.toHaveText("");
+      await expect(alert(page)).not.toHaveText("");
       await scan(page);
       await form.getByLabel(T.services.fieldName).fill("Child check-up");
       await form.getByRole("button", { name: T.common.save }).click();
@@ -280,7 +267,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
       await form.getByLabel(T.doctors.fieldName).fill("Dr. Test Menon");
       await form.getByRole("button", { name: T.common.save }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.doctors.branchFirst);
+      await expect(alert(page)).toHaveText(T.doctors.branchFirst);
       await expect(form.getByLabel(T.doctors.fieldBranch)).toHaveAttribute("aria-invalid", "true");
       await scan(page);
       await form.getByLabel(T.doctors.fieldBranch).selectOption({ label: "Clinic South" });
@@ -304,7 +291,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByRole("button", { name: fill(T.policies.editButton, { name: "Minimum notice (hours)" }) }).click();
       await page.getByLabel(T.policies.fieldValue).fill("-1");
       await page.getByRole("button", { name: T.common.save }).click();
-      await expect(page.getByRole("alert")).toHaveText(fill(T.policies.range, { min: 0, max: 10000 }));
+      await expect(alert(page)).toHaveText(fill(T.policies.range, { min: 0, max: 10000 }));
       await scan(page);
       await page.getByRole("button", { name: T.common.cancel, exact: true }).click();
       await page.getByRole("button", { name: fill(T.policies.editButton, { name: "Cancellation terms" }) }).click();
@@ -347,7 +334,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(page.getByRole("button", { name: T.users.confirmKeep })).toBeFocused();
       await scan(page);
       await page.getByRole("button", { name: T.users.confirmYes }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.errors.cannot_unlock_self);
+      await expect(alert(page)).toHaveText(T.errors.cannot_unlock_self);
       await scan(page);
     });
 
@@ -358,8 +345,8 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(page.getByText(T.alerts.stillLocked)).toBeVisible();
       await scan(page);
       api.alerts = [];
-      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
-      await page.getByRole("link", { name: T.nav.alerts, exact: true }).click();
+      await visit(page, "users");
+      await visit(page, "alerts");
       await expect(page.getByText(T.alerts.none)).toBeVisible();
       await scan(page);
     });
@@ -378,7 +365,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await page.getByLabel(T.reports.fieldBranch, { exact: true }).selectOption({ label: T.reports.allBranches });
       await page.getByLabel(T.reports.fieldFrom).fill("");
       await page.getByRole("button", { name: T.reports.show }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.reports.datesFirst);
+      await expect(alert(page)).toHaveText(T.reports.datesFirst);
       await scan(page);
       api.reports.branches = [];
       await page.getByLabel(T.reports.fieldFrom).fill("2026-01-01");
@@ -388,11 +375,11 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
       await page.route(/\/admin\/reports/, (route) => route.abort());
       await page.getByRole("button", { name: T.reports.show }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.reports.failed);
+      await expect(alert(page)).toHaveText(T.reports.failed);
       await scan(page);
-      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
-      await page.getByRole("link", { name: T.nav.reports, exact: true }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.reports.failed);
+      await visit(page, "users");
+      await visit(page, "reports");
+      await expect(alert(page)).toHaveText(T.reports.failed);
       await expect(page.getByRole("button", { name: T.common.tryAgain, exact: true })).toBeVisible();
       await scan(page);
     });
@@ -404,13 +391,13 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(page.getByText(T.monitoring.alerts.handoff_spike)).toBeVisible();
       await scan(page);
       Object.assign(api.monitoring, { counts: {}, recent_alerts: [] });
-      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
-      await page.getByRole("link", { name: T.nav.monitoring, exact: true }).click();
+      await visit(page, "users");
+      await visit(page, "monitoring");
       await expect(page.getByText(T.monitoring.noAlerts)).toBeVisible();
       await scan(page);
       await page.route(/\/admin\/monitoring/, (route) => route.abort());
-      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
-      await page.getByRole("link", { name: T.nav.monitoring, exact: true }).click();
+      await visit(page, "users");
+      await visit(page, "monitoring");
       await expect(page.getByText(T.monitoring.failed)).toBeVisible();
       await scan(page);
     });
@@ -428,11 +415,11 @@ test.describe("axe scan: serious and critical violations fail", () => {
       const log = /\/admin\/audit/;
       await page.route(log, (route) => route.abort());
       await page.getByRole("button", { name: T.audit.show }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.audit.failedAgain);
+      await expect(alert(page)).toHaveText(T.audit.failedAgain);
       await scan(page);
-      await page.getByRole("link", { name: T.nav.users, exact: true }).click();
-      await page.getByRole("link", { name: T.nav.audit, exact: true }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.audit.failed);
+      await visit(page, "users");
+      await visit(page, "audit");
+      await expect(alert(page)).toHaveText(T.audit.failed);
       await expect(page.getByRole("button", { name: T.common.tryAgain, exact: true })).toBeVisible();
       await scan(page);
       await page.unroute(log);
@@ -468,22 +455,22 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(form).toBeVisible();
       await scan(page);
       await save("0");
-      await expect(page.getByRole("alert")).toHaveText(R.range);
+      await expect(alert(page)).toHaveText(R.range);
       await scan(page);
       await save("30");
       await expect(page.getByRole("button", { name: R.confirmKeep, exact: true })).toBeFocused();
       await scan(page);
       await page.getByRole("button", { name: R.confirmYes, exact: true }).click();
-      await expect(page.getByRole("alert")).toHaveText(R.recordTooShort);
+      await expect(alert(page)).toHaveText(R.recordTooShort);
       await scan(page);
       await save("365");
       await page.getByRole("button", { name: R.confirmYes, exact: true }).click();
-      await expect(page.getByRole("status")).toHaveText(fill(R.savedShorter, { name, period: fill(R.days, { count: 365 }) }));
+      await expect(status(page)).toHaveText(fill(R.savedShorter, { name, period: fill(R.days, { count: 365 }) }));
       await scan(page);
       await page.route(/\/admin\/retention$/, (route) => route.abort());
-      await page.getByRole("link", { name: T.nav.policies, exact: true }).click();
-      await page.getByRole("link", { name: T.nav.retention, exact: true }).click();
-      await expect(page.getByRole("alert")).toHaveText(R.failed);
+      await visit(page, "policies");
+      await visit(page, "retention");
+      await expect(alert(page)).toHaveText(R.failed);
       await expect(page.getByRole("button", { name: T.common.tryAgain, exact: true })).toBeVisible();
       await scan(page);
     });
@@ -499,13 +486,13 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
       await form.getByLabel(T.doctors.fieldShift).selectOption("");
       await form.getByRole("button", { name: T.common.save }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.doctors.shiftFirst);
+      await expect(alert(page)).toHaveText(T.doctors.shiftFirst);
       await expect(form.getByLabel(T.doctors.fieldShift)).toHaveAttribute("aria-invalid", "true");
       await scan(page);
       api.shiftConflicts = [{}];
       await form.getByLabel(T.doctors.fieldShift).selectOption("2");
       await form.getByRole("button", { name: T.common.save }).click();
-      await expect(page.getByRole("alert")).toHaveText(fill(T.errors.appointment_conflicts, { count: 1 }));
+      await expect(alert(page)).toHaveText(fill(T.errors.appointment_conflicts, { count: 1 }));
       await scan(page);
     });
 
@@ -522,7 +509,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
         change();
         const form = page.getByRole("form", { name: title, exact: true });
         await form.getByRole("button", { name: T.common.save, exact: true }).click();
-        await expect(page.getByRole("alert")).toHaveText(message);
+        await expect(alert(page)).toHaveText(message);
         await expect(form).toBeVisible();
         await scan(page);
       };
@@ -533,7 +520,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await overtake(fill(D.shiftTitle, { name: doctor }), () => (api.doctors[0].shift_id = 2), fill(D.shiftMoved, { doctor, shift: "Overnight" }));
       await press(fill(D.changeSpecialty, { name: doctor }));
       await overtake(fill(D.specialtyTitle, { name: doctor }), () => (api.doctors[0].specialty_id = 3), fill(D.specialtyMoved, { doctor, specialty: "Paediatrics" }));
-      await page.getByRole("link", { name: T.nav.retention, exact: true }).click();
+      await visit(page, "retention");
       await press(fill(R.editButton, { name }));
       await overtake(fill(R.editTitle, { name }), () => (api.retention.find((r) => r.data_class === "chat_transcript").keep_days = 30), fill(R.moved, { name, period: fill(R.days, { count: 30 }) }));
     });
@@ -556,7 +543,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(page.getByRole("button", { name: T.users.toStaffKeep })).toBeFocused();
       await scan(page);
       await press(T.users.toStaffYes);
-      await expect(page.getByRole("alert")).toHaveText(T.errors.cannot_change_self);
+      await expect(alert(page)).toHaveText(T.errors.cannot_change_self);
       await scan(page);
       await press(fill(T.users.toAdmin, desk));
       await expect(page.getByRole("button", { name: T.users.toAdminKeep })).toBeFocused();
@@ -583,7 +570,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await scan(page);
       await form.getByLabel(T.doctors.fieldSpecialty).selectOption("");
       await form.getByRole("button", { name: T.common.save }).click();
-      await expect(page.getByRole("alert")).toHaveText(T.doctors.specialtyFirst);
+      await expect(alert(page)).toHaveText(T.doctors.specialtyFirst);
       await expect(form.getByLabel(T.doctors.fieldSpecialty)).toHaveAttribute("aria-invalid", "true");
       await scan(page);
       await form.getByLabel(T.doctors.fieldSpecialty).selectOption({ label: "Paediatrics" });
@@ -591,14 +578,14 @@ test.describe("axe scan: serious and critical violations fail", () => {
       await expect(page.getByRole("button", { name: T.doctors.specialtyKeep })).toBeFocused();
       await scan(page);
       await page.getByRole("button", { name: T.doctors.specialtyYes }).click();
-      await expect(page.getByRole("alert")).toHaveText(fill(T.doctors.specialtyServices, { services: "Follow-up visit, General consultation" }));
+      await expect(alert(page)).toHaveText(fill(T.doctors.specialtyServices, { services: "Follow-up visit, General consultation" }));
       await scan(page);
     });
   }
 
   // The patient privacy pages (#172). privacy.spec.js scans them again at mobile width.
   test("privacy: notice and complaint contact (no sign-in)", async ({ page }) => {
-    await page.goto("/privacy.html#/notice");
+    await page.goto("/#/privacy/notice");
     await expect(page.getByRole("heading", { level: 1, name: "Privacy notice" })).toBeVisible();
     await scan(page);
   });
@@ -615,7 +602,7 @@ test.describe("axe scan: serious and critical violations fail", () => {
         r.fulfill({ json: { facts: [{ id: 1, key: "language", value: "Hindi", category: "preference", created_at: "2026-03-01T10:00:00Z" }] } }),
       );
       await page.route("**/account/consent", (r) => r.fulfill({ json: { sms: true } }));
-      await page.goto(`/privacy.html#/${route}`);
+      await page.goto(`/#/privacy/${route}`);
       await scan(page); // the sign-in step
       const step = page.getByRole("form", { name: "Verify your phone" });
       await step.getByLabel("Phone number").fill("+910000007790");
@@ -644,7 +631,7 @@ test.describe("keyboard-only walk", () => {
 
   async function bookViaKeyboard(page) {
     await stubChat(page, [stream({ type: "text", delta: "That time is held for you." }, { type: "ui", component: HOLD_CARD }, { type: "done" })]);
-    await page.goto("/chat.html");
+    await page.goto("/");
     await expect(page.getByRole("button", { name: "I understand, start chat" })).toBeVisible();
     await tabTo(page, "I understand, start chat");
     await page.keyboard.press("Enter");

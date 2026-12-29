@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ENROLMENT, LEAK, T, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { ENROLMENT, LEAK, T, alert, fill, menuLink, signIn, status, strangers, stubAdmin } from "./admin-stub.js";
 
 // What every confirm step and save on the admin pages has in common (#171): an old error goes when a
 // question is asked, a double click leaves focus on the safe choice, and a save that finishes late takes
@@ -18,8 +18,6 @@ const SECOND = "second.admin@example.test";
 const NEW = { email: "new.desk@example.test", password: "synthetic-pass-phrase" };
 const OVERNIGHT = fill(D.shiftOption, { name: "Overnight", start: "22:00", end: "06:00" });
 
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2, exact: true }) });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const calls = (api, call) => api.calls.filter((c) => c === call).length;
@@ -262,14 +260,14 @@ for (const step of STEPS) {
         await button(page, step.ask).click();
         await button(page, step.yes).click();
         await late.arrived();
-        const link = page.getByRole("link", { name: T.nav.shifts, exact: true });
+        const link = menuLink(page, "doctors");
         for (let i = 0; i < 40 && !(await link.evaluate((el) => el === document.activeElement)); i += 1) await page.keyboard.press("Shift+Tab");
         await expect(link).toBeFocused();
         late.release();
         await expect(refuse ? alert(page) : status(page)).not.toHaveText("");
         await expect(question(page, step)).toHaveCount(0);
         await expect(link).toBeFocused();
-        await tab(page, T.nav.services);
+        await tab(page, "Services and Pricing");
       });
     }
 

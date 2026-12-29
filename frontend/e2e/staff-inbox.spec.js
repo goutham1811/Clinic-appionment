@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { signInStaff } from "./staff-stub.js";
 
 // UI-10: staff open a ticket and see the summary plus the last 10 messages, with no search box.
 // The backend is stubbed: STF-13 to STF-16 prove the 10-message cap and the audit against real
@@ -41,12 +42,7 @@ test("a ticket shows the summary and the last 10 messages, with no search", asyn
     });
   });
 
-  await page.goto("/");
-  await page.getByLabel("Email").fill("desk@example.test");
-  await page.getByLabel("Password").fill("not-a-real-password");
-  await page.getByLabel("Authenticator code").fill("000000");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByRole("button", { name: "Inbox" }).click();
+  await signInStaff(page, "inbox");
 
   await page.getByRole("button", { name: /Ticket 3/ }).click();
 

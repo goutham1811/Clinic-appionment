@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, fill, signIn, strangers, stubAdmin } from "./admin-stub.js";
+import { CONTRACT, CREDENTIALS, LEAK, T, TOKEN, alert, expectSessionOver, fill, signIn, status, strangers, stubAdmin, visit, expectArrived } from "./admin-stub.js";
 
 // An account's role and turning it off and on (#171, over PATCH /admin/users/{id} from #195). Real
 // clicks and real keys; the API is stubbed from the contract fixture. The axe scan is in a11y.spec.js.
@@ -11,8 +11,6 @@ const PATCH_DESK = "PATCH /admin/users/2";
 const PATCH_SECOND = "PATCH /admin/users/5";
 
 const heading = (page, name, level = 1) => page.getByRole("heading", { level, name, exact: true });
-const status = (page) => page.getByRole("status");
-const alert = (page) => page.getByRole("alert");
 const card = (page, name) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, level: 2, exact: true }) });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const named = (template, email) => fill(template, { email });
@@ -35,7 +33,7 @@ async function askStaff(page, name = "Clinic North") {
   await expect(button(page, U.toStaffYes)).toBeVisible();
 }
 async function goTo(page, route) {
-  await page.getByRole("link", { name: T.nav[route], exact: true }).click();
+  await visit(page, route);
   await expect(heading(page, T[route].title)).toBeVisible();
 }
 // Holds the next answer to `name`, until release.
@@ -129,8 +127,7 @@ for (const change of CHANGES)
       await change.ask(page);
       api.expire = true;
       await button(page, change.yes).click();
-      await expect(heading(page, T.login.title)).toBeFocused();
-      await expect(alert(page)).toHaveText(T.session.expired);
+      await expectSessionOver(page);
       api.expire = false;
       await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
       await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
@@ -156,7 +153,7 @@ for (const change of CHANGES)
         await settle(page);
         await expect(status(page)).toHaveText("");
         await expect(alert(page)).toHaveText("");
-        await expect(heading(page, T.branches.title)).toBeFocused();
+        await expectArrived(page, T.branches.title);
       });
 
     test("a save, done or refused, leaves focus in the Add account form", async ({ page }) => {
@@ -193,7 +190,7 @@ for (const change of CHANGES)
       await button(page, change.yes).click();
       await expect(alert(page)).toHaveText(U.changeUnsure);
       await expect(button(page, change.yes)).toHaveCount(0);
-      await expect.poll(() => calls(api, "GET /admin/users")).toBe(lists + 1);
+      await expect.poll(() => calls(api, "GET /admin/users")).toBe(lists + 2); // the page's, and the top bar's count of locked accounts
       if (change.what === "admin to staff") await expect(branch(page)).toBeFocused();
       else await expect(button(page, change.opener)).toBeFocused();
     });

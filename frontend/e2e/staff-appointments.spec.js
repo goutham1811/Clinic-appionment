@@ -49,7 +49,7 @@ async function fillSignIn(page) {
 async function open(page, options, prepare) {
   const state = await stubStaffAppointments(page, options);
   prepare?.(state);
-  await page.goto("/app.html#/sign-in/staff");
+  await page.goto("/#/sign-in/staff");
   await fillSignIn(page);
   // The first list is answered before a test goes on, so what it sets or counts next is for later requests.
   const answered = page.waitForResponse((response) => new URL(response.url()).pathname === "/staff/appointments");
@@ -346,7 +346,7 @@ test.describe("sessions and roles", () => {
 
   test("a visitor is not shown the screen", async ({ page }) => {
     const state = await stubStaffAppointments(page);
-    await page.goto("/app.html#/staff/appointments");
+    await page.goto("/#/staff/appointments");
     await expect(main(page)).toBeVisible();
     await expect(h1(page, S.title)).toHaveCount(0);
     expect(state.calls).toEqual([]);

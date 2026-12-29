@@ -29,11 +29,12 @@ Plan sections 8.7 and 12 (D35, D54). Rules live in `backend/app/privacy.py` and
 
 ## Patient pages (#172)
 
-`frontend/privacy.html`, code in `frontend/src/privacy/`, over the routes above (no new backend
-route). One page, four hash addresses: `#/memory` (list, delete one, delete all), `#/delete` (what
+The Privacy screen of [the unified app](unified-app.md) (`frontend/src/app/PrivacyScreen.jsx`), with
+its pages in `frontend/src/privacy/`, over the routes above (no new backend route). Four addresses:
+`/#/privacy/memory` (list, delete one, delete all), `/#/privacy/delete` (what
 is deleted now, what is kept and for how long, what happens next, then a checkbox and a second
-button before anything is sent), `#/sms` (one switch, one request either way, PRV-11) and
-`#/notice` (privacy notice and complaint contact, no sign-in). Sign-in is the chat's phone-code step
+button before anything is sent), `/#/privacy/sms` (one switch, one request either way, PRV-11) and
+`/#/privacy/notice` (privacy notice and complaint contact, no sign-in). Sign-in is the chat's phone-code step
 and the same server session; the token stays in memory.
 
 - **Wording:** every legal text (notice, SMS consent, deletion explanation, complaint contact) is in
@@ -47,10 +48,8 @@ and the same server session; the token stays in memory.
   reminders stopped, and the front desk is told so it can handle them manually. It states no
   deadline, because the plan sets none. After the request it shows the server's own confirmation
   (which says whether appointments remain) and signs the patient out.
-- **Inside the unified app (#221):** `/app.html` shows the same page components as its Privacy screen
-  (`frontend/src/app/PrivacyScreen.jsx`), at `#/privacy/memory`, `#/privacy/delete`, `#/privacy/sms`
-  and `#/privacy/notice`. The rules and wording are the same; `/privacy.html` and its own addresses
-  are unchanged. A visitor's Privacy entry opens the notice, with no sign-in, and the other pages ask
+- **Who sees what (#221):** the older addresses, `/privacy.html#/memory` and the rest, redirect to
+  these pages. A visitor's Privacy entry opens the notice, with no sign-in, and the other pages ask
   for the phone code there. A patient's entry opens all four with the app's one sign-in. Staff see
   the notice only, and so does an admin, at `#/admin/notice` under Privacy Management. Sign-out and a
   role switch clear the screen. A deletion, or a session the server ended, signs the patient out of

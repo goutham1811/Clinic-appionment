@@ -67,7 +67,7 @@ async function open(page, { leak = false, prepare = () => {} } = {}) {
   admin.dashboard = structuredClone(CLINIC);
   const reports = await stubReports(page, { extra: leak ? LEAK : {} });
   prepare({ admin, reports });
-  await page.goto("/app.html#/sign-in/staff");
+  await page.goto("/#/sign-in/staff");
   await page.getByLabel(T.login.email).fill(CREDENTIALS.email);
   await page.getByLabel(T.login.password).fill(CREDENTIALS.password);
   await page.getByLabel(T.login.code).fill(CREDENTIALS.code);

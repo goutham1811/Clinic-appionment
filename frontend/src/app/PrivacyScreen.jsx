@@ -8,7 +8,7 @@ import SmsReminders from "../privacy/SmsReminders.jsx";
 
 const VIEWS = { memory: Memory, delete: DeleteData, sms: SmsReminders, notice: Notice };
 
-// The pages of /privacy.html (#172) as screens of the shell (#221). The pages and their rules are the
+// The patient privacy pages (#172) as screens of the shell (#221). The pages and their rules are the
 // same files; only the sign-in, the notifications and the menu are the shell's. The notice is public,
 // the others ask for the phone code first.
 export default function PrivacyScreen({ view, title, heading, signedIn, call, onVerified, onDeleted }) {

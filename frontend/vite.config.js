@@ -8,9 +8,10 @@ const backend = process.env.BACKEND_URL ?? "http://localhost:8000";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // Five pages: the unified application (app.html, decision 59) and the four it will replace: the staff portal (index.html), the patient chat (chat.html), the patient privacy pages (privacy.html) and the admin portal (admin.html).
+  // One application, index.html, served at `/` (decision 59). The other four pages are the older addresses:
+  // each only sends the browser to the matching screen (src/redirect.js), so no server rewrite is needed.
   build: {
-    rollupOptions: { input: { app: resolve(import.meta.dirname, "app.html"), main: resolve(import.meta.dirname, "index.html"), chat: resolve(import.meta.dirname, "chat.html"), privacy: resolve(import.meta.dirname, "privacy.html"), admin: resolve(import.meta.dirname, "admin.html") } },
+    rollupOptions: { input: { main: resolve(import.meta.dirname, "index.html"), app: resolve(import.meta.dirname, "app.html"), chat: resolve(import.meta.dirname, "chat.html"), privacy: resolve(import.meta.dirname, "privacy.html"), admin: resolve(import.meta.dirname, "admin.html") } },
   },
   server: {
     port: 5173,
