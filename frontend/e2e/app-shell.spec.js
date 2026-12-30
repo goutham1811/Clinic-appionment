@@ -436,8 +436,12 @@ test.describe("sessions", () => {
 
   test("an idle session is signed out", async ({ page }) => {
     await page.clock.install();
-    await stubStaff(page, { idle: 900 });
+    const state = await stubStaff(page, { idle: 900 });
+    // An answer restarts the idle time, so one that lands during the jump puts the sign-out past it. Of the
+    // two requests sign-in makes that count, the branch is never answered and the figures are on screen first.
+    state.hold = (call) => call === "GET /branches/1" && new Promise(() => {});
     await signInOnStaffForm(page);
+    await expect(page.getByRole("main")).toContainText("Test branch.");
     await page.clock.fastForward("16:00");
     await expect(h1(page, "Staff sign-in")).toBeVisible();
     await expect(notes(page).getByRole("alert")).toHaveText(T.session.idle);
