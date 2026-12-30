@@ -109,7 +109,9 @@ test.describe("axe scan: serious and critical violations fail", () => {
   test("staff: schedule", async ({ page }) => {
     await stubStaff(page);
     await signInStaff(page);
-    await expect(page.getByRole("link", { name: "Inbox" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Inbox", exact: true })).toBeVisible();
+    // The top bar's ticket link arrives on its own; wait for it so every scan includes it.
+    await expect(page.getByRole("link", { name: "open ticket, go to the Inbox" })).toBeVisible();
     await expect(page.getByRole("form", { name: "Time off for Dr. A" })).toBeVisible();
     await scan(page);
   });
