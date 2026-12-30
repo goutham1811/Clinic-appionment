@@ -784,9 +784,13 @@ test.describe("session end and late answers", () => {
       await button(form, T.common.save).click();
     }],
     ["the monitoring page", "monitoring", async (page, api) => {
+      // Wait for both prior loads so no leftover 401 detaches the link before it is clicked.
+      await expect(page.getByRole("list", { name: M.countsLabel })).toBeVisible();
       await goTo(page, "reports");
+      await expect(card(page, "Clinic North")).toBeVisible();
       api.expire = true;
       await sectionLink(page, "monitoring").click();
+      await expect.poll(() => calls(api, "GET /admin/monitoring")).toBe(2);
     }],
   ])
     test(`a session that ends during ${what} leaves no stale alert or form after signing in again`, async ({ page }) => {
