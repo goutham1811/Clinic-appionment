@@ -186,7 +186,9 @@ def test_a_question_is_screened_and_answered_by_the_free_model(ask, endpoint):
         body = json.loads(request.content)
         assert body["model"] == DEFAULT_MODEL
         # Nothing that OpenRouter charges for on a free model: a fallback list or a plugin.
-        assert set(body) <= {"model", "tools", "messages", "max_completion_tokens"}
+        assert set(body) <= {"model", "tools", "messages", "max_completion_tokens", "reasoning"}
+        # The free model's thinking would spend the output limit before any answer.
+        assert body["reasoning"] == {"enabled": False}
 
 
 def test_the_chosen_free_model_is_the_one_asked(endpoint, db, redis_client):

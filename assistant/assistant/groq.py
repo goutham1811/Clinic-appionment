@@ -283,6 +283,7 @@ def build_payload(
     max_output_tokens: int,
     reasoning_effort: str | None,
     hide_reasoning: bool = True,
+    extra_body: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The request body, with the part that never changes first and the changing part last.
 
@@ -300,6 +301,7 @@ def build_payload(
     extra: dict[str, Any] = {"include_reasoning": False} if hide_reasoning else {}
     if reasoning_effort:
         extra["reasoning_effort"] = reasoning_effort
+    extra.update(extra_body or {})
     if extra:  # a provider that takes neither field (NVIDIA) gets a plain OpenAI body
         payload["extra_body"] = extra
     return payload
@@ -373,11 +375,13 @@ class GroqModel:
         clock: Callable[[], float] = time.perf_counter,
         sleep: Callable[[float], None] = time.sleep,
         secrets: Sequence[str] = (),
+        extra_body: Mapping[str, Any] | None = None,
     ):
         self._client = client
         self._model = model
         self._effort = reasoning_effort
         self._hide_reasoning = hide_reasoning
+        self._extra_body = dict(extra_body or {})
         self._rpm_safe = rpm_safe
         self._max_attempts = max(1, max_attempts)
         self._base_delay_s = base_delay_s
@@ -441,6 +445,7 @@ class GroqModel:
             max_output_tokens=self._max_output_tokens,
             reasoning_effort=self._effort,
             hide_reasoning=self._hide_reasoning,
+            extra_body=self._extra_body,
         )
         backoff_s = timeout_wait_s = 0.0
         timeouts = 0

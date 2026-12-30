@@ -217,6 +217,7 @@ never holds the message, the key or the provider's own error text. `failure` is 
 | `http_404` or `http_410` | NVIDIA does not serve the model name | Report it: the name is `DEFAULT_NVIDIA_MODEL` in `assistant/assistant/nvidia.py` |
 | `http_429` | Too many requests | Wait a minute |
 | `http_500` and above | A problem on NVIDIA's side | Try again later |
+| `ModelCallFailed` | The reply ran out of output space before it gave any text or tool call | Ask again, with a shorter message; report the line if it repeats |
 | Any other name, such as `JSONDecodeError` | The reply could not be used, or the request was refused before it was sent | Report the line |
 
 After three urgent-check failures in a row the check is not asked for 60 seconds, so emergency guidance
@@ -267,6 +268,10 @@ What to expect:
 - **Free models may be slow or busy.** The time limits are the same as in section 7: 30 seconds for
   a model call and 2 seconds for the urgent check. A slow or failed urgent check shows emergency
   guidance on an ordinary message, which is the safe behaviour.
+- **The model's thinking is switched off.** This mode asks the free model not to reason before it
+  answers, so its output limit of 2,048 tokens goes to the answer itself. If a reply still runs out
+  of that limit with no text and no tool call, the call counts as failed: the chat gives the clinic
+  phone, and the terminal prints `model_call_failed ... failure=ModelCallFailed`.
 - **There is a request limit.** OpenRouter's documentation gives free models 20 requests a minute and
   50 a day (1,000 a day for an account that has bought at least 10 credits). Failed requests count,
   the urgent check counts, and a chat message uses several. Over the limit, the chat gives the clinic

@@ -56,6 +56,10 @@ def _log_failure(request: ModelRequest, exc: Exception, started: float) -> None:
     )
 
 
+def _cut_off_empty(reply: ModelReply) -> bool:
+    return reply.stop_reason == "max_tokens" and not reply.text and not reply.tool_uses
+
+
 class NvidiaModel:
     """The ``Model`` seam for concurrent turns: one attempt per call, and it never waits.
 
@@ -69,7 +73,12 @@ class NvidiaModel:
     def create(self, request: ModelRequest) -> ModelReply:
         started = perf_counter()
         try:
-            return self._new_adapter().create(request)
+            reply = self._new_adapter().create(request)
+            if _cut_off_empty(reply):
+                # Not a finished answer: the output limit ran out before any text or tool call,
+                # so the turn would otherwise show the "Sorry" line with nothing logged.
+                raise ModelCallFailed("the reply ran out of output tokens with no answer")
+            return reply
         except ModelCallFailed as exc:
             _log_failure(request, exc, started)
             raise
@@ -84,10 +93,11 @@ def build(
     *,
     base_url: str = nvidia.NVIDIA_BASE_URL,
     model_name: str = nvidia.DEFAULT_NVIDIA_MODEL,
+    extra_body: dict[str, Any] | None = None,
 ) -> tuple[NvidiaModel, ModelClassifier]:
     """The agents' model and the pre-screen's classifier. Nothing is sent here.
 
-    ``app/openrouter_assistant.py`` passes its own address and model.
+    ``app/openrouter_assistant.py`` passes its own address, model and request fields.
     """
     client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0)
 
@@ -100,6 +110,7 @@ def build(
             "max_output_tokens": MAX_OUTPUT_TOKENS,
             "timeout_s": timeout_s,
             "secrets": [key],
+            "extra_body": extra_body,
         }
         return NvidiaModel(lambda: GroqModel(client, model_name, **settings))
 
