@@ -17,5 +17,14 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 
 def build(key: str, model: str) -> tuple[nvidia_assistant.NvidiaModel, ModelClassifier]:
-    """The agents' model and the pre-screen's classifier. Nothing is sent here."""
-    return nvidia_assistant.build(key, base_url=OPENROUTER_BASE_URL, model_name=model)
+    """The agents' model and the pre-screen's classifier. Nothing is sent here.
+
+    The free model reasons before it answers, and its reasoning uses the same output limit as the
+    answer, so reasoning is switched off here. The NVIDIA mode keeps its own settings.
+    """
+    return nvidia_assistant.build(
+        key,
+        base_url=OPENROUTER_BASE_URL,
+        model_name=model,
+        extra_body={"reasoning": {"enabled": False}},
+    )

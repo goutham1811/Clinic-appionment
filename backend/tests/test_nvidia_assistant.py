@@ -43,12 +43,13 @@ def nvidia_settings(**overrides) -> Settings:
     return Settings(**values)
 
 
-def completion(content=None, tool=None) -> httpx.Response:
+def completion(content=None, tool=None, finish=None) -> httpx.Response:
     message = {"role": "assistant", "content": content}
     if tool:
         name, args = tool
         function = {"name": name, "arguments": json.dumps(args)}
         message["tool_calls"] = [{"id": "call-1", "type": "function", "function": function}]
+    reason = finish or ("tool_calls" if tool else "stop")
     return httpx.Response(
         200,
         json={
@@ -56,9 +57,7 @@ def completion(content=None, tool=None) -> httpx.Response:
             "object": "chat.completion",
             "created": 0,
             "model": "m",
-            "choices": [
-                {"index": 0, "message": message, "finish_reason": "tool_calls" if tool else "stop"}
-            ],
+            "choices": [{"index": 0, "message": message, "finish_reason": reason}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
         },
     )
@@ -283,6 +282,8 @@ FAILURES = {  # the text of each one holds the key and the message, so a leak wo
         200, content=b"{broken", headers={"content-type": "application/json"}
     ),
     "wrong shape": lambda: httpx.Response(200, json={"choices": "none"}),
+    # The output limit ran out inside the model's own thinking: no text and no tool call.
+    "cut off, no text": lambda: completion(content=None, finish="length"),
 }
 
 
@@ -354,6 +355,7 @@ LOGGED_AS = {
     "http 429 daily": "http_429",
     "http 500": "http_500",
     "not json": "JSONDecodeError",
+    "cut off, no text": "ModelCallFailed",
 }
 
 
@@ -391,6 +393,12 @@ def test_a_turn_logs_each_failed_call_once(chat, endpoint, caplog):
         "model_call_failed caller=classifier failure=timeout",
         "model_call_failed caller=orchestrator failure=http_401",
     ]
+
+
+def test_a_reply_cut_off_after_some_text_is_still_answered(endpoint):
+    endpoint.chat = lambda: completion("The clinic is open from", finish="length")
+    model, _ = nvidia_assistant.build(KEY)
+    assert model.create(request_for()).text == "The clinic is open from"
 
 
 def test_a_call_that_works_logs_no_failure(chat, endpoint, caplog):
