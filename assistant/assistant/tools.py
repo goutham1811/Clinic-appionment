@@ -8,8 +8,23 @@ from __future__ import annotations
 from typing import Any
 
 from .allowlists import ALLOWLISTS
+from .stub_handoffs import REASON_CODES
 
 STR = {"type": "string"}
+
+# Every code is listed and explained: given free text, a model invents codes the backend
+# refuses, or takes "urgent" because the rules name no other.
+REASON_CODE = {
+    "type": "string",
+    "enum": sorted(REASON_CODES),
+    "description": (
+        "urgent: the patient describes symptoms, an injury or an emergency, never a choice of "
+        "branch, doctor, date or time. patient_request: asks for a person. complaint: "
+        "complaint, refund, billing or rule override. distress: distressed or abusive. "
+        "not_in_data: the answer is not in clinic data. repeated_failure: two failed attempts. "
+        "agent_error: a tool or agent failed."
+    ),
+}
 
 
 def _tool(name: str, description: str, properties: dict[str, Any], required: list[str]):
@@ -61,7 +76,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         _tool(
             "create_handoff",
             "Pass the patient to clinic staff. Use a short neutral summary with no health detail.",
-            {"reason_code": STR, "summary": STR, "priority": {"type": "string"}},
+            {"reason_code": REASON_CODE, "summary": STR, "priority": {"type": "string"}},
             ["reason_code", "summary"],
         ),
         _tool("list_branches", "List the clinic branches.", {}, []),
@@ -191,7 +206,7 @@ SUBMIT_RESULT = _tool(
         "question": {"type": "string", "description": "What to ask the patient (needs_input)"},
         "handoff": {
             "type": "object",
-            "properties": {"reason_code": STR, "summary": STR},
+            "properties": {"reason_code": REASON_CODE, "summary": STR},
             "required": ["reason_code", "summary"],
             "additionalProperties": False,
         },

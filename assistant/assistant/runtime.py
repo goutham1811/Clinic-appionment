@@ -193,6 +193,19 @@ def resolve_branch(label: Any, branches: list[dict[str, Any]]) -> str | None:
     return None
 
 
+# Only words that add nothing to a choice. Anything else in the message leaves "urgent" open.
+_CHOICE_LEAD = re.compile(
+    r"^(?:(?:i want|i would like|i'd like|i choose|i prefer|at|the)\b\s*)*", re.I
+)
+_CHOICE_TAIL = re.compile(r"(?:[\s,]*\bplease)?[\s.!]*$", re.I)
+
+
+def is_branch_choice(message: str, branches: list[dict[str, Any]]) -> bool:
+    """The whole message is a branch: "Hillcrest", "I want the Hillcrest Branch please"."""
+    choice = _CHOICE_LEAD.sub("", _CHOICE_TAIL.sub("", message.strip()))
+    return resolve_branch(choice, branches) is not None
+
+
 def clinic_facts(
     branches: list[dict[str, Any]], in_effect: str | None, ids: dict[str, str], now: datetime
 ) -> str:
@@ -353,6 +366,7 @@ def run_turn(
     unavailable_agent: str | None = None
     specialist_failed = False
     branches = backend.list_branches(session)["branches"]
+    sink.branch_choice = is_branch_choice(message, branches)
     selected = None if selected_branch is None else str(selected_branch)
     # A branch named in chat wins over the Branch box for the rest of the conversation.
     in_effect = resolve_branch(session.task_state.entities.get("branch"), branches) or selected

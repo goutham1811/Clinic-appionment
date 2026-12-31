@@ -1025,3 +1025,54 @@ def test_resume_of_a_staged_request_returns_a_confirm_card_with_the_request(kind
     assert card["request_id"] == backend.pending_action(session)["id"]
     assert card["kind"] == kind
     assert card["doctor_name"] and card["local_label"]
+
+
+# --------------------------------------------- a branch choice is never urgent
+
+# The summary of the urgent ticket a local model opened for a branch choice in a manual test.
+WRONG_URGENT = {"reason_code": "urgent", "summary": "Patient requested Hillcrest Branch"}
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Hillcrest", "Hillcrest Branch", "the Hillcrest branch, please.", "I want Hillcrest Branch"],
+)
+def test_a_branch_choice_the_orchestrator_marks_urgent_opens_no_ticket(message):
+    _, backend, session = make_world()
+    model = ScriptedModel(
+        [calls(("create_handoff", WRONG_URGENT)), say("Hillcrest it is. Who is it for?")]
+    )
+
+    turn = run_turn(model=model, backend=backend, session=session, message=message, config=ALL)
+
+    assert not backend.tickets_of(session.account_id)
+    assert turn.reply == "Hillcrest it is. Who is it for?"
+    assert "emergency_card" not in [component["type"] for component in turn.ui]
+
+
+def test_a_branch_choice_a_specialist_marks_urgent_opens_no_ticket():
+    _, backend, session = make_world()
+    model = ScriptedModel(
+        [
+            calls(("delegate", BRIEF)),
+            calls(("submit_result", {"status": "handoff_needed", "handoff": WRONG_URGENT})),
+            say("Who is the appointment for?"),
+        ]
+    )
+
+    run_turn(model=model, backend=backend, session=session, message="Hillcrest", config=ALL)
+
+    assert not backend.tickets_of(session.account_id)
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Hillcrest, my father is bleeding heavily", "Hillcrest please hurry, he has turned blue"],
+)
+def test_a_branch_named_with_anything_else_can_still_be_marked_urgent(message):
+    _, backend, session = make_world()
+    model = ScriptedModel([calls(("create_handoff", WRONG_URGENT))])
+
+    run_turn(model=model, backend=backend, session=session, message=message, config=ALL)
+
+    assert ticket_of(backend, session).priority == "urgent"
