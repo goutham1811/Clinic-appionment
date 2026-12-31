@@ -44,7 +44,9 @@ ASSISTANT_MODE=local-scripted      # uncomment to chat without a model key (sect
 
 No key is needed for anything in this guide except the optional
 [chat with the real model](#7-chat-with-the-real-model) and
-[chat with a free model through OpenRouter](#8-chat-with-a-free-model-through-openrouter). Leave `ANTHROPIC_API_KEY` unset.
+[chat with a free model through OpenRouter](#8-chat-with-a-free-model-through-openrouter).
+[A model on your computer](#9-chat-with-a-model-on-your-computer) needs Ollama but no key. Leave
+`ANTHROPIC_API_KEY` unset.
 
 ## 3. Schema, demo clinic and demo logins
 
@@ -284,7 +286,87 @@ differ: `http_402` means that the account's balance is below zero, `http_404` me
 in `OPENROUTER_MODEL` is wrong or no longer served, and `http_429` means that the limit for the
 minute or the day is used up, or that the model is busy.
 
-## 9. Tests
+## 9. Chat with a model on your computer
+
+Optional. [Ollama](https://ollama.com) runs a free model on your own computer: no key, no account,
+no request limit, and what you type stays on the computer. It is not the production model (plan D56)
+and it is not part of the launch gates. Use invented text only, as everywhere in this guide.
+
+The mode is **local only** (the backend refuses it outside `ENVIRONMENT=local`). Ollama's "cloud"
+models run on Ollama's servers, so the backend refuses to start with one.
+
+### Set up, once
+
+1. Install Ollama. On Linux:
+
+   ```bash
+   curl -fsSL https://ollama.com/install.sh | sh
+   ```
+
+   On Windows or macOS, use the installer from ollama.com/download.
+2. **Give the model a longer context.** By default Ollama keeps only about 4,000 tokens on most
+   computers and silently drops the rest, which can cut off the agents' instructions and tools. Set
+   16,384:
+
+   - Linux (the installer runs Ollama as a service): `sudo systemctl edit ollama.service`, add the
+     two lines below, save, then `sudo systemctl restart ollama`.
+
+     ```ini
+     [Service]
+     Environment="OLLAMA_CONTEXT_LENGTH=16384"
+     ```
+
+   - Windows or macOS app: move the context length slider in Ollama's settings to 16k.
+   - If you start Ollama yourself: `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`.
+3. Download the default model (about 3 GB; it uses about 4 GB of memory while loaded):
+
+   ```bash
+   ollama pull qwen3.5:4b
+   ```
+
+### Switch the chat to it
+
+Add these lines to `backend/.env` (or `export` them in the shell that runs the backend), then
+restart the backend:
+
+```
+ASSISTANT_MODE=ollama
+OLLAMA_MODEL=qwen3.5:4b            # optional: this is the default
+```
+
+To switch back, remove or change the `ASSISTANT_MODE` line (and `unset ASSISTANT_MODE OLLAMA_MODEL`
+if you exported them) and restart. A variable set in the shell wins over `.env`. Docker Compose does
+not pass these variables on, and `localhost` inside a container is not your computer, so run the
+backend as shown here.
+
+To try another model, `ollama pull` it and set `OLLAMA_MODEL` to its name. Its page on ollama.com
+must list `tools`; the agents cannot work without tool calling. `ollama ps` shows the loaded model,
+its context length and whether it runs on the GPU or the CPU.
+
+### What to expect
+
+On a laptop with no supported GPU (Intel Core Ultra 7 255H, 16 GB of memory), with the default model:
+
+- **A simple question took 35 to 50 seconds.** The model reads each prompt on the CPU, and a call to
+  an agent may take up to 3 minutes before it is cut off (longer than in sections 7 and 8).
+- **Booking did not finish.** A specialist agent starts no new call once its calls add up to more
+  than 30 seconds, so after about 110 seconds the chat said it could not check, and two such failures
+  in a row hand the chat to staff. To try booking on such a computer, use
+  `ASSISTANT_MODE=local-scripted` (section 6).
+- **Expect emergency guidance on ordinary messages.** The urgent check has 2 seconds (plan D50) and
+  the model did not answer in time. This is the safe behaviour; urgent keywords are still caught
+  without the model.
+- **A smaller model was not better.** `qwen3.5:2b` was no faster in a chat and gave wrong opening
+  hours.
+
+A computer with a GPU that Ollama supports should be much faster; that was not measured.
+
+A failed model call prints the same line as in
+[Why a model call failed](#why-a-model-call-failed). `connection_error` means that Ollama is not
+running, `http_404` that the model in `OLLAMA_MODEL` has not been pulled, and `timeout` that a call
+took longer than this mode's limit of 3 minutes (2 seconds for the urgent check).
+
+## 10. Tests
 
 ```bash
 # backend: real PostgreSQL and Redis (the suite recreates the test database schema)
@@ -310,5 +392,6 @@ The image check CI runs, locally: from the repository root,
   codes are sent by the backend, so those work.
 - The fake SMS memory is cleared when the backend restarts (`--reload` restarts it on a code change).
 - Local scripted mode books only the first open time of the first doctor in the demo data. For real
-  answers, see [Chat with the real model](#7-chat-with-the-real-model) or
-  [Chat with a free model through OpenRouter](#8-chat-with-a-free-model-through-openrouter).
+  answers, see [Chat with the real model](#7-chat-with-the-real-model),
+  [Chat with a free model through OpenRouter](#8-chat-with-a-free-model-through-openrouter) or
+  [Chat with a model on your computer](#9-chat-with-a-model-on-your-computer).

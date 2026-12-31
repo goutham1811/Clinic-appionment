@@ -17,6 +17,7 @@ from collections.abc import Callable
 from time import perf_counter
 from typing import Any
 
+import httpx
 import openai
 from assistant import nvidia
 from assistant.groq import GroqModel
@@ -94,12 +95,14 @@ def build(
     base_url: str = nvidia.NVIDIA_BASE_URL,
     model_name: str = nvidia.DEFAULT_NVIDIA_MODEL,
     extra_body: dict[str, Any] | None = None,
+    chat_timeout_s: float = CHAT_TIMEOUT_S,
+    http_client: httpx.Client | None = None,
 ) -> tuple[NvidiaModel, ModelClassifier]:
     """The agents' model and the pre-screen's classifier. Nothing is sent here.
 
-    ``app/openrouter_assistant.py`` passes its own address, model and request fields.
+    ``app/openrouter_assistant.py`` and ``app/ollama_assistant.py`` pass their own settings.
     """
-    client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0)
+    client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0, http_client=http_client)
 
     def model(timeout_s: float) -> NvidiaModel:
         settings: dict[str, Any] = {
@@ -115,4 +118,4 @@ def build(
         return NvidiaModel(lambda: GroqModel(client, model_name, **settings))
 
     # The pre-screen gives up on the classifier after this long (D50), so its request does too.
-    return model(CHAT_TIMEOUT_S), ModelClassifier(model(PrescreenConfig().classifier_timeout_s))
+    return model(chat_timeout_s), ModelClassifier(model(PrescreenConfig().classifier_timeout_s))
