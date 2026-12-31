@@ -81,6 +81,7 @@ class RunSink:
     returned_ids: set[str] = field(default_factory=set)  # ids the backend gave this turn
     urgent: bool = False  # a model raised reason "urgent": the server runs the urgent flow
     notices: list[str] = field(default_factory=list)  # server text the reply must keep
+    branch_choice: bool = False  # the patient's message only picks a branch: no model urgent
 
 
 Handler = Callable[["Session", dict[str, Any], RunSink], dict[str, Any]]
@@ -164,6 +165,9 @@ class ToolExecutor:
             args = {
                 k: v for k, v in args.items() if k not in ("priority", "branch_id", "source_agent")
             } | {"source_agent": agent}
+            if args.get("reason_code") == "urgent" and sink.branch_choice:
+                # Models see only the latest message, and the pre-screen has already read it.
+                return self._failed(agent, tool, "branch_choice_is_not_urgent")
         try:
             result = handler(session, args, sink)
             if tool == "create_handoff" and args.get("reason_code") == "urgent":
