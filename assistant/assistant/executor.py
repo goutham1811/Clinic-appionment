@@ -80,6 +80,7 @@ class RunSink:
     read_policies: set[str] = field(default_factory=set)
     returned_ids: set[str] = field(default_factory=set)  # ids the backend gave this turn
     urgent: bool = False  # a model raised reason "urgent": the server runs the urgent flow
+    notices: list[str] = field(default_factory=list)  # server text the reply must keep
 
 
 Handler = Callable[["Session", dict[str, Any], RunSink], dict[str, Any]]

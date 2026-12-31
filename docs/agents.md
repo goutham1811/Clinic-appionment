@@ -491,8 +491,9 @@ Each agent has a version (prompt plus allowlist) in `assistant/assistant/rollout
 percent is bucketed per session, a rollback or kill switch affects one agent only, and
 `assistant/agent_fingerprints.json` records each agent's fingerprint so CI can tell which agent's
 evals to run (`python -m assistant.ci_scope`). The request layout is a stable shared prefix and
-sorted tools first, then the agent text, then session context, then today's date, then the fenced
-patient message last. Tests: `assistant/tests/test_rollout.py` and `test_ci_scope.py`. Monitoring,
+sorted tools first, then the agent text, then session context, then today's date, then the clinic
+facts block (the branch in effect, every branch with its id, the ids kept from earlier turns, and
+the next 14 dates with their weekdays), then the fenced patient message last. Tests: `assistant/tests/test_rollout.py` and `test_ci_scope.py`. Monitoring,
 alerts and the outage steps are in `docs/runbook.md`.
 
 ## Issue #44: FAQ Agent live

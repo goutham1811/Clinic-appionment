@@ -8,7 +8,7 @@ from datetime import time
 import pytest
 from sqlalchemy import text
 
-from app.catalog import NotFoundError, resolve_price
+from app.catalog import NotFoundError, resolve_price, search_services
 from tests.factories import make_branch, make_doctor, make_service, make_shift, make_specialty
 
 
@@ -226,3 +226,14 @@ def test_catalog_reads_are_open_to_anonymous_visitors(client, clinic):
     assert client.get("/branches").status_code == 200
     assert client.get("/services").status_code == 200
     assert client.get(f"/doctors?branch_id={clinic['branch']}").status_code == 200
+
+
+@pytest.mark.parametrize("query", ["neurologist", "neurology"])
+def test_a_service_search_for_a_neurologist_finds_the_neurology_service(clinic, db, query):
+    # A patient says "neurologist", the specialty is named "Neurology".
+    with db.begin() as conn:
+        neuro = make_specialty(conn, "Neurology")
+        headache = make_service(conn, neuro, name="Neurology consultation", price="1000.00")
+    with db.connect() as conn:
+        found = search_services(conn, query)
+    assert [s["id"] for s in found] == [headache]
