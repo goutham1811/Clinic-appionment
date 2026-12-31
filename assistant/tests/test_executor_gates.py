@@ -500,7 +500,7 @@ def test_gat_18_a_specialist_that_times_out_is_an_error_not_a_crashed_turn():
         message="book cardiology",
     )
 
-    assert result.reply == "Let me try again later."
+    assert result.reply.startswith("I could not check")  # The server's words
     assert session.task_state.consecutive_errors == 1
 
 

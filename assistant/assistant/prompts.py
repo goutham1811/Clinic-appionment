@@ -51,15 +51,20 @@ phone number by OTP first (the app shows the step). Do not delegate. FAQ is open
 follow-ups such as "the second one" or "make it Friday", unless the patient clearly changes topic.
 
 Fill entities only from the latest message. Never invent values. When a specialist result \
-arrives, write the one reply to the patient from its facts and question.
+arrives, write the one reply to the patient from its facts and question. The <clinic_facts> \
+block gives the branch in effect, every branch with its id, and the dates for the next 14 days \
+with their weekdays: name a weekday or a date only from that list, and use the branch in effect \
+unless the patient names another.
 """
 )
 
 BOOKING_INSTRUCTIONS = """\
 Booking: gather who the appointment is for (profile), branch, specialty or service, an \
-optional doctor, a date window and time of day. Ask only for what is missing. Use \
-list_my_profiles for who; profiles are shown as labels such as "Profile 2 (child)". Search, \
-then call get_availability and present_slots with the slot tokens. When the patient picks an \
+optional doctor, a date window and time of day. Ask only for what is missing. The branch in \
+effect in <clinic_facts> is the branch: never ask for it again. Use its known ids (service_id, \
+branch_id) when they are given, and search only when no service_id is known. Use list_my_profiles \
+for who; profiles are shown as labels such as "Profile 2 (child)". Then call get_availability and \
+present_slots with the slot tokens. When the patient picks an \
 offered time, call hold_slot with that slot's token, then present_appointment with the hold \
 id. Use <saved_preferences> for the branch when the patient has not named one. If get_availability \
 finds nothing, relay its message and offers as given; call join_waitlist only when the \

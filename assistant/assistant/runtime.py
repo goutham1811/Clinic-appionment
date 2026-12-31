@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from .allowlists import ALLOWLISTS, BOOKING, ORCHESTRATOR
@@ -34,7 +35,7 @@ from .prompts import (
     RESCHEDULE_PROMPT,
 )
 from .rollout import AgentVersion, Rollout
-from .stub_backend import local_label
+from .stub_backend import BRANCH_TZ, local_label
 from .stub_handoffs import REASON_CODES
 from .tools import SUBMIT_RESULT, tools_for, tools_from
 from .urgent import release_for_resume
@@ -73,6 +74,12 @@ HANDOFF_CLOSED_REPLY = "Okay, I have closed your request to the branch team. How
 FALLBACK_REPLY = (
     "Sorry, I could not finish that. Please try again, or call the branch and we will help."
 )
+# Server-written when a specialist fails: the model's own wording is never shown.
+CHECK_FAILED_REPLY = "I could not check that just now. Please try again in a few minutes."
+CHECK_FAILED_HANDED_OFF = (
+    "I could not check that just now, so the branch team has been asked to follow up with you."
+)
+FACTS_DAYS = 14  # the date and weekday list every agent is given
 
 
 @dataclass(frozen=True)
@@ -104,6 +111,9 @@ class TaskState:
     clarifications: int = 0  # clarifying questions in a row; the third failure is a handoff (8.2)
     consecutive_errors: int = 0  # specialist failures in a row; two means a handoff (plan 8.6)
     language_note_shown: bool = False  # the English-only note is said once (LNG-04)
+    # Ids from the last successful lookup (service_id, branch_id), kept across turns so the
+    # Booking Agent does not search for them again.
+    ids: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -166,7 +176,48 @@ class TurnResult:
 # ------------------------------------------------------------------ prompts' context blocks
 
 
-def orchestrator_context(session: Session, message: str, now_label: str) -> str:
+def fourteen_days(now: datetime) -> list[date]:
+    today = now.astimezone(BRANCH_TZ).date()
+    return [today + timedelta(days=offset) for offset in range(FACTS_DAYS)]
+
+
+def resolve_branch(label: Any, branches: list[dict[str, Any]]) -> str | None:
+    """The branch id a name or an id means: "Riverside", "Riverside Branch" or "branch-1"."""
+    if not label:
+        return None
+    wanted = str(label).strip().lower()
+    for branch in branches:
+        name = branch["name"].lower()
+        if wanted in (str(branch["branch_id"]).lower(), name, name.removesuffix(" branch")):
+            return str(branch["branch_id"])
+    return None
+
+
+def clinic_facts(
+    branches: list[dict[str, Any]], in_effect: str | None, ids: dict[str, str], now: datetime
+) -> str:
+    """The branch in effect, every branch with its id, the ids kept from earlier turns, and the
+    fourteen days from today with their weekdays. Server-authored, given to every agent."""
+    listed = "; ".join(f"{b['branch_id']} ({b['name']})" for b in branches)
+    effect = next(
+        (f"{b['branch_id']} ({b['name']})" for b in branches if str(b["branch_id"]) == in_effect),
+        "none",
+    )
+    known = [
+        f"{key}={ids[key]}"
+        for key in ("service_id", "branch_id")
+        if key in ids and (key != "branch_id" or ids[key] == in_effect)
+    ]
+    days = "; ".join(f"{day:%Y-%m-%d} {day:%A}" for day in fourteen_days(now))
+    return fence(
+        "clinic_facts",
+        f"branch in effect: {effect}; branches: {listed}; "
+        f"known ids: {'; '.join(known) or 'none'}; "
+        f"the next {FACTS_DAYS} dates with weekdays: {days}",
+    )
+
+
+def orchestrator_context(session: Session, message: str, now_label: str, facts: str = "") -> str:
     state = session.task_state
     summary = (
         f"active_agent={state.active_agent or 'none'};"
@@ -182,6 +233,7 @@ def orchestrator_context(session: Session, message: str, now_label: str) -> str:
         f'<session verified="{str(session.authenticated).lower()}"/>\n'
         f"<task_state>{summary}{waiting}</task_state>\n"
         f"<today>{now_label}</today>\n"
+        f"{facts + chr(10) if facts else ''}"
         f"{fence('patient_message', message)}"
     )
 
@@ -192,6 +244,7 @@ def specialist_context(
     message: str,
     now_label: str,
     preferences: dict[str, str] | None = None,
+    facts: str = "",
 ) -> str:
     entities = {**state.entities, **brief.entities.model_dump(exclude_none=True)}
     offered = "; ".join(f"{i}. {s['slot_token']} ({s['label']})" for i, s in enumerate(
@@ -203,6 +256,7 @@ def specialist_context(
         f"<task_state>offered_times: {offered}; hold_id: {state.hold_id or 'none'};"
         f" {fence('last_question', state.last_question or 'none')}</task_state>\n"
         f"<today>{now_label}</today>\n"
+        f"{facts + chr(10) if facts else ''}"
         f"{fence('patient_message', message)}"
     )
 
@@ -283,6 +337,7 @@ def run_turn(
     session: Session,
     message: str,
     config: Config = Config(),  # noqa: B008  (frozen dataclass)
+    selected_branch: str | None = None,  # the Branch box above the chat
 ) -> TurnResult:
     if session.authenticated and backend.open_handoff(session):
         return _handoff_open_turn(backend, session, message)
@@ -296,6 +351,12 @@ def run_turn(
     now_label = local_label(backend.now())
     delegations = 0
     unavailable_agent: str | None = None
+    specialist_failed = False
+    branches = backend.list_branches(session)["branches"]
+    selected = None if selected_branch is None else str(selected_branch)
+    # A branch named in chat wins over the Branch box for the rest of the conversation.
+    in_effect = resolve_branch(session.task_state.entities.get("branch"), branches) or selected
+    facts = clinic_facts(branches, in_effect, session.task_state.ids, backend.now())
     outcomes: list[tuple[str, str]] = []
     redactor = Redactor(backend.private_terms(session))
 
@@ -314,7 +375,7 @@ def run_turn(
         return reply
 
     def delegate(sess: Session, args: dict[str, Any], run_sink: RunSink) -> dict[str, Any]:
-        nonlocal delegations, unavailable_agent
+        nonlocal delegations, unavailable_agent, specialist_failed
         if delegations >= config.max_delegations:
             return {"error": "delegation_limit_reached"}
         delegations += 1
@@ -347,9 +408,12 @@ def run_turn(
             config,
             backend,
             versions[brief.agent],
+            selected_branch=selected,
         )
         outcomes.append((brief.agent, result.status))
         _update_task_state(sess.task_state, brief, result, run_sink)
+        if result.status == "error":
+            specialist_failed = True
         if result.status == "handoff_needed" and not run_sink.urgent:
             return _handoff_from_specialist(executor, sess, brief.agent, result, run_sink)
         if result.status == "error":
@@ -363,7 +427,7 @@ def run_turn(
     executor.register("delegate", delegate)
 
     messages: list[dict[str, Any]] = [
-        {"role": "user", "content": orchestrator_context(session, message, now_label)}
+        {"role": "user", "content": orchestrator_context(session, message, now_label, facts)}
     ]
     route: str | None = None
     reply_text = FALLBACK_REPLY
@@ -393,8 +457,13 @@ def run_turn(
     if sink.urgent:
         reply_text = _urgent_reply(backend, session, sink)
     else:
+        if specialist_failed:  # A failed check is never described in the model's words
+            reply_text = CHECK_FAILED_HANDED_OFF if sink.handoff else CHECK_FAILED_REPLY
         reply_text = _scrub_ids(reply_text, sink.returned_ids)
         reply_text = _count_clarification(executor, session, sink, route or "reply", reply_text)
+        for notice in sink.notices:  # the server's no-cover message is never dropped
+            if notice not in reply_text:
+                reply_text = f"{reply_text}\n\n{notice}"
         reply_text = _language_reply(
             backend,
             session,
@@ -645,22 +714,31 @@ def run_specialist(
     config: Config,
     backend: Any,
     version: AgentVersion | None = None,
+    selected_branch: str | None = None,
 ) -> AgentResult:
     agent = brief.agent
     if agent not in config.live_agents:
         return AgentResult(status="done", facts=[f"stub: the {agent} agent is not built yet"])
+    branches = backend.list_branches(session)["branches"]
     preferences = (
-        safe_preferences(
-            backend.preferences(session),
-            {b["branch_id"] for b in backend.list_branches(session)["branches"]},
-        )
+        safe_preferences(backend.preferences(session), {b["branch_id"] for b in branches})
         if config.memory_enabled
         else {}
     )
+    state = session.task_state
+    # The branch in effect: named in this message, then named earlier, then the Branch box, then
+    # the saved branch. The Booking Agent is never asked for a branch already in effect.
+    in_effect = (
+        resolve_branch(brief.entities.branch, branches)
+        or resolve_branch(state.entities.get("branch"), branches)
+        or (None if selected_branch is None else str(selected_branch))
+        or resolve_branch(preferences.get("preferred_branch"), branches)
+    )
     if agent == BOOKING:
-        asked = _ask_branch(backend, session, brief, preferences)
+        asked = _ask_branch(in_effect, branches)
         if asked is not None:
             return asked  # plan 9.2: which branch, when not clear or saved; no model call needed
+    facts = clinic_facts(branches, in_effect, state.ids, backend.now())
 
     ui_from = len(sink.ui)
     pending_before = sink.pending_action
@@ -668,7 +746,7 @@ def run_specialist(
         {
             "role": "user",
             "content": specialist_context(
-                brief, session.task_state, message, now_label, preferences
+                brief, session.task_state, message, now_label, preferences, facts
             ),
         }
     ]
@@ -722,22 +800,30 @@ def run_specialist(
                     ui=sink.ui[ui_from:],
                 )
             outcome = executor.call(agent, session, use.name, use.input, sink)
+            _remember_lookup(state, sink, use.name, use.input, outcome)
             results.append(tool_result_block(use.id, outcome))
         messages.append({"role": "user", "content": results})
     return error_result("the agent ran out of tool rounds")
 
 
-def _ask_branch(
-    backend: Any, session: Session, brief: Brief, preferences: dict[str, str]
-) -> AgentResult | None:
-    known = (
-        brief.entities.branch
-        or session.task_state.entities.get("branch")
-        or preferences.get("preferred_branch")
-    )
-    if known:
+def _remember_lookup(
+    state: TaskState, sink: RunSink, tool: str, args: dict[str, Any], outcome: dict[str, Any]
+) -> None:
+    """A slot lookup that worked keeps its service and branch ids for the next turn,
+    and a no-cover answer's message is kept for the reply: the server says it, not the model."""
+    if tool != "get_availability" or "error" in outcome:
+        return
+    if args.get("service_id") and args.get("branch_id"):
+        state.ids["service_id"] = str(args["service_id"])
+        state.ids["branch_id"] = str(args["branch_id"])
+    if outcome.get("reason") == "no_cover_at_requested_time" and outcome.get("message"):
+        sink.notices.append(outcome["message"])
+
+
+def _ask_branch(in_effect: str | None, branches: list[dict[str, Any]]) -> AgentResult | None:
+    if in_effect:
         return None
-    names = " or ".join(b["name"] for b in backend.list_branches(session)["branches"])
+    names = " or ".join(b["name"] for b in branches)
     return AgentResult(
         status="needs_input",
         facts=["The branch is not stated and not saved."],
@@ -757,6 +843,8 @@ def _update_task_state(state: TaskState, brief: Brief, result: AgentResult, sink
     if result.status in ("handoff_needed", "error"):
         state.active_agent = None
         return
+    if brief.entities.service and brief.entities.service != state.entities.get("service"):
+        state.ids.pop("service_id", None)  # a different service: its kept id no longer applies
     state.active_agent = brief.agent
     state.entities |= brief.entities.model_dump(exclude_none=True, exclude={"slot_choice"})
     if sink.shown_slots:

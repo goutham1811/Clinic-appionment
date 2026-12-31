@@ -100,7 +100,7 @@ def test_an_oversized_result_is_rejected_and_reported_as_an_error():
 
     seen = model.requests[2].messages[-1]["content"][0]["content"]
     assert '"status": "error"' in seen
-    assert result.reply == "Sorry, something went wrong."
+    assert result.reply.startswith("I could not check")  # The server's words, not the model's
 
 
 def test_tool_rounds_are_bounded():
@@ -120,7 +120,7 @@ def test_tool_rounds_are_bounded():
     )
 
     assert '"status": "error"' in model.requests[-1].messages[-1]["content"][0]["content"]
-    assert result.reply.startswith("Sorry")
+    assert result.reply.startswith("I could not check")  # The server's words
     assert model.remaining == 0
 
 

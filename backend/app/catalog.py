@@ -6,6 +6,7 @@ These are the read methods every agent shares (``list_branches``, ``search_servi
 paraphrases them. The price shown for a doctor is resolved in one place, ``resolve_price``.
 """
 
+import re
 from decimal import Decimal
 from typing import Any
 
@@ -22,6 +23,12 @@ class NotFoundError(LookupError):
 def money(value: Decimal) -> str:
     """Prices travel as strings so no client rounds them: ``"700.00"``."""
     return f"{value:.2f}"
+
+
+def _specialty_spelling(value: str) -> str:
+    """A patient says "neurologist" for the "Neurology" specialty: the catalog spells the
+    specialty with "-ology", so a "-ologist" word is searched as its "-ology" name."""
+    return re.sub(r"ologists?\b", "ology", value, flags=re.IGNORECASE)
 
 
 def _like(value: str) -> str:
@@ -95,7 +102,7 @@ def search_services(
     params: dict[str, Any] = {"limit": MAX_RESULTS}
     if query:
         sql += " AND (s.name ILIKE :q ESCAPE '!' OR sp.name ILIKE :q ESCAPE '!')"
-        params["q"] = _like(query.strip())
+        params["q"] = _like(_specialty_spelling(query.strip()))
     if specialty:
         sql += " AND lower(sp.name) = lower(:specialty)"
         params["specialty"] = specialty.strip()

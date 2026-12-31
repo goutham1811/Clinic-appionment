@@ -9,6 +9,7 @@ has one pending hold at a time. Identity comes from the session, never from a to
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
@@ -147,6 +148,11 @@ MAX_RESCHEDULES = 2
 RESCHEDULE_CUTOFF = timedelta(hours=2)
 
 
+def _specialty_spelling(value: str) -> str:
+    """ "neurologist" is the "Neurology" specialty (the real catalog does the same, catalog.py)."""
+    return re.sub(r"ologists?\b", "ology", value)
+
+
 def local_label(start_utc: datetime) -> str:
     """Full date, weekday and branch timezone: the overnight shift crosses midnight."""
     local = start_utc.astimezone(BRANCH_TZ)
@@ -195,11 +201,12 @@ class StubBackend(HandoffDesk):
         return {"branches": [{"branch_id": k, "name": v} for k, v in BRANCHES.items()]}
 
     def search_services(self, session: Session, query: str, specialty: str | None = None):
-        wanted = (specialty or query).lower()
+        wanted = _specialty_spelling((specialty or query).lower())
+        typed = _specialty_spelling(query.lower())
         found = [
             {"service_id": f"svc-{slug}", "name": f"{name} consultation", "specialty": name}
             for slug, name, *_ in SPECIALTIES
-            if wanted in name.lower() or wanted in slug or query.lower() in name.lower()
+            if wanted in name.lower() or wanted in slug or typed in name.lower()
         ]
         return {"services": found}
 
@@ -400,7 +407,7 @@ class StubBackend(HandoffDesk):
             name = next(s[1] for s in SPECIALTIES if s[0] == slug)
             return {
                 "slots": [],
-                "reason": "no_cover_at_hour",
+                "reason": "no_cover_at_requested_time",
                 "message": f"{name} has no doctors at that hour.",
                 "offers": ["other_times", "handoff"],
             }

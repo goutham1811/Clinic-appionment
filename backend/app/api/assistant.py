@@ -309,6 +309,7 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
                     disabled_agents=frozenset({"reschedule", "cancellation"}),
                     rollout=state.rollout,
                 ),
+                selected_branch=str(body.branch_id),  # the Branch box above the chat
             )
             if holder["turn"].unavailable_agent:
                 return unavailable("agent_disabled", ran=holder["turn"])

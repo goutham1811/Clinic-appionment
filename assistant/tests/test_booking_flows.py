@@ -227,7 +227,7 @@ def test_e2e_04_a_3am_request_for_a_day_shift_specialty_gets_a_plain_no_cover_an
     run_turn(model=model, backend=backend, session=session, message="cardiologist at 3 AM")
 
     found = last_tool_result(model.requests[3 - 1])  # the get_availability result
-    assert found["slots"] == [] and found["reason"] == "no_cover_at_hour"
+    assert found["slots"] == [] and found["reason"] == "no_cover_at_requested_time"
     assert "no doctors" in found["message"] and "Cardiology" in found["message"]
     assert "waitlist" not in found["offers"]  # a waitlist cannot fix a missing shift
 
