@@ -110,6 +110,12 @@ def create_app(
             model_api_key("openrouter", "OPENROUTER_API_KEY"), settings.openrouter_model
         )
         assistant_classifier = assistant_classifier or classifier
+    elif settings.assistant_mode == "ollama" and assistant_model is None:
+        # Local only, models on this computer only (Settings checks both). No key.
+        from app import ollama_assistant
+
+        assistant_model, classifier = ollama_assistant.build(settings.ollama_model)
+        assistant_classifier = assistant_classifier or classifier
     app.state.assistant_model = assistant_model
     app.state.assistant_classifier = assistant_classifier
     # The pre-screen's breaker, full-card list and outage record, shared by every worker (#118).

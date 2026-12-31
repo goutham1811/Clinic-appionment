@@ -59,9 +59,13 @@ class Settings(BaseSettings):
     # NVIDIA_API_KEY in its shell (create_app checks it); the worker and the scripts do not.
     # "openrouter": a free model for testing the chat (app/openrouter_assistant.py). Local only. The
     # server needs OPENROUTER_API_KEY in its shell, in the same way.
-    assistant_mode: Literal["", "local-scripted", "nvidia", "openrouter"] = ""
+    # "ollama": a model running in Ollama on this computer (app/ollama_assistant.py). Local only,
+    # no key.
+    assistant_mode: Literal["", "local-scripted", "nvidia", "openrouter", "ollama"] = ""
     # The model of the "openrouter" mode. Its page lists it as free, with tool calling (2026-12-24).
     openrouter_model: str = "nvidia/nemotron-3.5-lightning:free"
+    # The model of the "ollama" mode. It must support tool calling; pull it first.
+    ollama_model: str = "qwen3.5:4b"
     # MSG91 (sms_provider="msg91"). All three come from the environment, never the repo. The auth
     # key is a secret. Template ids are the DLT-approved ids, keyed by catalog key
     # (app/notifications/templates.py), e.g. MSG91_TEMPLATE_IDS='{"login_otp": "..."}'.
@@ -131,6 +135,18 @@ class Settings(BaseSettings):
             raise ValueError(
                 "OPENROUTER_MODEL must be one model id that ends in ':free': "
                 "this mode uses free models only"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def ollama_uses_local_models_only(self) -> "Settings":
+        # Ollama runs a tag ending in "cloud" (":cloud", ":120b-cloud") on its own servers.
+        if self.assistant_mode == "ollama" and not re.fullmatch(
+            r"(?!.*cloud$)\S+", self.ollama_model, re.IGNORECASE
+        ):
+            raise ValueError(
+                "OLLAMA_MODEL must name one model that runs on this computer, "
+                "not an Ollama cloud model"
             )
         return self
 
