@@ -766,24 +766,24 @@ test.describe("keyboard only (NFR-17)", () => {
 });
 
 test.describe("session end and late answers", () => {
-  for (const [what, route, act] of [
-    ["a report", "reports", async (page, api) => {
+  for (const [what, route, failures, act] of [
+    ["a report", "reports", [R.failed], async (page, api) => {
       await expect(card(page, "Clinic North")).toBeVisible();
       api.expire = true;
       await button(page, R.show).click();
     }],
-    ["an audit filter", "audit", async (page, api) => {
+    ["an audit filter", "audit", [A.failed, A.failedAgain], async (page, api) => {
       await expect(entries(page)).toHaveCount(5);
       api.expire = true;
       await button(page, A.show).click();
     }],
-    ["a shift change", "doctors", async (page, api) => {
+    ["a shift change", "doctors", [T.common.loadFailed], async (page, api) => {
       const form = await openShift(page);
       await form.getByLabel(D.fieldShift).selectOption(OVERNIGHT);
       api.expire = true;
       await button(form, T.common.save).click();
     }],
-    ["the monitoring page", "monitoring", async (page, api) => {
+    ["the monitoring page", "monitoring", [M.failed], async (page, api) => {
       // Wait for both prior loads so no leftover 401 detaches the link before it is clicked.
       await expect(page.getByRole("list", { name: M.countsLabel })).toBeVisible();
       await goTo(page, "reports");
@@ -800,10 +800,12 @@ test.describe("session end and late answers", () => {
       api.expire = false;
       await signInAgain(page);
       await goTo(page, route);
+      // Absence holds trivially while the page is still loading, so wait for the load to settle first.
+      await expect(page.getByText(T.common.loading)).toHaveCount(0);
+      for (const words of failures) await expect(page.getByText(words)).toHaveCount(0);
       await expect(alert(page)).toHaveText("");
       await expect(status(page)).toHaveText("");
       await expect(shiftForm(page)).toHaveCount(0);
-      await expect(page.getByText(T.common.loadFailed)).toHaveCount(0);
     });
 
   for (const [what, route, call, act] of [
