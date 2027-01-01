@@ -47,7 +47,9 @@ PENDING_REPLY = (
     "Check the details and press Confirm to book it."
 )
 _NEGATED = re.compile(
-    r"\b(?:not|never|\w+n't)\s+(?:yet\s+)?(?:been\s+)?(?:booked|confirmed|scheduled)\b", re.I
+    r"\b(?:not|never|\w+n't)\s+(?:(?:yet|been|successfully)\s+)*"
+    r"(?:held|reserved|booked|confirmed|scheduled)\b",
+    re.I,
 )
 _CLAIM = re.compile(r"\b(?:booked|confirmed|scheduled)\b|\ball set\b", re.I)
 PENDING_REPLIES = {
@@ -755,7 +757,7 @@ def claims_changed(text: str) -> bool:
 def claims_without_hold(text: str, *, earlier_visit: bool) -> bool:
     """A reply that reports a hold or booking when nothing is pending. ``earlier_visit``: the
     account has an upcoming appointment the reply may be talking about."""
-    text = _SLOT_TAKEN.sub("", text.replace("\u2019", "'"))
+    text = _NEGATED.sub("", _SLOT_TAKEN.sub("", text.replace("\u2019", "'")))
     patterns = (_NEW_HOLD_CLAIM,) if earlier_visit else (_NEW_HOLD_CLAIM, _DONE_CLAIM)
     return any(_reports(pattern, text) for pattern in patterns)
 
