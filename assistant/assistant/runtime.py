@@ -63,6 +63,32 @@ _CHANGE_NEGATED = re.compile(
     re.I,
 )
 _CHANGE_CLAIM = re.compile(r"\b(?:cancell?ed|rescheduled|moved|changed)\b|\ball set\b", re.I)
+# With nothing pending, "held" or "I booked it" is never true: only a hold holds a time, and only
+# the Confirm button books one. "It is booked" can be true of an earlier appointment.
+NOTHING_HELD_REPLY = (
+    "No new time is held or booked for you yet. Choose a time, then press Confirm to book it."
+)
+_ADVERBS = r"(?:(?:now|already|just|also|successfully|temporarily|all)\s+)*"
+# Not a bare "are": "Appointments are scheduled in blocks" is clinic information, not a report.
+_BEING = r"(?:\b(?:is|been)|'s|\byou(?:'re| are))\s+" + _ADVERBS
+_NEW_HOLD_CLAIM = re.compile(
+    rf"\b(?:i|we)(?:'ve| have)?\s+{_ADVERBS}(?:held|reserved|booked)\b"
+    rf"|{_BEING}(?:held|reserved)\b",
+    re.I,
+)
+_DONE_CLAIM = re.compile(
+    rf"{_BEING}(?:booked|confirmed|scheduled)\b"
+    r"(?!\s+by\s+(?:someone|another)|\s+(?:only\s+)?(?:after|when|once)\s+you\b)"
+    r"|\b(?:booking|appointment)\s+(?:booked|confirmed)\b|\ball set\b",
+    re.I,
+)
+# Words earlier in the same clause that make it a condition or a denial, not a report.
+_NOT_A_REPORT = re.compile(
+    r"\b(?:nothing|no|none|neither|nor|once|after|when|if|whether|until|before|unless)\b", re.I
+)
+_SLOT_TAKEN = re.compile(
+    r"\b(?:time|slot)\s+(?:is|has been|was)\s+already\s+(?:booked|held|reserved)\b", re.I
+)
 SPECIALIST_PROMPTS = {
     "booking": BOOKING_PROMPT,
     "reschedule": RESCHEDULE_PROMPT,
@@ -457,6 +483,13 @@ def run_turn(
                 reply_text = PENDING_REPLY  # gate: never say booked before the backend confirms
             elif pending_type in PENDING_REPLIES and claims_changed(reply_text):
                 reply_text = PENDING_REPLIES[pending_type]  # same gate for a cancel or a move
+            elif pending_type is None:
+                # A booking turn that ended with no hold cannot be reporting an earlier visit.
+                earlier_visit = not any(
+                    agent == BOOKING for agent, _ in outcomes
+                ) and backend.has_upcoming_appointment(session)
+                if claims_without_hold(reply_text, earlier_visit=earlier_visit):
+                    reply_text = NOTHING_HELD_REPLY
             break
         results = []
         for use in reply.tool_uses:
@@ -659,6 +692,18 @@ def claims_booked(text: str) -> bool:
 def claims_changed(text: str) -> bool:
     """A reply that says a cancellation or move is done."""
     return bool(_CHANGE_CLAIM.search(_CHANGE_NEGATED.sub("", text)))
+
+
+def claims_without_hold(text: str, *, earlier_visit: bool) -> bool:
+    """A reply that reports a hold or booking when nothing is pending. ``earlier_visit``: the
+    account has an upcoming appointment the reply may be talking about."""
+    text = _SLOT_TAKEN.sub("", text.replace("\u2019", "'"))
+    patterns = (_NEW_HOLD_CLAIM,) if earlier_visit else (_NEW_HOLD_CLAIM, _DONE_CLAIM)
+    return any(
+        not _NOT_A_REPORT.search(re.split(r"[.,;:!?()\n]", text[: match.start()])[-1])
+        for pattern in patterns
+        for match in pattern.finditer(text)
+    )
 
 
 def _pending_type(backend: Any, session: Session) -> str | None:

@@ -667,6 +667,14 @@ class StubBackend(HandoffDesk):
         self._expire_holds()
         return self._pending_for(session.account_id)
 
+    def has_upcoming_appointment(self, session: Session) -> bool:
+        return session.authenticated and any(
+            a.account_id == session.account_id
+            and a.status == "confirmed"
+            and a.start_utc > self.now()
+            for a in self._appointments.values()
+        )
+
     def reschedule_count(self, appointment_id: str) -> int:
         return self._appointments[appointment_id].reschedule_count
 

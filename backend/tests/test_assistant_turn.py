@@ -279,6 +279,23 @@ def test_the_confirm_button_endpoint_books_the_card_and_typed_text_does_not(rig_
     assert count(db, "SELECT count(*) FROM appointments") == 1
 
 
+def test_gat_07_booked_wording_needs_a_real_appointment(rig_for, clinic, db):
+    """GAT-07: a live run was told "The first time slot is booked" with nothing in the database."""
+    false_claim = "The first time slot is booked."
+    true_claim = "Your appointment is booked."
+    rig = rig_for([say(false_claim), *booking_script(clinic), say(true_claim)])
+    patient = rig.patient()
+
+    assert text_of(rig.events("book the first one", patient.headers)) == (
+        "No new time is held or booked for you yet. Choose a time, then press Confirm to book it."
+    )
+    assert count(db, "SELECT count(*) FROM appointments") == 0
+
+    [card] = cards(rig.events("book me", patient.headers))
+    assert rig.post(f"/holds/{card['id']}/confirm", patient.headers).status_code == 200
+    assert text_of(rig.events("is it booked?", patient.headers)) == true_claim
+
+
 def test_the_model_never_sees_a_name_or_a_phone(rig_for, clinic):
     rig = rig_for(booking_script(clinic, profile_label="Profile 2 (child)"))
     patient = rig.patient(child=True)

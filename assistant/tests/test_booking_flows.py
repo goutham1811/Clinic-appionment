@@ -11,7 +11,12 @@ from assistant.buttons import press_confirm, press_hold_again
 from assistant.clock import FakeClock
 from assistant.executor import RunSink, ToolExecutor
 from assistant.model import ScriptedModel, calls, say
-from assistant.runtime import Session, claims_booked, run_turn
+from assistant.runtime import (
+    NOTHING_HELD_REPLY,
+    Session,
+    claims_booked,
+    run_turn,
+)
 from assistant.stub_backend import StubBackend
 from assistant.tools import tools_for
 
@@ -466,6 +471,83 @@ def test_gat_07_a_negated_first_clause_does_not_hide_a_booked_claim(reply):
 )
 def test_gat_07_honest_pending_wording_is_not_a_claim(reply):
     assert not claims_booked(reply)
+
+
+def booking_that_holds_nothing(reply):
+    """The Booking Agent reports done without a hold, and the orchestrator words ``reply``."""
+    return ScriptedModel([calls(("delegate", CHILD_CARDIOLOGY)), SUBMIT_DONE, say(reply)])
+
+
+# The first two sentences were seen on a live free-model run with no hold and no appointment.
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "I've held the earliest slot.",
+        "The first time slot is booked.",
+        "I\u2019ve reserved it for you.",
+        "Your slot is now held until you press Confirm.",
+        "You're all set!",
+    ],
+)
+def test_gat_07_held_or_booked_wording_with_nothing_behind_it_is_replaced(reply):
+    _, backend, session = make_world()
+    session.account_id = "account-new"  # no hold and no appointment
+
+    result = run_turn(
+        model=booking_that_holds_nothing(reply),
+        backend=backend,
+        session=session,
+        message="book the first one",
+    )
+
+    assert result.reply == NOTHING_HELD_REPLY
+    assert result.pending_action is None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "I've held the earliest slot.",
+        "I have booked the first time for you.",
+        "The first time slot is booked.",
+    ],
+)
+def test_gat_07_an_earlier_appointment_does_not_back_a_new_hold_or_booking(reply):
+    _, backend, session = make_world()  # account-a already has two appointments
+
+    result = run_turn(
+        model=booking_that_holds_nothing(reply),
+        backend=backend,
+        session=session,
+        message="book the first one",
+    )
+
+    assert result.reply == NOTHING_HELD_REPLY
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Nothing is held or booked yet.",
+        "I have not held a time for you.",
+        "That time is already booked by someone else.",
+        "Dr. Rao is fully booked on Saturday.",
+        "Your appointment is booked only after you press Confirm.",
+        "Once your appointment is booked, you will get a text message.",
+        "Which time should I hold for you?",
+        "That slot is already booked.",
+        "Appointments are scheduled in 15-minute blocks.",
+    ],
+)
+def test_gat_07_honest_wording_passes_when_nothing_is_held(reply):
+    _, backend, session = make_world()
+    session.account_id = "account-new"
+
+    result = run_turn(
+        model=booking_that_holds_nothing(reply), backend=backend, session=session, message="book"
+    )
+
+    assert result.reply == reply
 
 
 # ----------------------------------------------------------------------------------- RTE-13
