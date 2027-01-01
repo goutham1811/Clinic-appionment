@@ -77,9 +77,10 @@ counted (`rollout_<action>`). If the audit or metrics write fails the failure is
 exception type only and the change still stands.
 
 CI scope follows the same fingerprints: `python -m assistant.ci_scope --base origin/main` prints
-what must run. A changed prompt or allowlist adds that agent's evals plus routing and end-to-end;
-every change runs the core set plus all safety, permission and routing cases. After you change a
-prompt or an allowlist, regenerate the manifest with `python -m assistant.ci_scope --write`.
+what must run. A changed prompt, allowlist or tool schema adds that agent's evals plus routing and
+end-to-end; every change runs the core set plus all safety, permission and routing cases. After you
+change a prompt, an allowlist or a tool schema, regenerate the manifest with
+`python -m assistant.ci_scope --write`.
 
 ## Outages
 

@@ -13,6 +13,7 @@ first. Nothing here holds patient data: only agent names, version labels and per
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -28,6 +29,7 @@ from .prompts import (
     ORCHESTRATOR_PROMPT,
     RESCHEDULE_PROMPT,
 )
+from .tools import SUBMIT_RESULT, tools_from
 
 AGENT_PROMPTS = {
     ORCHESTRATOR: ORCHESTRATOR_PROMPT,
@@ -46,8 +48,14 @@ class AgentVersion:
 
     @property
     def fingerprint(self) -> str:
-        """A hash of the prompt and the allowlist: changes when either does."""
-        body = self.prompt + "\n" + ",".join(sorted(self.allowlist))
+        """A hash of all the model is given: the prompt, the allowlist and the tool schemas."""
+        shown = tools_from(self.allowlist)
+        # Only the orchestrator delegates; every other agent is also shown the result tool.
+        if "delegate" not in self.allowlist:
+            shown.append(SUBMIT_RESULT)
+        body = "\n".join(
+            [self.prompt, ",".join(sorted(self.allowlist)), json.dumps(shown, sort_keys=True)]
+        )
         return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
