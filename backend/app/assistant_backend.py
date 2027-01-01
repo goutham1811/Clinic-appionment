@@ -332,6 +332,20 @@ class RealBackend:
                 {"a": int(session.account_id), "now": self.now()},
             ).scalar_one()
 
+    def changes_made(self, session: Any) -> set[str]:
+        if not session.authenticated:
+            return set()
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT bool_or(status = 'cancelled') AS cancellation, "
+                    "bool_or(reschedule_count > 0) AS reschedule FROM appointments "
+                    "WHERE account_id = :a AND end_at > :now"
+                ),
+                {"a": int(session.account_id), "now": self.now()},
+            ).one()
+        return {kind for kind, made in row._mapping.items() if made}
+
     # Joins for the presentation tools. They never reach the model.
 
     def describe_slot(self, session: Any, slot_token: str) -> dict[str, str] | None:
