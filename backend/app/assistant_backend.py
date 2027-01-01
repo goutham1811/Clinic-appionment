@@ -80,8 +80,8 @@ class RealBackend:
         self._turn_branch: dict[str, str] = {}
         self._turn_urgent_counted: set[str] = set()
 
-    def set_turn_branch(self, session: Any, branch_id: int) -> None:
-        """The branch the patient picked in the chat; a handoff the model opens defaults to it."""
+    def set_turn_branch(self, session: Any, branch_id: int | str) -> None:
+        """The branch in effect in the chat; a handoff the model opens defaults to it."""
         self._turn_branch[str(session.session_id)] = str(branch_id)
 
     def end_turn(self, session: Any) -> None:

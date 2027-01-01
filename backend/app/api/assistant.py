@@ -164,7 +164,7 @@ def _card(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _events(result, turn) -> list[dict[str, Any]]:
+def _events(result, turn, sent_branch: int) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     notice = result.prescreen.notice
     reply = result.reply
@@ -185,6 +185,8 @@ def _events(result, turn) -> list[dict[str, Any]]:
     if turn is not None and not result.urgent:
         if any(r.reason == "unauthenticated" for r in turn.rejections):
             events.append({"type": "otp_required"})
+    if turn is not None and turn.branch_id is not None and int(turn.branch_id) != sent_branch:
+        events.append({"type": "branch", "branch_id": int(turn.branch_id)})
     return events
 
 
@@ -279,9 +281,10 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
             reason == "rollout_unavailable"
         )  # a switch set on purpose is not a failure
         holder["status"] = reason
-        offer = {"type": "handoff_offer", "branch_id": body.branch_id, "reason_code": "agent_error"}
+        branch_id = int(ran.branch_id) if ran and ran.branch_id else body.branch_id
+        offer = {"type": "handoff_offer", "branch_id": branch_id, "reason_code": "agent_error"}
         holder["turn"] = TurnResult(
-            reply=_unavailable_message(state.engine, body.branch_id),
+            reply=_unavailable_message(state.engine, branch_id),
             route="reply",
             ui=[offer],
             pending_action=None,
@@ -292,6 +295,7 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
             versions=ran.versions if ran else {},
             tool_errors=ran.tool_errors if ran else [],
             tool_calls=ran.tool_calls if ran else {},
+            branch_id=ran.branch_id if ran else None,
         )
         return holder["turn"]
 
@@ -348,7 +352,7 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
         state.anonymous_caps.mark_language_note(session.session_id)
     for item in turn.ui if turn is not None else []:
         if item.get("type") == "handoff_offer":
-            item.setdefault("branch_id", body.branch_id)
+            item.setdefault("branch_id", int(turn.branch_id or body.branch_id))
     monitor.record_turn(
         session_hash=session_hash(session.session_id),
         result=turn,
@@ -377,5 +381,5 @@ def assistant_turn(body: TurnRequest, request: Request) -> Response:
         result.urgent,
         session.authenticated,
     )
-    events = _events(result, turn)
+    events = _events(result, turn, body.branch_id)
     return _respond(request, events)

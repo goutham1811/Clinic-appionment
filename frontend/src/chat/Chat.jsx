@@ -88,8 +88,9 @@ export default function Chat({ active = true, onVerified, onSessionEnded, onAnsw
         setItems((list) => [...list, { key: replyKey, role: "assistant", text: "", chips: [] }]);
       }
     };
+    const sent = branchId;
     try {
-      await sendTurn(text, branchId, (event) => {
+      await sendTurn(text, sent, (event) => {
         if (!live()) return;
         if (event.type === "progress") setProgress(event.text);
         else if (event.type === "text") {
@@ -102,6 +103,8 @@ export default function Chat({ active = true, onVerified, onSessionEnded, onAnsw
         } else if (event.type === "ui") add({ role: "ui", component: event.component });
         else if (event.type === "emergency") add({ role: "emergency", text: event.text });
         else if (event.type === "otp_required") setNeedOtp(text);
+        // A pick made while the reply was on its way is newer than this answer.
+        else if (event.type === "branch") setBranchId((now) => (now === sent ? event.branch_id : now));
       });
     } catch (err) {
       if (!live()) return;

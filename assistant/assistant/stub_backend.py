@@ -387,6 +387,9 @@ class StubBackend(HandoffDesk):
         self._require_verified(session)
         self._preferences.pop(session.account_id, None)
 
+    def set_turn_branch(self, session: Session, branch_id: str) -> None:
+        """The stub has one phone for every branch, so there is nothing to remember."""
+
     def branch_phones(self, session: Session) -> str:
         return BRANCH_PHONE
 

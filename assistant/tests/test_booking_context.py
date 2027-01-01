@@ -88,6 +88,61 @@ def test_a_branch_named_in_chat_overrides_the_branch_picked_above_it():
     assert "branch in effect: branch-2" not in booking_context
 
 
+# Issue: the Branch box kept the old branch after the patient named another in chat, so the
+# phone numbers shown came from the wrong branch. The turn reports the branch in effect.
+def test_the_turn_reports_the_branch_named_in_chat_as_the_one_in_effect():
+    _, backend, session = make_world()
+    model = ScriptedModel([delegate_booking(branch="Riverside"), SUBMIT_DONE, say("Done.")])
+
+    result = run_turn(
+        model=model, backend=backend, session=session, message="riverside, a cardiologist",
+        selected_branch="branch-2",
+    )  # fmt: skip
+
+    assert result.branch_id == "branch-1"
+
+
+def test_a_branch_picked_in_the_box_after_one_named_in_chat_replaces_it():
+    _, backend, session = make_world()
+    first = ScriptedModel([delegate_booking(branch="Riverside"), SUBMIT_DONE, say("Done.")])
+    run_turn(model=first, backend=backend, session=session, message="riverside, a cardiologist",
+             selected_branch="branch-2")  # fmt: skip
+
+    # The box followed to Riverside, then the patient picked Hillcrest in it.
+    second = ScriptedModel([delegate_booking(), SUBMIT_DONE, say("Done.")])
+    result = run_turn(model=second, backend=backend, session=session, message="the 6th",
+                      selected_branch="branch-2")  # fmt: skip
+
+    booking_context = second.requests[1].messages[0]["content"]
+    assert "branch in effect: branch-2 (Hillcrest Branch)" in booking_context
+    assert result.branch_id == "branch-2"
+
+
+def test_a_branch_named_in_chat_stays_in_effect_once_the_box_has_followed_it():
+    _, backend, session = make_world()
+    first = ScriptedModel([delegate_booking(branch="Riverside"), SUBMIT_DONE, say("Done.")])
+    run_turn(model=first, backend=backend, session=session, message="riverside, a cardiologist",
+             selected_branch="branch-2")  # fmt: skip
+
+    second = ScriptedModel([delegate_booking(), SUBMIT_DONE, say("Done.")])
+    result = run_turn(model=second, backend=backend, session=session, message="the 6th",
+                      selected_branch="branch-1")  # fmt: skip
+
+    assert result.branch_id == "branch-1"
+
+
+def test_a_signed_out_patient_who_names_a_branch_to_book_has_it_reported():
+    _, backend, session = make_world(authenticated=False)
+    model = ScriptedModel([delegate_booking(branch="Riverside"), say("Please verify.")])
+
+    result = run_turn(
+        model=model, backend=backend, session=session, message="riverside, a cardiologist",
+        selected_branch="branch-2",
+    )  # fmt: skip
+
+    assert result.branch_id == "branch-1"
+
+
 def test_a_specialist_error_is_answered_with_the_server_could_not_check_reply():
     _, backend, session = make_world()
     model = ScriptedModel(
