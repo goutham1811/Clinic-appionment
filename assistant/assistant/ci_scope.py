@@ -1,9 +1,9 @@
 """What CI runs on a change (plan 11, NFR-09, NFR-10).
 
 Every change runs the core set plus every safety, permission, routing and injection case. When
-one agent's prompt or allowlist changes, that agent's evals run too, with routing and
-end-to-end. The change is found by comparing each agent's fingerprint (a hash of its prompt
-and allowlist) with the committed manifest at the base of the pull request.
+one agent's prompt, allowlist or tool schemas change, that agent's evals run too, with routing
+and end-to-end. The change is found by comparing each agent's fingerprint (a hash of all
+three) with the committed manifest at the base of the pull request.
 
     python -m assistant.ci_scope --base origin/main     # print the suites as JSON
     python -m assistant.ci_scope --write                # refresh agent_fingerprints.json

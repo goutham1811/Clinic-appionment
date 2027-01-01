@@ -489,8 +489,9 @@ Recorded offline run (stage 1 plus the scripted classifier; 91 messages, one loc
 
 Each agent has a version (prompt plus allowlist) in `assistant/assistant/rollout.py`. A canary
 percent is bucketed per session, a rollback or kill switch affects one agent only, and
-`assistant/agent_fingerprints.json` records each agent's fingerprint so CI can tell which agent's
-evals to run (`python -m assistant.ci_scope`). The request layout is a stable shared prefix and
+`assistant/agent_fingerprints.json` records each agent's fingerprint (a hash of its prompt,
+allowlist and tool schemas) so CI can tell which agent's evals to run
+(`python -m assistant.ci_scope`). The request layout is a stable shared prefix and
 sorted tools first, then the agent text, then session context, then today's date, then the clinic
 facts block (the branch in effect, every branch with its id, the ids kept from earlier turns, and
 the next 14 dates with their weekdays), then the fenced patient message last. Tests: `assistant/tests/test_rollout.py` and `test_ci_scope.py`. Monitoring,

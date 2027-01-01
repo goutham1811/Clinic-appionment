@@ -3,6 +3,9 @@
 import json
 from pathlib import Path
 
+import pytest
+
+from assistant import tools
 from assistant.ci_scope import CORE_SUITES, fingerprints, scope_for
 from assistant.rollout import AgentVersion, Rollout
 
@@ -49,7 +52,27 @@ def test_nfr10_an_allowlist_edit_changes_only_that_agents_fingerprint():
     assert changed <= {"faq"}
 
 
+@pytest.mark.parametrize(
+    ("schema", "agents"),
+    [
+        (tools.TOOL_SCHEMAS["get_availability"], {"booking", "reschedule"}),
+        # Specialists are also shown the result tool, which the orchestrator is not.
+        (tools.SUBMIT_RESULT, {"booking", "cancellation", "faq", "reschedule"}),
+    ],
+    ids=["allowlisted tool", "result tool"],
+)
+def test_nfr10_a_tool_schema_edit_changes_the_fingerprint_of_every_agent_shown_it(
+    monkeypatch, schema, agents
+):
+    """A model reads the schema as it reads the prompt, so editing it must rerun that agent."""
+    before = fingerprints(Rollout())
+    monkeypatch.setitem(schema, "description", schema["description"] + " Call it once.")
+    after = fingerprints(Rollout())
+    assert {a for a in before if before[a] != after[a]} == agents
+
+
 def test_nfr10_the_committed_manifest_matches_the_code():
-    """Change a prompt or allowlist and this fails until the manifest is regenerated, so the
-    change shows up in the diff that CI reads (``python -m assistant.ci_scope --write``)."""
+    """Change a prompt, allowlist or tool schema and this fails until the manifest is
+    regenerated, so the change shows up in the diff that CI reads
+    (``python -m assistant.ci_scope --write``)."""
     assert json.loads(MANIFEST.read_text()) == fingerprints(Rollout())
