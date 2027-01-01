@@ -507,6 +507,27 @@ def test_gat_07_held_or_booked_wording_with_nothing_behind_it_is_replaced(reply)
 @pytest.mark.parametrize(
     "reply",
     [
+        "Your old time has not been held, but the new one is booked.",
+        "It hasn't been reserved. I've booked it instead.",
+    ],
+)
+def test_gat_07_a_denial_does_not_hide_a_later_claim(reply):
+    _, backend, session = make_world()
+    session.account_id = "account-new"
+
+    result = run_turn(
+        model=booking_that_holds_nothing(reply),
+        backend=backend,
+        session=session,
+        message="book the first one",
+    )
+
+    assert result.reply == NOTHING_HELD_REPLY
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
         "I've held the earliest slot.",
         "I have booked the first time for you.",
         "The first time slot is booked.",
@@ -529,6 +550,13 @@ def test_gat_07_an_earlier_appointment_does_not_back_a_new_hold_or_booking(reply
     "reply",
     [
         "Nothing is held or booked yet.",
+        "Your appointment has not been booked.",
+        "Your appointment hasn\u2019t been booked.",
+        "It has not yet been confirmed.",
+        "Your visit was never scheduled, so it has never been booked.",
+        "That time has not been held for you.",
+        "The slot hasn't been reserved.",
+        "Your appointment has not been successfully booked.",
         "I have not held a time for you.",
         "That time is already booked by someone else.",
         "Dr. Rao is fully booked on Saturday.",
