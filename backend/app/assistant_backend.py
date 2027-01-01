@@ -320,6 +320,18 @@ class RealBackend:
             "id": str(pending.id),
         }
 
+    def has_upcoming_appointment(self, session: Any) -> bool:
+        if not session.authenticated:
+            return False
+        with self._engine.connect() as conn:
+            return conn.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM appointments WHERE account_id = :a "
+                    "AND status = 'confirmed' AND end_at > :now)"
+                ),
+                {"a": int(session.account_id), "now": self.now()},
+            ).scalar_one()
+
     # Joins for the presentation tools. They never reach the model.
 
     def describe_slot(self, session: Any, slot_token: str) -> dict[str, str] | None:
