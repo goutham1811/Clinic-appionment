@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from assistant.model import ScriptedModel, calls, say
 from assistant.prescreen import ScriptedClassifier
+from assistant.runtime import NOTHING_CANCELLED_REPLY, NOTHING_MOVED_REPLY
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
@@ -345,6 +346,32 @@ def test_gat_07_booked_wording_needs_a_real_appointment(rig_for, clinic, db):
     [card] = cards(rig.events("book me", patient.headers))
     assert rig.post(f"/holds/{card['id']}/confirm", patient.headers).status_code == 200
     assert text_of(rig.events("is it booked?", patient.headers)) == true_claim
+
+
+def test_cancelled_wording_needs_a_real_cancellation(rig_for, clinic, db):
+    claim = "Your appointment has been cancelled."
+    rig = rig_for([*booking_script(clinic), say(claim), say(claim)])
+    patient = rig.patient()
+    [card] = cards(rig.events("book me", patient.headers))
+    assert rig.post(f"/holds/{card['id']}/confirm", patient.headers).status_code == 200
+
+    assert text_of(rig.events("cancel it", patient.headers)) == NOTHING_CANCELLED_REPLY
+    with db.begin() as conn:
+        conn.execute(text("UPDATE appointments SET status = 'cancelled'"))
+    assert text_of(rig.events("is it cancelled?", patient.headers)) == claim
+
+
+def test_moved_wording_needs_a_real_move(rig_for, clinic, db):
+    claim = "Your appointment has been moved."
+    rig = rig_for([*booking_script(clinic), say(claim), say(claim)])
+    patient = rig.patient()
+    [card] = cards(rig.events("book me", patient.headers))
+    assert rig.post(f"/holds/{card['id']}/confirm", patient.headers).status_code == 200
+
+    assert text_of(rig.events("move it", patient.headers)) == NOTHING_MOVED_REPLY
+    with db.begin() as conn:
+        conn.execute(text("UPDATE appointments SET reschedule_count = 1"))
+    assert text_of(rig.events("is it moved?", patient.headers)) == claim
 
 
 def test_the_model_never_sees_a_name_or_a_phone(rig_for, clinic):

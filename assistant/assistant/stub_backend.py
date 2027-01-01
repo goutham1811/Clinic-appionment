@@ -678,6 +678,20 @@ class StubBackend(HandoffDesk):
             for a in self._appointments.values()
         )
 
+    def changes_made(self, session: Session) -> set[str]:
+        """The kinds of change already applied to the account's appointments still ahead."""
+        ahead = [
+            a
+            for a in self._appointments.values()
+            if session.authenticated
+            and a.account_id == session.account_id
+            and a.start_utc > self.now()
+        ]
+        made = {"cancellation"} if any(a.status == "cancelled" for a in ahead) else set()
+        if any(a.reschedule_count for a in ahead):
+            made.add("reschedule")
+        return made
+
     def reschedule_count(self, appointment_id: str) -> int:
         return self._appointments[appointment_id].reschedule_count
 

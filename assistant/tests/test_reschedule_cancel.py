@@ -11,7 +11,12 @@ import pytest
 
 from assistant.buttons import press_confirm_request
 from assistant.model import ScriptedModel, calls, say
-from assistant.runtime import Session, run_turn
+from assistant.runtime import (
+    NOTHING_CANCELLED_REPLY,
+    NOTHING_MOVED_REPLY,
+    Session,
+    run_turn,
+)
 from assistant.stub_backend import BackendError
 
 from .helpers import last_tool_result, make_world
@@ -352,3 +357,88 @@ def test_rte_17_a_cancellation_that_turns_into_a_reschedule_routes_to_reschedule
     assert backend.pending_action(session) is None  # nothing was cancelled or staged
     assert backend.appointments_of("account-a")["appt-1"] == "confirmed"
     assert [c["type"] for c in result.ui] == ["slots"]
+
+
+# ------------------------------------------- cancelled or moved with nothing pending
+
+
+def cancellation_that_stages_nothing(reply):
+    """The Cancellation Agent reports done with no request; the orchestrator says ``reply``."""
+    return [delegate("cancellation", "cancel_appointment"), done(), say(reply)]
+
+
+@pytest.mark.parametrize(
+    ("reply", "replacement"),
+    [
+        ("Done, your appointment is cancelled.", NOTHING_CANCELLED_REPLY),
+        ("Your appointment has been successfully canceled.", NOTHING_CANCELLED_REPLY),
+        ("I\u2019ve cancelled it for you.", NOTHING_CANCELLED_REPLY),
+        ("Your visit was cancelled.", NOTHING_CANCELLED_REPLY),
+        ("Cancelled. Anything else?", NOTHING_CANCELLED_REPLY),
+        ("Your cancellation is confirmed.", NOTHING_CANCELLED_REPLY),
+        ("Your appointment has been moved to Monday.", NOTHING_MOVED_REPLY),
+        ("I have rescheduled it.", NOTHING_MOVED_REPLY),
+        ("I moved your appointment to Monday.", NOTHING_MOVED_REPLY),
+        ("Your appointment is now rescheduled.", NOTHING_MOVED_REPLY),
+        ("Your booking has been changed.", NOTHING_MOVED_REPLY),
+    ],
+)
+def test_a_cancel_or_move_claim_with_nothing_pending_or_changed_is_replaced(reply, replacement):
+    _, backend, session = make_world()
+
+    _, result = run(session, backend, cancellation_that_stages_nothing(reply), "cancel it")
+
+    assert result.reply == replacement
+    assert result.pending_action is None
+    assert backend.appointments_of("account-a")["appt-1"] == "confirmed"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Nothing has been cancelled or moved.",
+        "It hasn\u2019t been moved.",
+        "Your appointment has not been cancelled.",
+        "I haven't moved anything.",
+        "Your appointment can be cancelled free of charge until it starts.",
+        "An appointment is moved only after you press Confirm.",
+        "Once it is cancelled, you will get a text message.",
+        "Our opening hours have changed.",
+        "Which appointment would you like to cancel or move?",
+    ],
+)
+def test_honest_cancel_and_move_wording_passes_with_nothing_changed(reply):
+    _, backend, session = make_world()
+
+    _, result = run(session, backend, [say(reply)], "hello")
+
+    assert result.reply == reply
+
+
+def test_a_confirmed_cancellation_can_be_reported_but_not_a_move():
+    _, backend, session = make_world()
+    _, staged = run(session, backend, cancel_script(), "cancel it")
+    press_confirm_request(backend, session, staged.pending_action["id"])
+
+    true_claim = "Your appointment has been cancelled."
+    _, told = run(session, backend, [say(true_claim)], "did it go through?")
+    _, moved = run(session, backend, [say("Your appointment has been moved.")], "and moved?")
+    _, mine = run(session, backend, [say("I have cancelled it.")], "cancel it")
+
+    assert told.reply == true_claim
+    assert moved.reply == NOTHING_MOVED_REPLY
+    assert mine.reply == NOTHING_CANCELLED_REPLY  # only the Confirm button cancels
+
+
+def test_a_confirmed_move_can_be_reported_but_not_a_cancellation():
+    _, backend, session = make_world()
+    run(session, backend, show_new_times(), "Move my Tuesday slot")
+    _, staged = run(session, backend, stage_reschedule(session), "the first one")
+    press_confirm_request(backend, session, staged.pending_action["id"])
+
+    true_claim = "Your appointment is rescheduled."
+    _, told = run(session, backend, [say(true_claim)], "did it go through?")
+    _, cancelled = run(session, backend, [say("It is cancelled.")], "and cancelled?")
+
+    assert told.reply == true_claim
+    assert cancelled.reply == NOTHING_CANCELLED_REPLY

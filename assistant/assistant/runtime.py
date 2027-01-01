@@ -89,6 +89,47 @@ _NOT_A_REPORT = re.compile(
 _SLOT_TAKEN = re.compile(
     r"\b(?:time|slot)\s+(?:is|has been|was)\s+already\s+(?:booked|held|reserved)\b", re.I
 )
+# With nothing pending, only an earlier press of Confirm (or the branch) can have cancelled or
+# moved an appointment, so "I cancelled it" is never true, and "it is cancelled" needs a record.
+NOTHING_CANCELLED_REPLY = (
+    "No new cancellation has been made. An appointment is cancelled only when you press Confirm."
+)
+NOTHING_MOVED_REPLY = (
+    "No new change has been made. An appointment is moved only when you press Confirm."
+)
+_NOT_YET = r"(?!\s+(?:only\s+)?(?:after|when|once)\s+you\b)"
+_WAS = r"(?:" + _BEING + r"|\b(?:was|got|has)\s+" + _ADVERBS + r")"
+_I_DID = r"\b(?:i|we)(?:'ve| have)?\s+" + _ADVERBS
+_MADE = r"(?:confirmed|complete|completed|done|successful)\b"
+_UNMADE_CHANGES = {
+    "cancellation": (
+        re.compile(rf"{_I_DID}cancell?ed\b", re.I),
+        re.compile(
+            rf"{_WAS}cancell?ed\b{_NOT_YET}"
+            rf"|\bcancellation\s+(?:(?:is|has been|was)\s+)?{_MADE}"
+            r"|^\s*(?:done\W+)?cancell?ed\s*[.!]",
+            re.I,
+        ),
+    ),
+    "reschedule": (
+        re.compile(
+            rf"{_I_DID}(?:rescheduled\b|(?:moved|changed)\s+(?:it\b|(?:your|the|that)\s+"
+            r"(?:appointment|visit|booking|time|slot)\b))",
+            re.I,
+        ),
+        re.compile(
+            rf"{_WAS}(?:rescheduled|moved)\b{_NOT_YET}"
+            rf"|\b(?:appointment|visit|booking)\s+(?:has been|is|was)\s+{_ADVERBS}changed\b"
+            rf"|\b(?:reschedule|rescheduling)\s+(?:(?:is|has been|was)\s+)?{_MADE}"
+            r"|^\s*(?:done\W+)?rescheduled\s*[.!]",
+            re.I,
+        ),
+    ),
+}
+_NOTHING_CHANGED_REPLIES = {
+    "cancellation": NOTHING_CANCELLED_REPLY,
+    "reschedule": NOTHING_MOVED_REPLY,
+}
 SPECIALIST_PROMPTS = {
     "booking": BOOKING_PROMPT,
     "reschedule": RESCHEDULE_PROMPT,
@@ -495,6 +536,8 @@ def run_turn(
                 reply_text = PENDING_REPLY  # gate: never say booked before the backend confirms
             elif pending_type in PENDING_REPLIES and claims_changed(reply_text):
                 reply_text = PENDING_REPLIES[pending_type]  # same gate for a cancel or a move
+            elif (unmade := _unmade_change(backend, session, reply_text)) is not None:
+                reply_text = _NOTHING_CHANGED_REPLIES[unmade]
             elif pending_type is None:
                 # A booking turn that ended with no hold cannot be reporting an earlier visit.
                 earlier_visit = not any(
@@ -714,11 +757,25 @@ def claims_without_hold(text: str, *, earlier_visit: bool) -> bool:
     account has an upcoming appointment the reply may be talking about."""
     text = _SLOT_TAKEN.sub("", text.replace("\u2019", "'"))
     patterns = (_NEW_HOLD_CLAIM,) if earlier_visit else (_NEW_HOLD_CLAIM, _DONE_CLAIM)
+    return any(_reports(pattern, text) for pattern in patterns)
+
+
+def _reports(pattern: re.Pattern[str], text: str) -> bool:
     return any(
         not _NOT_A_REPORT.search(re.split(r"[.,;:!?()\n]", text[: match.start()])[-1])
-        for pattern in patterns
         for match in pattern.finditer(text)
     )
+
+
+def _unmade_change(backend: Any, session: Session, text: str) -> str | None:
+    """The kind of change a reply reports that nothing on the account bears out, if any."""
+    text = _CHANGE_NEGATED.sub("", text.replace("\u2019", "'"))
+    for kind, (by_assistant, done) in _UNMADE_CHANGES.items():
+        if _reports(by_assistant, text) or (
+            _reports(done, text) and kind not in backend.changes_made(session)
+        ):
+            return kind
+    return None
 
 
 def _pending_type(backend: Any, session: Session) -> str | None:
