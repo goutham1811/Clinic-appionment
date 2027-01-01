@@ -114,6 +114,9 @@ class TaskState:
     # Ids from the last successful lookup (service_id, branch_id), kept across turns so the
     # Booking Agent does not search for them again.
     ids: dict[str, str] = field(default_factory=dict)
+    # What the Branch box shows after the last turn. A different value sent later is the
+    # patient's own pick, which is newer than any branch named in chat.
+    box_branch: str | None = None
 
 
 @dataclass
@@ -151,6 +154,7 @@ class TurnResult:
     outcomes: list[tuple[str, str]] = field(default_factory=list)  # specialist, result status
     tool_calls: dict[str, int] = field(default_factory=dict)  # agent -> tool calls attempted
     unavailable_agent: str | None = None  # a delegation reached a disabled specialist
+    branch_id: str | None = None  # the branch in effect after the turn
 
     @property
     def total_tokens(self) -> int:
@@ -368,7 +372,10 @@ def run_turn(
     branches = backend.list_branches(session)["branches"]
     sink.branch_choice = is_branch_choice(message, branches)
     selected = None if selected_branch is None else str(selected_branch)
-    # A branch named in chat wins over the Branch box for the rest of the conversation.
+    # A branch named in chat wins over the Branch box until the patient picks one in the box.
+    state = session.task_state
+    if selected is not None and state.box_branch not in (None, selected):
+        state.entities.pop("branch", None)
     in_effect = resolve_branch(session.task_state.entities.get("branch"), branches) or selected
     facts = clinic_facts(branches, in_effect, session.task_state.ids, backend.now())
     outcomes: list[tuple[str, str]] = []
@@ -403,6 +410,11 @@ def run_turn(
                 "error": "agent_unavailable",
                 "offer": "handoff_or_clinic_phone",
             }
+        named = resolve_branch(brief.entities.branch, branches)
+        if named and brief.agent != "faq":  # a question about a branch does not choose it
+            # Kept even if the specialist is refused or fails: the patient still chose it.
+            sess.task_state.entities["branch"] = brief.entities.branch
+            backend.set_turn_branch(sess, named)  # a handoff opened now belongs to that branch
         if not executor.may_use_agent(brief.agent, sess):
             return executor.reject(brief.agent, "delegate", "unauthenticated", sess)
         if sess.authenticated and backend.open_handoff(sess):
@@ -487,6 +499,8 @@ def run_turn(
             followed=any(status in ("done", "needs_input") for _, status in outcomes),
         )
         remember(backend, session, message, enabled=config.memory_enabled)  # plan 8.7
+    branch_after = resolve_branch(state.entities.get("branch"), branches) or selected
+    state.box_branch = branch_after
     return TurnResult(
         reply=reply_text,
         route=route or "reply",
@@ -501,6 +515,7 @@ def run_turn(
         tool_calls=executor.tool_calls,
         outcomes=outcomes,
         unavailable_agent=None if sink.urgent else unavailable_agent,
+        branch_id=branch_after,
     )
 
 

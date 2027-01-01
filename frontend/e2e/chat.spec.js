@@ -109,6 +109,38 @@ test("the chosen branch travels with the next message", async ({ page }) => {
   expect(calls.find((c) => c.path === "/assistant/turn").body).toEqual({ message: "Hello", branch_id: 2 });
 });
 
+// The emergency and clinic phone numbers come from the box, so it follows the branch in effect.
+test("the Branch box follows a branch the patient names in chat", async ({ page }) => {
+  const calls = await stubBackend(page, {
+    turns: [stream({ type: "text", delta: "Clinic South it is." }, { type: "branch", branch_id: 2 }, { type: "done" })],
+  });
+  await openChat(page);
+  await say(page, "At Clinic South please");
+
+  await expect(page.getByLabel("Branch")).toHaveValue("2");
+  await say(page, "Hello");
+  await expect(page.getByText("Okay.")).toBeVisible();
+  expect(calls.filter((c) => c.path === "/assistant/turn").map((c) => c.body.branch_id)).toEqual([1, 2]);
+});
+
+test("a branch picked while a reply is on its way is not replaced by it", async ({ page }) => {
+  const added = { id: 3, name: "Clinic East", address: "3 Test Road", phone: "+910000000003", timezone: "Asia/Kolkata" };
+  await stubBackend(page, { branches: [...BRANCHES, added] });
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route("**/assistant/turn", async (route) => {
+    await held;
+    await route.fulfill(stream({ type: "branch", branch_id: 2 }, { type: "text", delta: "Clinic South it is." }, { type: "done" }));
+  });
+  await openChat(page);
+  await say(page, "At Clinic South please");
+  await page.getByLabel("Branch").selectOption({ label: "Clinic East" });
+  release();
+
+  await expect(page.getByText("Clinic South it is.")).toBeVisible();
+  await expect(page.getByLabel("Branch")).toHaveValue("3");
+});
+
 // UI-01: Confirm is a button that calls the backend; the server-authored text is shown as is.
 test("UI-01: Confirm books and shows the server-authored confirmation", async ({ page }) => {
   await stubBackend(page, { turns: [stream({ type: "text", delta: "That time is held for you." }, { type: "ui", component: HOLD_CARD }, { type: "done" })] });

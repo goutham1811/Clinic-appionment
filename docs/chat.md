@@ -37,6 +37,7 @@ The patient chat is the Patient Chat screen of [the unified app](unified-app.md)
 | `ui` | `component` | `service` (`name`, `duration_min`, `prep_instructions`, `price`, `currency`, `price_kind` `from` or `doctor`, and `doctor_name` with a doctor's own price), from the FAQ Agent's `present_service`. The backend reads the price and duration again, so they are never the model's words. Shown as plain text: the name, the duration, "Price: from INR 650.00" or "Price with Dr. ...: INR 800.00", and "Preparation: ..." when there is any |
 | `ui` | `component` | `policy` (`key`, `title`, `body`), from the FAQ Agent's `present_policy`, the server's policy text. Shown as plain text: the title, then the body when there is one |
 | `anon_session` | `token` | anonymous only, when the server issues a new session id; the page keeps it and sends it back in the `X-Anonymous-Session` header. Not shown |
+| `branch` | `branch_id` | sent when the branch in effect differs from the `branch_id` of the request, because the patient named another in chat. The page sets the Branch box to it, unless the patient picked a different one while waiting. Not shown otherwise |
 | `otp_required` | none | the verification step; after it, the same message is sent again with the new session |
 | `done` | none | end of the turn |
 

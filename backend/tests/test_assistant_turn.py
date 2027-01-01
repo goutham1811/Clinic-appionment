@@ -211,6 +211,57 @@ def count(db, sql: str, **params) -> int:
         return conn.execute(text(sql), params).scalar_one()
 
 
+# ------------------------------------------------------------------ the branch in effect
+
+
+# The chat's Branch box, and the phone numbers shown for it, follow a branch named in chat.
+def other_branch_brief():
+    return {
+        "agent": "booking",
+        "intent": "book_appointment",
+        "entities": {"specialty": "Test Specialty", "profile": "self", "branch": "Second Branch"},
+    }
+
+
+def test_a_branch_named_in_chat_is_sent_back_for_the_branch_box(rig_for, db):
+    with db.begin() as conn:
+        second = make_branch(conn, "Second Branch")
+    rig = rig_for(
+        [
+            calls(("delegate", other_branch_brief())),
+            calls(("submit_result", {"status": "done", "facts": ["ok"]})),
+            say("Here is what I found."),
+            say("Hello."),
+        ]
+    )
+    patient = rig.patient()
+
+    named = rig.events("at Second Branch please", patient.headers)
+    followed = rig.events("hello", patient.headers, branch_id=second)
+
+    assert {"type": "branch", "branch_id": second} in named
+    assert "branch" not in event_types(followed)
+
+
+def test_a_handoff_in_the_turn_that_names_a_branch_goes_to_that_branch(rig_for, db):
+    with db.begin() as conn:
+        second = make_branch(conn, "Second Branch")
+    handoff = {"reason_code": "patient_request", "summary": "Asks for staff."}
+    rig = rig_for(
+        [
+            calls(("delegate", other_branch_brief())),
+            calls(("submit_result", {"status": "handoff_needed", "handoff": handoff})),
+            say("I have passed this to the branch team."),
+        ]
+    )
+    patient = rig.patient()
+
+    events = rig.events("staff at Second Branch please", patient.headers)
+
+    assert count(db, "SELECT branch_id FROM handoffs") == second
+    assert {"type": "branch", "branch_id": second} in events
+
+
 # ------------------------------------------------------------------ the session
 
 
